@@ -104,6 +104,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "aurtrack-ipc"
+version = "0.1.0-alpha.0"
+dependencies = [
+ "aurtrack-command",
+ "dirs",
+ "getrandom",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "aurtrack-media"
 version = "0.1.0-alpha.0"
 dependencies = [

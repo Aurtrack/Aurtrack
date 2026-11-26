@@ -9,6 +9,7 @@ members = [
     "crates/aurtrack-host",
     "crates/aurtrack-clap-fixture",
     "crates/aurtrack-command",
+    "crates/aurtrack-ipc",
 ]
 
 [workspace.package]
@@ -21,6 +22,7 @@ authors = ["Aurtrack contributors"]
 
 [workspace.dependencies]
 blake3 = "1"
+dirs = "6"
 getrandom = "0.3"
 rubato = "0.16"
 schemars = "0.8"
