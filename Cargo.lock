@@ -63,6 +63,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "aurtrack-cli"
+version = "0.1.0-alpha.0"
+dependencies = [
+ "aurtrack-command",
+ "aurtrack-ipc",
+ "aurtrack-runtime",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "aurtrack-command"
 version = "0.1.0-alpha.0"
 dependencies = [
@@ -171,6 +182,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "aurtrack-mcp"
+version = "0.1.0-alpha.0"
+dependencies = [
+ "aurtrack-command",
+ "aurtrack-ipc",
+ "aurtrack-runtime",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "aurtrack-media"
 version = "0.1.0-alpha.0"
 dependencies = [
@@ -180,6 +203,24 @@ dependencies = [
  "schemars",
  "serde",
  "symphonia",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "aurtrack-runtime"
+version = "0.1.0-alpha.0"
+dependencies = [
+ "aurtrack-command",
+ "aurtrack-core",
+ "aurtrack-doc",
+ "aurtrack-dsp",
+ "aurtrack-engine",
+ "aurtrack-graph",
+ "aurtrack-host",
+ "aurtrack-io",
+ "aurtrack-media",
+ "serde",
+ "serde_json",
  "thiserror 2.0.21",
 ]
 

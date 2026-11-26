@@ -1,0 +1,276 @@
+use std::time::Duration;
+
+use aurtrack_command::args::{
+    TransportAuditionArgs, TransportPlayArgs, TransportSeekArgs, TransportStateArgs,
+    TransportStopArgs,
+};
+use aurtrack_command::{CommandError, CommandRequest, CommandResponse};
+use aurtrack_core::{Frame, MidiPitch, Tick, Velocity};
+use aurtrack_doc::TrackKind;
+use serde_json::json;
+
+use super::parse_args;
+use crate::{RuntimeError, RuntimeEvent, RuntimeSession};
+
+/// 试听自动释音时长的安全边界（秒），防止极端参数造成过短瞬断或长久悬挂。
+const MIN_AUDITION_SECS: f64 = 0.005;
+const MAX_AUDITION_SECS: f64 = 30.0;
+
+impl RuntimeSession {
+    pub(crate) fn execute_transport_play(
+        &mut self,
+        request: CommandRequest,
+    ) -> Result<CommandResponse, CommandError> {
+        let args: TransportPlayArgs = parse_args(request.args)?;
+        let (tempo, sr) = self.transport_clock();
+
+        let (target_frame, target_tick) = if let Some(from_tick) = args.from_tick {
+            if from_tick < Tick::ZERO {
+                return Err(CommandError::ValidationFailed(format!(
+                    "起播音乐刻不能为负数：{}",
+                    from_tick.as_i64()
+                )));
+            }
+            (from_tick.to_frame(tempo, sr), from_tick)
+        } else {
+            let frame = self.cached_frame;
+            (frame, Tick::from_frame(frame, tempo, sr))
+        };
+
+        if !request.dry_run {
+            self.with_engine_control(|control| {
+                if args.from_tick.is_some() {
+                    control.seek(target_frame)?;
+                }
+                control.play()
+            })
+            .map_err(RuntimeError::into_command_error)?;
+            self.cached_frame = target_frame;
+            self.cached_is_playing = true;
+            self.cached_telemetry.transport_frame = target_frame;
+            self.cached_telemetry.is_playing = true;
+            self.events.emit(&RuntimeEvent::TransportChanged {
+                is_playing: true,
+                frame: target_frame,
+                tick: target_tick,
+            });
+        }
+
+        let data = json!({
+            "is_playing": true,
+            "frame": target_frame,
+            "tick": target_tick,
+        });
+        Ok(CommandResponse::ok(
+            data,
+            self.doc.revision(),
+            request.dry_run,
+        ))
+    }
+
+    pub(crate) fn execute_transport_stop(
+        &mut self,
+        request: CommandRequest,
+    ) -> Result<CommandResponse, CommandError> {
+        let args: TransportStopArgs = parse_args(request.args)?;
+        let (tempo, sr) = self.transport_clock();
+
+        let target_frame = if args.rewind {
+            self.doc
+                .project()
+                .filter(|project| project.loop_enabled)
+                .map_or(Frame::ZERO, |project| {
+                    project.loop_start.to_frame(tempo, sr)
+                })
+        } else {
+            self.cached_frame
+        };
+        let target_tick = Tick::from_frame(target_frame, tempo, sr);
+
+        if !request.dry_run {
+            self.audition_scheduler.cancel_all();
+            self.with_engine_control(|control| {
+                control.stop()?;
+                if args.rewind {
+                    control.seek(target_frame)?;
+                }
+                Ok(())
+            })
+            .map_err(RuntimeError::into_command_error)?;
+            self.cached_is_playing = false;
+            self.cached_frame = target_frame;
+            self.cached_telemetry.is_playing = false;
+            self.cached_telemetry.transport_frame = target_frame;
+            self.events.emit(&RuntimeEvent::TransportChanged {
+                is_playing: false,
+                frame: target_frame,
+                tick: target_tick,
+            });
+        }
+
+        let data = json!({
+            "is_playing": false,
+            "frame": target_frame,
+            "tick": target_tick,
+        });
+        Ok(CommandResponse::ok(
+            data,
+            self.doc.revision(),
+            request.dry_run,
+        ))
+    }
+
+    pub(crate) fn execute_transport_seek(
+        &mut self,
+        request: CommandRequest,
+    ) -> Result<CommandResponse, CommandError> {
+        let args: TransportSeekArgs = parse_args(request.args)?;
+        if args.tick < Tick::ZERO {
+            return Err(CommandError::ValidationFailed(format!(
+                "目标定位音乐刻不能为负数：{}",
+                args.tick.as_i64()
+            )));
+        }
+
+        let (tempo, sr) = self.transport_clock();
+        let frame = args.tick.to_frame(tempo, sr);
+
+        if !request.dry_run {
+            self.with_engine_control(|control| control.seek(frame))
+                .map_err(RuntimeError::into_command_error)?;
+            self.cached_frame = frame;
+            self.cached_telemetry.transport_frame = frame;
+            self.events.emit(&RuntimeEvent::TransportChanged {
+                is_playing: self.cached_is_playing,
+                frame,
+                tick: args.tick,
+            });
+        }
+
+        let data = json!({
+            "frame": frame,
+            "tick": args.tick,
+        });
+        Ok(CommandResponse::ok(
+            data,
+            self.doc.revision(),
+            request.dry_run,
+        ))
+    }
+
+    pub(crate) fn execute_transport_state(
+        &mut self,
+        request: CommandRequest,
+    ) -> Result<CommandResponse, CommandError> {
+        let _: TransportStateArgs = parse_args(request.args)?;
+        let telemetry = self.poll_telemetry();
+        let (tempo, sr) = self.transport_clock();
+        let (loop_enabled, loop_start_tick, loop_end_tick) = self
+            .doc
+            .project()
+            .map_or((false, Tick::ZERO, Tick::ZERO), |project| {
+                (project.loop_enabled, project.loop_start, project.loop_end)
+            });
+        let tick = Tick::from_frame(telemetry.transport_frame, tempo, sr);
+        let track_peaks: Vec<[f32; 2]> = (0..telemetry.track_count)
+            .filter_map(|idx| telemetry.track_peak(idx).map(|(l, r)| [l, r]))
+            .collect();
+
+        let data = json!({
+            "is_playing": telemetry.is_playing,
+            "frame": telemetry.transport_frame,
+            "tick": tick,
+            "sample_rate": sr,
+            "tempo_bpm": tempo.as_f64(),
+            "loop_enabled": loop_enabled,
+            "loop_start_tick": loop_start_tick,
+            "loop_end_tick": loop_end_tick,
+            "master_peak": [telemetry.master_peak.0, telemetry.master_peak.1],
+            "track_peaks": track_peaks,
+            "audio_output_active": self.is_audio_output_active(),
+            "audio_device": self.active_audio_device(),
+        });
+        Ok(CommandResponse::ok(
+            data,
+            self.doc.revision(),
+            request.dry_run,
+        ))
+    }
+
+    pub(crate) fn execute_transport_audition(
+        &mut self,
+        request: CommandRequest,
+    ) -> Result<CommandResponse, CommandError> {
+        let args: TransportAuditionArgs = parse_args(request.args)?;
+        let project = self.require_project_cmd()?;
+        let Some(track) = project.find_track(&args.track_id) else {
+            return Err(CommandError::NotFound(format!(
+                "轨道 `{}` 不存在",
+                args.track_id
+            )));
+        };
+        if track.kind != TrackKind::Midi {
+            return Err(CommandError::ValidationFailed(format!(
+                "轨道 `{}` 不是 MIDI 轨道，不支持音符试听",
+                args.track_id
+            )));
+        }
+
+        let pitch = MidiPitch::new(args.pitch.as_u8())?;
+        let velocity = validate_audition_velocity(args.velocity)?;
+        let duration_ticks = args.duration_ticks.unwrap_or(Tick(480));
+        if duration_ticks < Tick::ZERO {
+            return Err(CommandError::ValidationFailed(format!(
+                "试听音符持续音乐刻不能为负数：{}",
+                duration_ticks.as_i64()
+            )));
+        }
+
+        let tempo = project.tempo;
+        let sr = self.active_sample_rate();
+        if !request.dry_run {
+            self.with_engine_control(|control| {
+                control.audition_note(&args.track_id, pitch, velocity, true)
+            })
+            .map_err(RuntimeError::into_command_error)?;
+
+            if duration_ticks > Tick::ZERO && self.is_audio_output_active() {
+                let secs = duration_ticks
+                    .to_frame(tempo, sr)
+                    .to_seconds(sr)
+                    .clamp(MIN_AUDITION_SECS, MAX_AUDITION_SECS);
+                self.audition_scheduler.schedule_note_off(
+                    args.track_id.clone(),
+                    pitch,
+                    Duration::from_secs_f64(secs),
+                );
+            }
+        }
+
+        let data = json!({
+            "track_id": args.track_id,
+            "pitch": pitch,
+            "velocity": velocity,
+            "duration_ticks": duration_ticks,
+            "triggered": !request.dry_run,
+        });
+        Ok(CommandResponse::ok(
+            data,
+            self.doc.revision(),
+            request.dry_run,
+        ))
+    }
+}
+
+fn validate_audition_velocity(velocity: Option<Velocity>) -> Result<Velocity, CommandError> {
+    let Some(vel) = velocity else {
+        return Ok(Velocity::default());
+    };
+    let raw = vel.as_f32();
+    if !raw.is_finite() || !(0.0..=1.0).contains(&raw) {
+        return Err(CommandError::ValidationFailed(format!(
+            "试听音符力度非法：{raw}（须落在 [0.0, 1.0] 之间）"
+        )));
+    }
+    Ok(Velocity::new(raw))
+}

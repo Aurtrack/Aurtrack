@@ -1,0 +1,26 @@
+[package]
+name = "aurtrack-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lib]
+name = "aurtrack_cli"
+path = "src/lib.rs"
+
+[[bin]]
+name = "aurtrack"
+path = "src/main.rs"
+
+[dependencies]
+aurtrack-command = { path = "../aurtrack-command" }
+aurtrack-ipc = { path = "../aurtrack-ipc" }
+aurtrack-runtime = { path = "../aurtrack-runtime" }
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

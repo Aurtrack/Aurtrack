@@ -1,0 +1,26 @@
+[package]
+name = "aurtrack-runtime"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "Aurtrack v1 组合根与统一运行时会话：串联文档、引擎、媒体、CLAP 宿主与实时音频输出"
+
+[dependencies]
+aurtrack-command = { path = "../aurtrack-command" }
+aurtrack-core = { path = "../aurtrack-core" }
+aurtrack-doc = { path = "../aurtrack-doc" }
+aurtrack-dsp = { path = "../aurtrack-dsp" }
+aurtrack-engine = { path = "../aurtrack-engine" }
+aurtrack-graph = { path = "../aurtrack-graph" }
+aurtrack-host = { path = "../aurtrack-host" }
+aurtrack-io = { path = "../aurtrack-io" }
+aurtrack-media = { path = "../aurtrack-media" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

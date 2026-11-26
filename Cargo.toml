@@ -12,6 +12,9 @@ members = [
     "crates/aurtrack-ipc",
     "crates/aurtrack-io",
     "crates/aurtrack-engine",
+    "crates/aurtrack-runtime",
+    "crates/aurtrack-cli",
+    "crates/aurtrack-mcp",
 ]
 
 [workspace.package]

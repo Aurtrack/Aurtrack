@@ -1,0 +1,30 @@
+//! 职责：
+//! - 作为 Aurtrack v1 唯一组合根，将 `aurtrack-host`（CLAP 宿主）、`aurtrack-engine`（立体声多轨引擎）、
+//!   `aurtrack-doc`（纯数据工程文档）、`aurtrack-media`（编解码与波形缓存）、`aurtrack-io`（硬件输出）与
+//!   `aurtrack-command`（统一命令协议）装配为完整可运行的 `RuntimeSession`
+//! - 统一分发全部文档路由与运行时路由命令，提供桌面实时交互平面（混音预览、实时参数、试听、遥测、波形瓦片）
+//! - 持久化前自动捕获 CLAP 插件规范状态且不污染撤销历史栈
+//!
+//! 禁止：
+//! - 引入任何 `unsafe` 代码或在音频回调线程执行堆分配、锁竞争与文件 I/O
+//! - 依赖前端 UI 框架（Tauri / Svelte）或存储任何界面表现层字段
+
+#![forbid(unsafe_code)]
+
+mod audition;
+mod commands;
+pub mod config;
+mod engine_sync;
+pub mod error;
+mod media;
+pub mod plugin;
+mod realtime;
+pub mod session;
+
+#[cfg(test)]
+mod tests;
+
+pub use config::{RuntimeConfig, RuntimeEvent, WaveformTile};
+pub use error::RuntimeError;
+pub use plugin::{ClapPluginFactory, capture_clap_state};
+pub use session::RuntimeSession;
