@@ -1,0 +1,144 @@
+//! 职责：
+//! - 作为 Aurtrack v1 的 Tauri 2 桌面宿主后端，装配实时 `RuntimeSession` 与本机鉴权 IPC 服务
+//! - 通过 `tauri-specta` 暴露全部桌面命令、原生文件对话框与 3 类强类型推送事件，自动导出前端 TypeScript 绑定
+//! - 启动开箱可弹奏的透明多泛音钢琴默认工程，并由专用事件转发线程与低噪声 60Hz 遥测线程驱动前端实时更新
+//! - 在应用退出时优雅关闭后台线程与 IPC 监听（清理 `session.json`），杜绝资源与句柄泄漏
+//!
+//! 禁止：
+//! - 引入任何 `unsafe` 代码或生产路径 `unwrap()` / `expect()`
+//! - 在桌面壳中复制 DSP 音频渲染、工程校验或撤销历史逻辑（统一复用 `aurtrack-runtime`）
+//! - 在 UI 主线程执行 CLAP 隔离扫描或阻塞式系统文件对话框
+
+#![forbid(unsafe_code)]
+
+pub mod commands;
+pub mod dialogs;
+pub mod dto;
+mod events;
+pub mod snapshot;
+pub mod state;
+
+#[cfg(test)]
+mod tests;
+
+use std::path::Path;
+
+use specta_typescript::{Typescript, semantic};
+use tauri::Manager;
+use tauri_specta::{Builder, ErrorHandlingMode, collect_commands, collect_events};
+
+use crate::commands::{
+    audition_note, execute_command, get_bootstrap, get_device_parameters, get_waveform_tile,
+    list_audio_devices, preview_bus_mixer, preview_device_param, preview_master_mixer,
+    preview_track_mixer, scan_plugins, select_audio_device,
+};
+use crate::dialogs::{
+    pick_archive_path, pick_audio_file, pick_plugin_folder, pick_project_folder, pick_save_wav_path,
+};
+use crate::dto::{ProjectChangedEvent, TelemetryEvent, TransportChangedEvent};
+use crate::events::{spawn_event_forwarder, spawn_telemetry_loop};
+use crate::state::DesktopState;
+
+/// 构造注册了全部桌面命令与推送事件的 `tauri-specta` 构建器（前后端契约单一真相源）。
+pub fn specta_builder() -> Builder<tauri::Wry> {
+    // 禁用 serde 双相位拆分、扁平化有限浮点并启用 Result 返回包装，与前端 `api.ts` 契约完全对齐。
+    Builder::<tauri::Wry>::new()
+        .disable_serde_phases()
+        .error_handling(ErrorHandlingMode::Result)
+        .semantic_types(semantic::Configuration::empty().enable_lossless_floats())
+        .commands(collect_commands![
+            get_bootstrap,
+            execute_command,
+            preview_track_mixer,
+            preview_bus_mixer,
+            preview_master_mixer,
+            preview_device_param,
+            audition_note,
+            get_device_parameters,
+            get_waveform_tile,
+            list_audio_devices,
+            select_audio_device,
+            scan_plugins,
+            pick_project_folder,
+            pick_audio_file,
+            pick_save_wav_path,
+            pick_archive_path,
+            pick_plugin_folder,
+        ])
+        .events(collect_events![
+            ProjectChangedEvent,
+            TransportChangedEvent,
+            TelemetryEvent,
+        ])
+}
+
+/// 将强类型命令与事件契约导出为 TypeScript 绑定文件，供 Svelte 前端直接导入使用。
+pub fn export_typescript_bindings(path: &Path) -> Result<(), String> {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent).map_err(|err| {
+            format!(
+                "创建 TypeScript 绑定目录 `{}` 失败：{err}",
+                parent.display()
+            )
+        })?;
+    }
+
+    let exporter = Typescript::default().with_raw(
+        "export type Result<T, E> = { status: \"ok\"; data: T } | { status: \"error\"; error: E };",
+    );
+
+    specta_builder()
+        .export(exporter, path)
+        .map_err(|err| format!("导出 TypeScript 绑定到 `{}` 失败：{err}", path.display()))
+}
+
+/// 启动 Aurtrack 桌面应用程序：挂载状态、事件桥接与 60Hz 遥测循环，并在退出时有序回收资源。
+pub fn run() -> Result<(), String> {
+    let builder = specta_builder();
+    let (desktop_state, event_rx) = DesktopState::new_desktop()?;
+    let mut rx_slot = Some(event_rx);
+
+    let app = tauri::Builder::default()
+        .manage(desktop_state)
+        .invoke_handler(builder.invoke_handler())
+        .setup(move |app| {
+            builder.mount_events(app);
+
+            let state = app.state::<DesktopState>();
+            if let Some(rx) = rx_slot.take() {
+                let forwarder = spawn_event_forwarder(
+                    app.handle().clone(),
+                    rx,
+                    state.session_arc(),
+                    state.shutdown_flag(),
+                )
+                .map_err(std::io::Error::other)?;
+                state.register_background_thread(forwarder);
+            }
+
+            let telemetry = spawn_telemetry_loop(
+                app.handle().clone(),
+                state.session_arc(),
+                state.active_sample_rate_atomic(),
+                state.shutdown_flag(),
+            )
+            .map_err(std::io::Error::other)?;
+            state.register_background_thread(telemetry);
+
+            Ok(())
+        })
+        .build(tauri::generate_context!())
+        .map_err(|err| format!("构建 Tauri 桌面应用失败：{err}"))?;
+
+    app.run(|app_handle, event| {
+        if matches!(event, tauri::RunEvent::Exit)
+            && let Some(state) = app_handle.try_state::<DesktopState>()
+        {
+            state.shutdown();
+        }
+    });
+
+    Ok(())
+}

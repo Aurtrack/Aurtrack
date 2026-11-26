@@ -1,0 +1,234 @@
+<script lang="ts">
+  // 单个设备槽卡片：显示透明节点组节点数或 CLAP 标识、旁通、复音数与实时预览手势参数滑块。
+
+  import { dawApi } from '../lib/api';
+  import type { DeviceParamDto, DeviceSlotDto } from '../lib/bindings';
+  import { GestureSession } from '../lib/gesture';
+  import { daw } from '../lib/stores/daw.svelte';
+  import { isClapDevice } from '../lib/stores/dawHelpers';
+
+  interface Props {
+    slot: DeviceSlotDto;
+    index: number;
+    nodeCount: number | null;
+    revision: number;
+  }
+
+  let { slot, index, nodeCount, revision }: Props = $props();
+
+  let params = $state<DeviceParamDto[]>([]);
+  let loading = $state(false);
+  let liveValues = $state<Record<number, number>>({});
+  let gestures = new Map<number, GestureSession<number>>();
+
+  const clap = $derived(isClapDevice(slot));
+
+  $effect(() => {
+    const slotId = slot.id;
+    const _rev = revision;
+    void _rev;
+    loading = true;
+    void dawApi
+      .getDeviceParameters(slotId)
+      .then((list) => {
+        params = list;
+      })
+      .catch(() => {
+        params = [];
+      })
+      .finally(() => {
+        loading = false;
+      });
+  });
+
+  function currentValue(param: DeviceParamDto): number {
+    if (param.id in liveValues) return liveValues[param.id];
+    const override = slot.params.find((item) => item.id === param.id);
+    return override ? override.value : param.current;
+  }
+
+  function stepFor(param: DeviceParamDto): number {
+    const span = Math.abs(param.max - param.min);
+    if (!Number.isFinite(span) || span <= 0) return 0.01;
+    if (span >= 1000) return 1;
+    if (span >= 50) return 0.1;
+    return 0.005;
+  }
+
+  function formatVal(value: number, unit: string): string {
+    if (!Number.isFinite(value)) return '0';
+    const abs = Math.abs(value);
+    const num = abs >= 100 ? value.toFixed(0) : abs >= 10 ? value.toFixed(1) : value.toFixed(2);
+    return unit ? `${num} ${unit}` : num;
+  }
+
+  function handleInput(param: DeviceParamDto, value: number): void {
+    const commandParamKey = clap ? String(param.id) : param.key;
+    let session = gestures.get(param.id);
+    if (!session || !session.isActive) {
+      session = new GestureSession<number>(
+        currentValue(param),
+        {
+          onPreview: (v) => {
+            liveValues = { ...liveValues, [param.id]: v };
+            return dawApi.previewDeviceParam(slot.id, param.id, v);
+          },
+          onCommit: async (v, gestureId) => {
+            await daw.setDeviceParam(slot.id, commandParamKey, v, gestureId);
+            const next = { ...liveValues };
+            delete next[param.id];
+            liveValues = next;
+          },
+        },
+        'param',
+      );
+      gestures.set(param.id, session);
+    }
+    session.update(value);
+  }
+
+  function handleRelease(param: DeviceParamDto): void {
+    const session = gestures.get(param.id);
+    if (!session) return;
+    gestures.delete(param.id);
+    void session.commit();
+  }
+
+  function resetDefault(param: DeviceParamDto): void {
+    const commandParamKey = clap ? String(param.id) : param.key;
+    void dawApi.previewDeviceParam(slot.id, param.id, param.default_value);
+    void daw.setDeviceParam(slot.id, commandParamKey, param.default_value);
+  }
+</script>
+
+<article class="device-card" class:bypassed={slot.bypassed}>
+  <header class="card-head">
+    <div class="title-col">
+      <div class="title-line">
+        <span class="slot-idx mono">#{index + 1}</span>
+        <strong class="device-name" title={slot.name}>{slot.name}</strong>
+      </div>
+      <div class="badges-line">
+        {#if clap}
+          <span class="badge audio">{daw.t('devices.clapBadge')}</span>
+        {:else if nodeCount !== null}
+          <span class="badge midi">
+            {daw.t('devices.transparentNodes', { count: nodeCount })}
+          </span>
+        {/if}
+      </div>
+    </div>
+
+    <div class="head-actions">
+      <button
+        type="button"
+        class="mini"
+        class:active={!slot.bypassed}
+        onclick={() => void daw.setDeviceBypass(slot.id, !slot.bypassed)}
+      >
+        {slot.bypassed ? daw.t('devices.bypass') : daw.t('devices.active')}
+      </button>
+      <button
+        type="button"
+        class="mini danger"
+        onclick={() => void daw.removeDevice(slot.id)}
+      >
+        {daw.t('devices.remove')}
+      </button>
+    </div>
+  </header>
+
+  {#if !clap && slot.polyphony !== null}
+    <div class="poly-row">
+      <span>{daw.t('devices.polyphony')}</span>
+      <select
+        class="mono"
+        value={String(slot.polyphony)}
+        onchange={(e) =>
+          void daw.setDevicePolyphony(slot.id, Number((e.currentTarget as HTMLSelectElement).value))}
+      >
+        {#each [1, 4, 8, 16, 32, 64] as voices}
+          <option value={String(voices)}>{voices}</option>
+        {/each}
+      </select>
+    </div>
+  {/if}
+
+  <div class="params-body">
+    {#if loading && params.length === 0}
+      <div class="params-msg">{daw.t('devices.loadingParams')}</div>
+    {:else if params.length === 0}
+      <div class="params-msg">{daw.t('devices.noParams')}</div>
+    {:else}
+      {#each params as param (param.id)}
+        {@const cur = currentValue(param)}
+        <div class="param-row" title={daw.t('devices.resetHint')}>
+          <div class="param-meta">
+            <span class="param-label">{param.name}</span>
+            <span class="param-val mono">{formatVal(cur, param.unit)}</span>
+          </div>
+          <input
+            type="range"
+            min={param.min}
+            max={param.max}
+            step={stepFor(param)}
+            value={cur}
+            oninput={(e) => handleInput(param, Number((e.currentTarget as HTMLInputElement).value))}
+            onpointerup={() => handleRelease(param)}
+            ondblclick={() => resetDefault(param)}
+          />
+        </div>
+      {/each}
+    {/if}
+  </div>
+</article>
+
+<style>
+  .device-card {
+    width: 268px;
+    flex-shrink: 0;
+    background: var(--bg-panel);
+    border: 1px solid var(--border-hairline);
+    border-radius: var(--radius-md);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .device-card.bypassed { opacity: 0.58; }
+
+  .card-head {
+    padding: 8px 10px;
+    background: var(--bg-elevated);
+    border-bottom: 1px solid var(--border-hairline);
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .title-col { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+  .title-line { display: flex; align-items: center; gap: 5px; }
+  .slot-idx { font-size: 10px; color: var(--text-muted); }
+  .device-name { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .head-actions { display: flex; gap: 4px; flex-shrink: 0; }
+  .mini { padding: 2px 6px; font-size: 10px; }
+
+  .poly-row {
+    padding: 5px 10px;
+    border-bottom: 1px solid var(--border-hairline);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11px;
+    color: var(--text-secondary);
+  }
+
+  .params-body { flex: 1; overflow-y: auto; padding: 8px 10px; display: flex; flex-direction: column; gap: 8px; }
+  .params-msg { color: var(--text-muted); font-size: 11px; padding: 12px 0; text-align: center; }
+  .param-row { display: flex; flex-direction: column; gap: 2px; }
+  .param-meta { display: flex; align-items: center; justify-content: space-between; font-size: 11px; }
+  .param-label { color: var(--text-secondary); }
+  .param-val { color: var(--accent-amber); font-size: 10px; }
+  .param-row input[type='range'] { width: 100%; margin: 0; }
+</style>

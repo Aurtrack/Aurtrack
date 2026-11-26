@@ -15,6 +15,7 @@ members = [
     "crates/aurtrack-runtime",
     "crates/aurtrack-cli",
     "crates/aurtrack-mcp",
+    "shells/desktop",
 ]
 
 [workspace.package]

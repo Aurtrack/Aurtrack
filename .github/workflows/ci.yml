@@ -62,6 +62,12 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@v2
         if: steps.has-cargo.outputs.exists == 'true'
+      - name: 准备前端构建占位目录（供 Tauri 宏校验）
+        if: steps.has-cargo.outputs.exists == 'true'
+        shell: bash
+        run: |
+          mkdir -p ui/dist
+          if [ ! -f ui/dist/index.html ]; then echo '<!doctype html>' > ui/dist/index.html; fi
       - name: 运行 Clippy
         if: steps.has-cargo.outputs.exists == 'true'
         run: cargo clippy --workspace --all-targets -- -D warnings

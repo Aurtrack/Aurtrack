@@ -1,0 +1,39 @@
+[package]
+name = "aurtrack-desktop"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lib]
+name = "aurtrack_desktop"
+path = "src/lib.rs"
+
+[[bin]]
+name = "aurtrack-desktop"
+path = "src/main.rs"
+
+[dependencies]
+aurtrack-command = { path = "../../crates/aurtrack-command" }
+aurtrack-core = { path = "../../crates/aurtrack-core" }
+aurtrack-doc = { path = "../../crates/aurtrack-doc" }
+aurtrack-graph = { path = "../../crates/aurtrack-graph" }
+aurtrack-host = { path = "../../crates/aurtrack-host" }
+aurtrack-io = { path = "../../crates/aurtrack-io" }
+aurtrack-ipc = { path = "../../crates/aurtrack-ipc" }
+aurtrack-runtime = { path = "../../crates/aurtrack-runtime" }
+rfd = { version = "0.15", default-features = false, features = ["gtk3"] }
+serde.workspace = true
+serde_json.workspace = true
+specta = { version = "=2.0.0-rc.28", features = ["derive", "function"] }
+specta-typescript = "0.0.15"
+tauri = { version = "2", features = ["specta"] }
+tauri-specta = { version = "=2.0.0-rc.29", features = ["derive", "typescript"] }
+
+[build-dependencies]
+tauri-build = "2"
+
+[lints]
+workspace = true
