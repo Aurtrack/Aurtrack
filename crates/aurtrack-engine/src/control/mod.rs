@@ -1,0 +1,292 @@
+mod command;
+
+use std::fmt;
+
+use aurtrack_core::{
+    BlockProcessor, BusId, Frame, Gain, MidiPitch, NodeId, Pan, TrackId, Velocity,
+};
+use rtrb::{Consumer, Producer, RingBuffer};
+
+pub use self::command::ControlMessage;
+pub(crate) use self::command::{InlineId, RealtimeCommand};
+
+use crate::{EngineError, PreparedSession};
+
+/// 单帧电平遥测最多携带的轨道峰值槽位数（固定栈数组，零堆分配）。
+pub const MAX_TELEMETRY_TRACKS: usize = 64;
+
+/// 控制线程 -> 音频线程无锁命令队列默认容量。
+pub const DEFAULT_CONTROL_QUEUE_CAPACITY: usize = 1024;
+
+/// 音频线程 -> 控制线程无锁遥测队列默认容量。
+pub const DEFAULT_TELEMETRY_QUEUE_CAPACITY: usize = 256;
+
+/// 音频线程 -> 控制线程旧资源回收队列默认容量。
+pub const DEFAULT_RETIRED_QUEUE_CAPACITY: usize = 64;
+
+/// 音频线程向控制/UI 线程单向推送的走带与立体声电平遥测帧（全栈布局，零堆分配）。
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TelemetryFrame {
+    pub transport_frame: Frame,
+    pub is_playing: bool,
+    pub master_peak: (f32, f32),
+    pub track_count: usize,
+    pub track_peaks: [(f32, f32); MAX_TELEMETRY_TRACKS],
+}
+
+impl TelemetryFrame {
+    pub const fn empty() -> Self {
+        Self {
+            transport_frame: Frame::ZERO,
+            is_playing: false,
+            master_peak: (0.0, 0.0),
+            track_count: 0,
+            track_peaks: [(0.0, 0.0); MAX_TELEMETRY_TRACKS],
+        }
+    }
+
+    /// 安全按轨道索引读取本帧遥测立体声峰值。
+    pub fn track_peak(&self, index: usize) -> Option<(f32, f32)> {
+        if index < self.track_count && index < MAX_TELEMETRY_TRACKS {
+            Some(self.track_peaks[index])
+        } else {
+            None
+        }
+    }
+}
+
+impl Default for TelemetryFrame {
+    fn default() -> Self {
+        Self::empty()
+    }
+}
+
+/// 音频线程退回给控制线程异步释放的堆对象，彻底避免音频回调触发 `dealloc`。
+#[non_exhaustive]
+pub enum RetiredResource {
+    Session(Box<PreparedSession>),
+    Processor(Box<dyn BlockProcessor>),
+}
+
+impl fmt::Debug for RetiredResource {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Session(session) => formatter
+                .debug_tuple("RetiredResource::Session")
+                .field(&session.track_count())
+                .finish(),
+            Self::Processor(_) => formatter
+                .debug_tuple("RetiredResource::Processor")
+                .finish_non_exhaustive(),
+        }
+    }
+}
+
+/// 引擎控制端句柄（由控制线程 / UI 后端持有），通过无锁 SPSC 环缓冲与音频线程通信。
+pub struct EngineControl {
+    command_tx: Producer<RealtimeCommand>,
+    telemetry_rx: Consumer<TelemetryFrame>,
+    retired_rx: Consumer<RetiredResource>,
+    latest_telemetry: Option<TelemetryFrame>,
+}
+
+impl fmt::Debug for EngineControl {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("EngineControl")
+            .field("command_slots_free", &self.command_tx.slots())
+            .field("telemetry_pending", &self.telemetry_rx.slots())
+            .field("retired_pending", &self.retired_rx.slots())
+            .finish_non_exhaustive()
+    }
+}
+
+impl EngineControl {
+    /// 发送任意控制消息到音频线程；发送 `SwapSession` 前会自动清理旧回收队列防止积压。
+    pub fn send(&mut self, message: ControlMessage) -> Result<(), EngineError> {
+        if matches!(message, ControlMessage::SwapSession(_)) {
+            let _ = self.drain_retired();
+        }
+        let command = RealtimeCommand::from_control(message)?;
+        self.push_command(command)
+    }
+
+    pub fn play(&mut self) -> Result<(), EngineError> {
+        self.push_command(RealtimeCommand::Play)
+    }
+
+    pub fn stop(&mut self) -> Result<(), EngineError> {
+        self.push_command(RealtimeCommand::Stop)
+    }
+
+    pub fn seek(&mut self, frame: Frame) -> Result<(), EngineError> {
+        self.push_command(RealtimeCommand::Seek(frame))
+    }
+
+    pub fn set_loop(&mut self, enabled: bool, start: Frame, end: Frame) -> Result<(), EngineError> {
+        if enabled && end <= start {
+            return Err(EngineError::InvalidConfig(format!(
+                "启用的循环区间非法：起帧 {} 不小于终帧 {}",
+                start.as_i64(),
+                end.as_i64()
+            )));
+        }
+        self.push_command(RealtimeCommand::SetLoop {
+            enabled,
+            start,
+            end,
+        })
+    }
+
+    pub fn set_track_mixer(
+        &mut self,
+        track_id: &TrackId,
+        gain: Gain,
+        pan: Pan,
+        muted: bool,
+        solo: bool,
+    ) -> Result<(), EngineError> {
+        let track_id = InlineId::try_from_str(track_id.as_str())?;
+        self.push_command(RealtimeCommand::SetTrackMixer {
+            track_id,
+            gain,
+            pan,
+            muted,
+            solo,
+        })
+    }
+
+    pub fn set_bus_mixer(
+        &mut self,
+        bus_id: &BusId,
+        gain: Gain,
+        pan: Pan,
+        muted: bool,
+        solo: bool,
+    ) -> Result<(), EngineError> {
+        let bus_id = InlineId::try_from_str(bus_id.as_str())?;
+        self.push_command(RealtimeCommand::SetBusMixer {
+            bus_id,
+            gain,
+            pan,
+            muted,
+            solo,
+        })
+    }
+
+    pub fn set_master_gain(&mut self, gain: Gain) -> Result<(), EngineError> {
+        self.push_command(RealtimeCommand::SetMasterGain(gain))
+    }
+
+    pub fn set_master_mixer(
+        &mut self,
+        gain: Gain,
+        pan: Pan,
+        muted: bool,
+    ) -> Result<(), EngineError> {
+        self.push_command(RealtimeCommand::SetMasterMixer { gain, pan, muted })
+    }
+
+    pub fn set_device_param(
+        &mut self,
+        node_id: &NodeId,
+        param_id: u32,
+        value: f64,
+    ) -> Result<(), EngineError> {
+        if !value.is_finite() {
+            return Err(EngineError::InvalidConfig(format!(
+                "设备参数 `{node_id}#{param_id}` 不是有限数：{value}"
+            )));
+        }
+        let node_id = InlineId::try_from_str(node_id.as_str())?;
+        self.push_command(RealtimeCommand::SetDeviceParam {
+            node_id,
+            param_id,
+            value,
+        })
+    }
+
+    pub fn audition_note(
+        &mut self,
+        track_id: &TrackId,
+        pitch: MidiPitch,
+        velocity: Velocity,
+        on: bool,
+    ) -> Result<(), EngineError> {
+        let track_id = InlineId::try_from_str(track_id.as_str())?;
+        self.push_command(RealtimeCommand::AuditionNote {
+            track_id,
+            pitch,
+            velocity,
+            on,
+        })
+    }
+
+    /// 原子热替换播放会话，同时自动回收之前退回的旧会话资源。
+    pub fn swap_session(&mut self, session: PreparedSession) -> Result<(), EngineError> {
+        let _ = self.drain_retired();
+        self.push_command(RealtimeCommand::SwapSession(Box::new(session)))
+    }
+
+    /// 排空遥测队列并返回最新一帧电平/走带快照；若期间无新帧则返回 `None`。
+    pub fn poll_telemetry(&mut self) -> Option<TelemetryFrame> {
+        let mut newest = None;
+        while let Ok(frame) = self.telemetry_rx.pop() {
+            newest = Some(frame);
+        }
+        if let Some(frame) = newest {
+            self.latest_telemetry = Some(frame);
+        }
+        newest
+    }
+
+    /// 刷新遥测队列并返回最近一次已知的遥测帧。
+    pub fn latest_telemetry(&mut self) -> Option<TelemetryFrame> {
+        let _ = self.poll_telemetry();
+        self.latest_telemetry
+    }
+
+    /// 在控制线程集中释放所有由音频线程退回的旧会话与旧处理器，返回回收数量。
+    pub fn drain_retired(&mut self) -> usize {
+        let mut count = 0_usize;
+        while let Ok(resource) = self.retired_rx.pop() {
+            drop(resource);
+            count += 1;
+        }
+        count
+    }
+
+    fn push_command(&mut self, command: RealtimeCommand) -> Result<(), EngineError> {
+        self.command_tx
+            .push(command)
+            .map_err(|_| EngineError::ChannelFull("控制命令队列"))
+    }
+}
+
+/// 供 `EngineRenderer` 独占持有的音频端无锁通道集合。
+pub(crate) struct RendererChannels {
+    pub(crate) command_rx: Consumer<RealtimeCommand>,
+    pub(crate) telemetry_tx: Producer<TelemetryFrame>,
+    pub(crate) retired_tx: Producer<RetiredResource>,
+}
+
+/// 构造一对无锁 SPSC 控制/遥测/回收通道。
+pub(crate) fn create_channel_pair() -> (EngineControl, RendererChannels) {
+    let (command_tx, command_rx) = RingBuffer::new(DEFAULT_CONTROL_QUEUE_CAPACITY);
+    let (telemetry_tx, telemetry_rx) = RingBuffer::new(DEFAULT_TELEMETRY_QUEUE_CAPACITY);
+    let (retired_tx, retired_rx) = RingBuffer::new(DEFAULT_RETIRED_QUEUE_CAPACITY);
+
+    let control = EngineControl {
+        command_tx,
+        telemetry_rx,
+        retired_rx,
+        latest_telemetry: None,
+    };
+    let renderer = RendererChannels {
+        command_rx,
+        telemetry_tx,
+        retired_tx,
+    };
+    (control, renderer)
+}

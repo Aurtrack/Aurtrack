@@ -1,0 +1,301 @@
+mod compile;
+mod events;
+mod pdc_plan;
+mod signature;
+
+use std::fmt;
+use std::sync::Arc;
+
+use aurtrack_core::{
+    BlockProcessor, BusId, DEFAULT_BLOCK_SIZE, Frame, Latency, MidiPitch, NodeId, NoteEvent,
+    ParamEvent, ParameterDescriptor, SampleRate, StereoBlock, Tempo, TrackId, Velocity,
+};
+use aurtrack_doc::{Project, TrackKind};
+use aurtrack_media::DecodedAudio;
+
+use self::signature::DeviceSignature;
+use crate::mixer::ChannelMixerState;
+use crate::pdc::PdcDelayLine;
+use crate::{EngineError, LoadedMediaBank, PluginFactory};
+
+/// 单个设备槽预分配的实时参数变更缓存容量（同 ID 参数就地覆盖，永不堆扩容）。
+pub(crate) const MAX_PENDING_PARAM_EVENTS: usize = 32;
+
+/// 单条轨道预分配的实时试听音符缓存容量（零分配）。
+pub(crate) const MAX_AUDITION_EVENTS: usize = 32;
+
+/// 实时试听音符使用的专用高位 `note_id` 掩码，确保不与时间线音符编号冲突。
+pub(crate) const AUDITION_NOTE_ID_MASK: u32 = 0x8000_0000;
+
+/// 轨道输出或发送的目标总线索引（编译期完成解析，音频线程零字符串查找）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BusTarget {
+    Master,
+    Bus(usize),
+}
+
+/// 轨道时间线上已换算为精确采样帧并排序的 MIDI 音符事件。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct ScheduledNoteEvent {
+    pub(crate) frame: Frame,
+    pub(crate) is_note_on: bool,
+    pub(crate) note_id: u32,
+    pub(crate) pitch: MidiPitch,
+    pub(crate) velocity: Velocity,
+}
+
+/// 轨道时间线上已换算为精确采样帧的音频素材片段。
+#[derive(Debug, Clone)]
+pub(crate) struct ScheduledAudioClip {
+    pub(crate) start_frame: Frame,
+    pub(crate) end_frame: Frame,
+    pub(crate) source_offset: usize,
+    pub(crate) gain: f32,
+    pub(crate) audio: Arc<DecodedAudio>,
+}
+
+/// 单个设备槽编译产物：封装处理器实例、结构指纹、目标参数与实时参数队列。
+pub(crate) struct CompiledDevice {
+    pub(crate) id: NodeId,
+    pub(crate) signature: DeviceSignature,
+    pub(crate) bypassed: bool,
+    pub(crate) latency: Latency,
+    pub(crate) processor: Box<dyn BlockProcessor>,
+    pub(crate) target_params: Vec<(u32, f64)>,
+    pub(crate) pending_initial_params: bool,
+    pub(crate) pending_param_events: [ParamEvent; MAX_PENDING_PARAM_EVENTS],
+    pub(crate) pending_param_len: usize,
+}
+
+impl fmt::Debug for CompiledDevice {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("CompiledDevice")
+            .field("id", &self.id)
+            .field("signature", &self.signature)
+            .field("bypassed", &self.bypassed)
+            .field("latency", &self.latency)
+            .field("target_params_len", &self.target_params.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl CompiledDevice {
+    /// 音频线程零分配入队参数事件：相同 `param_id` 就地覆盖为最新手势值。
+    pub(crate) fn enqueue_param_rt(&mut self, param_id: u32, value: f64) {
+        if !value.is_finite() {
+            return;
+        }
+        for (existing_id, existing_val) in &mut self.target_params {
+            if *existing_id == param_id {
+                *existing_val = value;
+                break;
+            }
+        }
+        for slot in &mut self.pending_param_events[..self.pending_param_len] {
+            if slot.param_id == param_id {
+                slot.value = value;
+                return;
+            }
+        }
+        if self.pending_param_len < MAX_PENDING_PARAM_EVENTS {
+            self.pending_param_events[self.pending_param_len] = ParamEvent::new(0, param_id, value);
+            self.pending_param_len += 1;
+        }
+    }
+
+    pub(crate) fn find_target_param(&self, param_id: u32) -> Option<f64> {
+        self.target_params
+            .iter()
+            .find_map(|&(id, value)| (id == param_id).then_some(value))
+    }
+}
+
+/// 轨道指向某条总线的发送计划与独立 PDC 延迟补偿线。
+#[derive(Debug)]
+pub(crate) struct CompiledSend {
+    pub(crate) target: BusTarget,
+    pub(crate) gain: f32,
+    pub(crate) pre_fader: bool,
+    pub(crate) pdc: PdcDelayLine,
+}
+
+/// 单条轨道的完整实时执行计划。
+#[derive(Debug)]
+pub(crate) struct CompiledTrack {
+    pub(crate) id: TrackId,
+    pub(crate) kind: TrackKind,
+    pub(crate) mixer: ChannelMixerState,
+    pub(crate) output_bus: BusTarget,
+    pub(crate) output_pdc: PdcDelayLine,
+    pub(crate) sends: Vec<CompiledSend>,
+    pub(crate) devices: Vec<CompiledDevice>,
+    pub(crate) note_events: Vec<ScheduledNoteEvent>,
+    pub(crate) audio_clips: Vec<ScheduledAudioClip>,
+    pub(crate) audition_queue: [NoteEvent; MAX_AUDITION_EVENTS],
+    pub(crate) audition_len: usize,
+    pub(crate) pending_all_notes_off: bool,
+}
+
+impl CompiledTrack {
+    /// 音频线程零分配入队试听音符事件；队列满时静默丢弃以避免堆分配。
+    pub(crate) fn enqueue_audition_rt(&mut self, pitch: MidiPitch, velocity: Velocity, on: bool) {
+        if self.audition_len >= MAX_AUDITION_EVENTS {
+            return;
+        }
+        let note_id = AUDITION_NOTE_ID_MASK | u32::from(pitch.as_u8());
+        let event = if on {
+            NoteEvent::NoteOn {
+                sample_offset: 0,
+                note_id,
+                pitch,
+                velocity,
+            }
+        } else {
+            NoteEvent::NoteOff {
+                sample_offset: 0,
+                note_id,
+                pitch,
+            }
+        };
+        self.audition_queue[self.audition_len] = event;
+        self.audition_len += 1;
+    }
+}
+
+/// 单条自定义混音总线的执行计划与预分配汇总缓冲。
+#[derive(Debug)]
+pub(crate) struct CompiledBus {
+    pub(crate) id: BusId,
+    pub(crate) mixer: ChannelMixerState,
+    pub(crate) devices: Vec<CompiledDevice>,
+    pub(crate) output_pdc: PdcDelayLine,
+    pub(crate) buffer: StereoBlock,
+}
+
+/// 由控制线程编译生成的完整实时播放会话，交由音频线程独占执行。
+#[derive(Debug)]
+pub struct PreparedSession {
+    pub(crate) sample_rate: SampleRate,
+    pub(crate) tempo: Tempo,
+    pub(crate) loop_enabled: bool,
+    pub(crate) loop_start: Frame,
+    pub(crate) loop_end: Frame,
+    pub(crate) total_frames: Frame,
+    pub(crate) total_pdc_latency: Latency,
+    pub(crate) master_mixer: ChannelMixerState,
+    pub(crate) buses: Vec<CompiledBus>,
+    pub(crate) tracks: Vec<CompiledTrack>,
+}
+
+impl PreparedSession {
+    /// 在控制线程校验工程并编译全部轨道、总线、事件表、设备链与全局 PDC 延迟补偿计划。
+    pub fn compile(
+        project: &Project,
+        media: &LoadedMediaBank,
+        plugins: &dyn PluginFactory,
+    ) -> Result<Self, EngineError> {
+        compile::compile_session(project, media, plugins)
+    }
+
+    pub const fn sample_rate(&self) -> SampleRate {
+        self.sample_rate
+    }
+
+    pub const fn tempo(&self) -> Tempo {
+        self.tempo
+    }
+
+    pub const fn loop_enabled(&self) -> bool {
+        self.loop_enabled
+    }
+
+    pub const fn loop_start(&self) -> Frame {
+        self.loop_start
+    }
+
+    pub const fn loop_end(&self) -> Frame {
+        self.loop_end
+    }
+
+    pub const fn total_frames(&self) -> Frame {
+        self.total_frames
+    }
+
+    /// 返回整张混音图对外呈现的总延迟补偿帧数（所有轨道/总线路径均已对齐到此值）。
+    pub const fn total_pdc_latency(&self) -> Latency {
+        self.total_pdc_latency
+    }
+
+    pub fn track_count(&self) -> usize {
+        self.tracks.len()
+    }
+
+    pub fn bus_count(&self) -> usize {
+        self.buses.len()
+    }
+
+    /// 返回按引擎执行顺序排列的轨道 ID 列表（与 `TelemetryFrame::track_peaks` 下标一一对应）。
+    pub fn track_ids(&self) -> Vec<TrackId> {
+        self.tracks.iter().map(|track| track.id.clone()).collect()
+    }
+
+    /// 按稳定设备节点 ID 查询对应处理器的统一参数元数据。
+    pub fn device_parameters(&self, node_id: &NodeId) -> Option<&[ParameterDescriptor]> {
+        for track in &self.tracks {
+            if let Some(device) = track.devices.iter().find(|dev| dev.id == *node_id) {
+                return Some(device.processor.parameters());
+            }
+        }
+        for bus in &self.buses {
+            if let Some(device) = bus.devices.iter().find(|dev| dev.id == *node_id) {
+                return Some(device.processor.parameters());
+            }
+        }
+        None
+    }
+
+    /// 在控制线程构造引擎对时若输出采样率与编译采样率不一致，重新准备处理器与平滑器。
+    pub(crate) fn reprepare_for_sample_rate(&mut self, sample_rate: SampleRate) {
+        if self.sample_rate == sample_rate {
+            return;
+        }
+        self.sample_rate = sample_rate;
+        self.master_mixer.set_sample_rate(sample_rate);
+        for bus in &mut self.buses {
+            bus.mixer.set_sample_rate(sample_rate);
+            for dev in &mut bus.devices {
+                let _ = dev.processor.prepare(sample_rate, DEFAULT_BLOCK_SIZE);
+            }
+        }
+        for track in &mut self.tracks {
+            track.mixer.set_sample_rate(sample_rate);
+            for dev in &mut track.devices {
+                let _ = dev.processor.prepare(sample_rate, DEFAULT_BLOCK_SIZE);
+            }
+        }
+    }
+
+    /// 根据当前轨道的 `solo` / `muted` 状态刷新所有轨道的可听性目标增益。
+    pub(crate) fn refresh_track_solo_state(&mut self) {
+        let any_solo = self.tracks.iter().any(|track| track.mixer.solo);
+        for track in &mut self.tracks {
+            let audible = track.mixer.is_effectively_audible(any_solo);
+            track.mixer.set_audible(audible);
+        }
+    }
+
+    /// 根据当前自定义总线的 `solo` / `muted` 状态刷新所有总线的可听性目标增益。
+    pub(crate) fn refresh_bus_solo_state(&mut self) {
+        let any_solo = self.buses.iter().any(|bus| bus.mixer.solo);
+        for bus in &mut self.buses {
+            let audible = bus.mixer.is_effectively_audible(any_solo);
+            bus.mixer.set_audible(audible);
+        }
+    }
+
+    /// 查询是否存在处于 Solo 状态的轨道。
+    pub(crate) fn any_track_solo(&self) -> bool {
+        self.tracks.iter().any(|track| track.mixer.solo)
+    }
+}

@@ -11,6 +11,7 @@ members = [
     "crates/aurtrack-command",
     "crates/aurtrack-ipc",
     "crates/aurtrack-io",
+    "crates/aurtrack-engine",
 ]
 
 [workspace.package]
@@ -26,6 +27,7 @@ blake3 = "1"
 cpal = "0.15"
 dirs = "6"
 getrandom = "0.3"
+rtrb = "0.3"
 rubato = "0.16"
 schemars = "0.8"
 serde = { version = "1", features = ["derive"] }

@@ -1,0 +1,21 @@
+[package]
+name = "aurtrack-engine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "Aurtrack v1 立体声多轨 DAW 音频引擎、混音台/PDC、无锁控制遥测与离线渲染分析"
+
+[dependencies]
+aurtrack-core = { path = "../aurtrack-core" }
+aurtrack-doc = { path = "../aurtrack-doc" }
+aurtrack-dsp = { path = "../aurtrack-dsp" }
+aurtrack-graph = { path = "../aurtrack-graph" }
+aurtrack-media = { path = "../aurtrack-media" }
+rtrb.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true
