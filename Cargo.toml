@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/aurtrack-core",
     "crates/aurtrack-graph",
+    "crates/aurtrack-doc",
     "crates/aurtrack-media",
     "crates/aurtrack-host",
     "crates/aurtrack-clap-fixture",
@@ -25,6 +26,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 symphonia = { version = "0.5", default-features = false, features = ["pcm", "wav", "flac", "mp3"] }
 thiserror = "2"
+zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

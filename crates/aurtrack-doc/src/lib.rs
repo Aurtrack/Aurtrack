@@ -1,0 +1,36 @@
+//! 职责：
+//! - 定义 Aurtrack v1 纯数据工程文档模型（`Project`、`Track`、`Bus`、`Clip`、`Note`、`DeviceSlot`、`MediaAsset`）
+//! - 提供严格的工程静态校验（格式版本、循环区间、全局实体 ID 唯一性、引用完整性与节点组库合法性）
+//! - 提供工程文件夹原子持久化（`project.json` + `blake3` 去重 `media/` + 可重建 `cache/`）与单文件 ZIP 归档导入导出
+//! - 基于 `schemars` 自动生成 `Project` 的 JSON Schema 契约
+//!
+//! 禁止：
+//! - 依赖音频引擎、音频设备 IO、插件宿主实现或 UI crate
+//! - 存储任何 UI 像素坐标、颜色、缩放或折叠状态等表现层字段
+//! - 引入 `unsafe` 代码
+
+#![forbid(unsafe_code)]
+
+pub mod error;
+pub mod mixer;
+pub mod model;
+pub mod schema;
+pub mod store;
+pub mod track;
+pub mod validate;
+
+#[cfg(test)]
+mod tests;
+
+pub use error::DocError;
+pub use mixer::{Bus, BusIdExt, BusSend, MASTER_BUS_ID, MixerChannel, master_bus_id};
+pub use model::{DEFAULT_PROJECT_BARS, PROJECT_FORMAT_VERSION, Project};
+pub use schema::{project_json_schema, project_schema_json};
+pub use store::{
+    CACHE_DIR_NAME, MEDIA_DIR_NAME, PROJECT_FILE_NAME, export_archive, import_archive,
+    import_media_bytes, load_folder, resolve_media_path, save_folder, verify_media_files,
+};
+pub use track::{
+    Clip, ClipContent, DEFAULT_POLYPHONY, DeviceSlot, MediaAsset, Note, Track, TrackKind,
+};
+pub use validate::validate_project;
