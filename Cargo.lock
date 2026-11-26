@@ -56,6 +56,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "aurtrack-dsp"
+version = "0.1.0-alpha.0"
+dependencies = [
+ "aurtrack-core",
+ "aurtrack-graph",
+ "thiserror",
+]
+
+[[package]]
 name = "aurtrack-graph"
 version = "0.1.0-alpha.0"
 dependencies = [

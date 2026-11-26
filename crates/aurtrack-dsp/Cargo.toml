@@ -1,0 +1,17 @@
+[package]
+name = "aurtrack-dsp"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "Aurtrack v1 统一块级透明节点图编译器与实时零分配立体声执行器"
+
+[dependencies]
+aurtrack-core = { path = "../aurtrack-core" }
+aurtrack-graph = { path = "../aurtrack-graph" }
+thiserror.workspace = true
+
+[lints]
+workspace = true
