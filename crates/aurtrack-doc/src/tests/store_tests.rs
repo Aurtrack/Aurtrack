@@ -205,7 +205,7 @@ fn export_and_import_archive_round_trip_excludes_cache() -> TestResult {
     let mut reader = ZipArchive::new(zip_file)?;
     let mut entry_names = Vec::new();
     for idx in 0..reader.len() {
-        entry_names.push(reader.by_index(idx)?.name().to_owned());
+        entry_names.push(reader.by_index(idx)?.name()?.into_owned());
     }
     assert!(entry_names.iter().any(|name| name == PROJECT_FILE_NAME));
     assert!(entry_names.iter().any(|name| name.starts_with("media/")));

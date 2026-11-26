@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 authors.workspace = true
+publish.workspace = true
 description = "Aurtrack v1 MCP（Model Context Protocol）JSON-RPC 2.0 服务端"
 
 [lib]

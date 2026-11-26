@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 authors.workspace = true
+publish.workspace = true
 description = "Aurtrack v1 组合根与统一运行时会话：串联文档、引擎、媒体、CLAP 宿主与实时音频输出"
 
 [dependencies]

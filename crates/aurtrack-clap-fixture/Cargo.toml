@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 authors.workspace = true
+publish.workspace = true
 description = "Aurtrack v1 仓内真实 CLAP 测试夹具动态库（包含立体声增益效果器与正弦波乐器）"
 
 [lib]

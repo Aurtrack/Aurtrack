@@ -111,8 +111,6 @@ jobs:
           fi
       - uses: pnpm/action-setup@v4
         if: steps.has-ui.outputs.exists == 'true'
-        with:
-          version: 11
       - uses: actions/setup-node@v4
         if: steps.has-ui.outputs.exists == 'true'
         with:

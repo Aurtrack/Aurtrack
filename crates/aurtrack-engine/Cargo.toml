@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 authors.workspace = true
+publish.workspace = true
 description = "Aurtrack v1 立体声多轨 DAW 音频引擎、混音台/PDC、无锁控制遥测与离线渲染分析"
 
 [dependencies]

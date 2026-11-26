@@ -55,7 +55,7 @@ scripts/                  自动化工程门禁脚本
 
 ## 快速构建与验证
 
-前置环境：Rust 1.88+、Node.js 24+、pnpm 11+（Linux 桌面编译需 `libasound2-dev`、`libwebkit2gtk-4.1-dev`、`libayatana-appindicator3-dev`、`librsvg2-dev`）。
+前置环境：Rust 1.89+、Node.js 24+、pnpm 11+（Linux 桌面编译需 `libasound2-dev`、`libwebkit2gtk-4.1-dev`、`libayatana-appindicator3-dev`、`librsvg2-dev`）。
 
 ```bash
 # 1. 安装前端与提交钩子依赖

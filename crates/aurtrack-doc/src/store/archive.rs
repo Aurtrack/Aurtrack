@@ -86,7 +86,8 @@ pub fn import_archive(archive_path: &Path, target_dir: &Path) -> Result<Project,
 
     for idx in 0..archive.len() {
         let mut entry = archive.by_index(idx)?;
-        let Some(rel_path) = sanitize_archive_entry(entry.name(), entry.is_dir())? else {
+        let entry_name = entry.name()?.into_owned();
+        let Some(rel_path) = sanitize_archive_entry(&entry_name, entry.is_dir())? else {
             continue;
         };
         let dest = target_dir.join(rel_path);
@@ -162,7 +163,7 @@ fn validate_archive_entries(archive: &mut ZipArchive<File>) -> Result<bool, DocE
     let mut has_project_json = false;
     for idx in 0..archive.len() {
         let entry = archive.by_index(idx)?;
-        let raw_name = entry.name().to_owned();
+        let raw_name = entry.name()?.into_owned();
         let is_symlink = entry
             .unix_mode()
             .is_some_and(|mode| (mode & UNIX_FILE_TYPE_MASK) == UNIX_SYMLINK_TYPE);

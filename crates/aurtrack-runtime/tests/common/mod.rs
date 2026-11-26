@@ -83,13 +83,17 @@ fn scanner_binary_filename() -> &'static str {
 
 fn target_search_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(exe_dir) = exe.parent()
-    {
-        dirs.push(exe_dir.to_path_buf());
-        if let Some(profile_dir) = exe_dir.parent() {
-            dirs.push(profile_dir.to_path_buf());
-            dirs.push(profile_dir.join("deps"));
+    if let Ok(exe) = std::env::current_exe() {
+        for ancestor in exe.ancestors().skip(1) {
+            dirs.push(ancestor.to_path_buf());
+            dirs.push(ancestor.join("deps"));
+            if ancestor.file_name().is_some_and(|name| name == "target") {
+                for profile in ["debug", "release"] {
+                    dirs.push(ancestor.join(profile));
+                    dirs.push(ancestor.join(profile).join("deps"));
+                }
+                break;
+            }
         }
     }
     if let Some(target_dir) = std::env::var_os("CARGO_TARGET_DIR") {
@@ -97,6 +101,16 @@ fn target_search_dirs() -> Vec<PathBuf> {
         for profile in ["debug", "release"] {
             dirs.push(base.join(profile));
             dirs.push(base.join(profile).join("deps"));
+        }
+    }
+    if let Some(workspace_root) = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(Path::parent)
+    {
+        let target = workspace_root.join("target");
+        for profile in ["debug", "release"] {
+            dirs.push(target.join(profile));
+            dirs.push(target.join(profile).join("deps"));
         }
     }
     dirs

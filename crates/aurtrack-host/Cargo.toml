@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 authors.workspace = true
+publish.workspace = true
 description = "Aurtrack v1 CLAP 插件宿主、独立进程防崩扫描器与 BlockProcessor 适配层"
 
 [[bin]]
