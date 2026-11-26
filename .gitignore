@@ -1,0 +1,27 @@
+/target
+**/node_modules
+/dist
+/build
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.idea/
+.vscode/
+*.log
+
+# 本地临时文件，禁止入库。
+/tmp
+/demo.wav
+/demo/
+*.peakcache
+
+# Tauri 构建产物。
+shells/desktop/gen/
+
+# Vite 与测试构建产物。
+/ui/dist
+/ui/coverage
+
+# Crate 本地测试临时输出。
+crates/*/target/

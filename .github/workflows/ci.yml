@@ -1,0 +1,118 @@
+name: 持续集成
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  guardrails:
+    name: 工程门禁与格式
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: 校验单文件规模与红线
+        run: node scripts/check-guardrails.mjs
+      - name: 安装 Rust 工具链
+        if: hashFiles('Cargo.toml') != ''
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - name: 校验 Rust 代码格式
+        if: hashFiles('Cargo.toml') != ''
+        run: cargo fmt --all -- --check
+
+  rust:
+    name: Rust 检查与测试 (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - name: 检查是否存在 Rust Workspace
+        id: has-cargo
+        shell: bash
+        run: |
+          if [ -f Cargo.toml ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: 安装 Linux 音频与桌面依赖
+        if: steps.has-cargo.outputs.exists == 'true' && runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+      - name: 安装 Rust 工具链
+        if: steps.has-cargo.outputs.exists == 'true'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        if: steps.has-cargo.outputs.exists == 'true'
+      - name: 运行 Clippy
+        if: steps.has-cargo.outputs.exists == 'true'
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: 运行全部测试
+        if: steps.has-cargo.outputs.exists == 'true'
+        run: cargo test --workspace
+
+  deny:
+    name: 依赖许可证与安全审计
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 检查 Cargo.lock
+        id: has-lock
+        run: |
+          if [ -f Cargo.lock ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        if: steps.has-lock.outputs.exists == 'true'
+
+  ui:
+    name: 前端类型、单测与构建
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 检查前端包
+        id: has-ui
+        run: |
+          if [ -f ui/package.json ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: pnpm/action-setup@v4
+        if: steps.has-ui.outputs.exists == 'true'
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        if: steps.has-ui.outputs.exists == 'true'
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: 安装依赖
+        if: steps.has-ui.outputs.exists == 'true'
+        run: pnpm install --frozen-lockfile
+      - name: 运行前端检查与测试
+        if: steps.has-ui.outputs.exists == 'true'
+        run: |
+          pnpm --dir ui check
+          pnpm --dir ui test
+          pnpm --dir ui build

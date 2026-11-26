@@ -1,0 +1,15 @@
+# Lefthook：本地快速门禁；GitHub Actions CI 是最终事实来源。
+
+pre-commit:
+  parallel: true
+  commands:
+    rustfmt:
+      glob: "*.rs"
+      run: cargo fmt --all -- --check
+    guardrails:
+      run: node scripts/check-guardrails.mjs
+
+commit-msg:
+  commands:
+    commitlint:
+      run: pnpm exec commitlint --edit {1}
