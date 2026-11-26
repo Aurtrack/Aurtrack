@@ -1,0 +1,56 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/aurtrack-core",
+]
+
+[workspace.package]
+version = "0.1.0-alpha.0"
+edition = "2024"
+rust-version = "1.88"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/Aurtrack/Aurtrack"
+authors = ["Aurtrack contributors"]
+
+[workspace.dependencies]
+getrandom = "0.3"
+schemars = "0.8"
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+missing_debug_implementations = "warn"
+unreachable_pub = "warn"
+
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+undocumented_unsafe_blocks = "deny"
+dbg_macro = "deny"
+todo = "warn"
+# 保留 too_many_lines 强制拆分函数；仅放行与音频数值换算和中文文档冲突的噪声规则。
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+must_use_candidate = "allow"
+module_name_repetitions = "allow"
+doc_markdown = "allow"
+cast_precision_loss = "allow"
+cast_possible_truncation = "allow"
+cast_sign_loss = "allow"
+cast_lossless = "allow"
+cast_possible_wrap = "allow"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+debug = "line-tables-only"
+
+[profile.dev]
+# 开发态仅优化外部依赖，自身 crate 保持快速增量编译。
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 2
