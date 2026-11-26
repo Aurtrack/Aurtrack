@@ -32,6 +32,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "aurtrack-command"
+version = "0.1.0-alpha.0"
+dependencies = [
+ "aurtrack-core",
+ "aurtrack-doc",
+ "aurtrack-graph",
+ "schemars",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "aurtrack-core"
 version = "0.1.0-alpha.0"
 dependencies = [

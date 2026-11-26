@@ -1,0 +1,105 @@
+use aurtrack_core::{BusId, Gain, Pan, TrackId};
+use aurtrack_doc::TrackKind;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use super::MixerPatch;
+
+/// `track.create` 参数：创建一条新的 MIDI 或音频轨道。
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TrackCreateArgs {
+    /// 可选显式轨道 ID；缺省时自动生成 ULID。
+    #[serde(default)]
+    pub id: Option<TrackId>,
+    pub name: String,
+    pub kind: TrackKind,
+    /// 输出目标总线；缺省为主总线 `"bus-master"`。
+    #[serde(default)]
+    pub output_bus: Option<BusId>,
+    /// 可选初始混音通道参数。
+    #[serde(default)]
+    pub mixer: Option<MixerPatch>,
+}
+
+/// `track.delete` 参数：删除指定轨道及其包含的片段与设备槽。
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TrackDeleteArgs {
+    pub track_id: TrackId,
+}
+
+/// `track.update` 参数：更新轨道名称、输出路由与混音通道参数（支持 `gesture_id` 合并撤销）。
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TrackUpdateArgs {
+    pub track_id: TrackId,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub output_bus: Option<BusId>,
+    #[serde(default)]
+    pub gain: Option<Gain>,
+    #[serde(default)]
+    pub pan: Option<Pan>,
+    #[serde(default)]
+    pub muted: Option<bool>,
+    #[serde(default)]
+    pub solo: Option<bool>,
+}
+
+/// `track.send_set` 参数：新增、更新或移除轨道指向指定总线的发送路由。
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TrackSendSetArgs {
+    pub track_id: TrackId,
+    pub target_bus: BusId,
+    /// 发送线性增益（新增时缺省为 `1.0`；`remove = true` 时忽略）。
+    #[serde(default)]
+    pub gain: Option<Gain>,
+    /// 是否推子前发送（新增时缺省为 `false`）。
+    #[serde(default)]
+    pub pre_fader: Option<bool>,
+    /// 为 `true` 时移除该轨道指向 `target_bus` 的发送路由。
+    #[serde(default)]
+    pub remove: bool,
+}
+
+/// `bus.create` 参数：创建一条新的辅助或子混音总线。
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BusCreateArgs {
+    /// 可选显式总线 ID；缺省时自动生成 ULID（不可使用保留的 `"bus-master"`）。
+    #[serde(default)]
+    pub id: Option<BusId>,
+    pub name: String,
+    #[serde(default)]
+    pub mixer: Option<MixerPatch>,
+}
+
+/// `bus.delete` 参数：删除指定自定义总线。
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BusDeleteArgs {
+    pub bus_id: BusId,
+    /// 若仍有轨道输出或发送指向该总线，为 `true` 时自动重定向到主总线并移除对应发送；默认 `false` 拒绝删除。
+    #[serde(default)]
+    pub reassign_to_master: bool,
+}
+
+/// `bus.update` 参数：更新总线名称或混音通道参数（支持 `"bus-master"` 与 `gesture_id` 合并撤销）。
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BusUpdateArgs {
+    pub bus_id: BusId,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub gain: Option<Gain>,
+    #[serde(default)]
+    pub pan: Option<Pan>,
+    #[serde(default)]
+    pub muted: Option<bool>,
+    #[serde(default)]
+    pub solo: Option<bool>,
+}

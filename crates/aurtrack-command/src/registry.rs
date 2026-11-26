@@ -1,0 +1,78 @@
+use crate::protocol::CommandSpec;
+use crate::registry_catalog::COMMAND_REGISTRY;
+
+/// 全部已注册命令的稳定标识常量，避免在分发器与上层调用中硬编码易错字符串。
+pub mod cmd_ids {
+    pub const SYSTEM_DESCRIBE: &str = "system.describe";
+    pub const SYSTEM_NODE_TYPES: &str = "system.node_types";
+    pub const SYSTEM_PROJECT_SCHEMA: &str = "system.project_schema";
+
+    pub const PROJECT_CREATE: &str = "project.create";
+    pub const PROJECT_SUMMARY: &str = "project.summary";
+    pub const PROJECT_QUERY: &str = "project.query";
+    pub const PROJECT_UPDATE: &str = "project.update";
+    pub const PROJECT_SAVE: &str = "project.save";
+    pub const PROJECT_OPEN: &str = "project.open";
+    pub const PROJECT_EXPORT_ARCHIVE: &str = "project.export_archive";
+    pub const PROJECT_IMPORT_ARCHIVE: &str = "project.import_archive";
+
+    pub const TRACK_CREATE: &str = "track.create";
+    pub const TRACK_DELETE: &str = "track.delete";
+    pub const TRACK_UPDATE: &str = "track.update";
+    pub const TRACK_SEND_SET: &str = "track.send_set";
+
+    pub const BUS_CREATE: &str = "bus.create";
+    pub const BUS_DELETE: &str = "bus.delete";
+    pub const BUS_UPDATE: &str = "bus.update";
+
+    pub const DEVICE_ADD_GROUP: &str = "device.add_group";
+    pub const DEVICE_ADD_CLAP: &str = "device.add_clap";
+    pub const DEVICE_REMOVE: &str = "device.remove";
+    pub const DEVICE_SET_PARAM: &str = "device.set_param";
+    pub const DEVICE_SET_BYPASS: &str = "device.set_bypass";
+    pub const DEVICE_SET_POLYPHONY: &str = "device.set_polyphony";
+
+    pub const GROUP_DUPLICATE: &str = "group.duplicate";
+    pub const GROUP_SET_GRAPH: &str = "group.set_graph";
+
+    pub const CLIP_CREATE: &str = "clip.create";
+    pub const CLIP_DELETE: &str = "clip.delete";
+    pub const CLIP_UPDATE: &str = "clip.update";
+
+    pub const NOTE_ADD: &str = "note.add";
+    pub const NOTE_UPDATE: &str = "note.update";
+    pub const NOTE_DELETE: &str = "note.delete";
+
+    pub const HISTORY_UNDO: &str = "history.undo";
+    pub const HISTORY_REDO: &str = "history.redo";
+    pub const HISTORY_STATUS: &str = "history.status";
+    pub const TRANSACTION_BATCH: &str = "transaction.batch";
+
+    pub const TRANSPORT_PLAY: &str = "transport.play";
+    pub const TRANSPORT_STOP: &str = "transport.stop";
+    pub const TRANSPORT_SEEK: &str = "transport.seek";
+    pub const TRANSPORT_STATE: &str = "transport.state";
+    pub const TRANSPORT_AUDITION: &str = "transport.audition";
+
+    pub const RENDER_WAV: &str = "render.wav";
+    pub const MEDIA_IMPORT: &str = "media.import";
+    pub const PLUGIN_SCAN: &str = "plugin.scan";
+    pub const PLUGIN_INSPECT: &str = "plugin.inspect";
+}
+
+/// 返回全量静态命令注册表切片。
+pub fn registry() -> &'static [CommandSpec] {
+    COMMAND_REGISTRY
+}
+
+/// 按精确稳定命令 ID 查找命令规范（如 `"device.add_group"`）。
+pub fn find_command(id: &str) -> Option<&'static CommandSpec> {
+    COMMAND_REGISTRY.iter().find(|entry| entry.id == id)
+}
+
+/// 按精确 MCP 工具名查表还原命令规范（不做任何脆弱的字符串替换还原）。
+pub fn find_by_mcp_name(mcp_name: &str) -> Option<&'static CommandSpec> {
+    COMMAND_REGISTRY
+        .iter()
+        .find(|entry| entry.mcp_name == mcp_name)
+}

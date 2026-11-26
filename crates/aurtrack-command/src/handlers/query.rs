@@ -1,0 +1,356 @@
+use std::path::Path;
+
+use aurtrack_core::{AssetId, BusId, ClipId, GroupId, TrackId};
+use aurtrack_doc::{ClipContent, MASTER_BUS_ID, Project, Track};
+use aurtrack_graph::NodeGroup;
+use serde_json::{Value, json};
+
+use crate::args::{EmptyArgs, ProjectQueryArgs};
+use crate::error::CommandError;
+
+use super::summary::{
+    build_project_summary, count_track_notes, summarize_bus, summarize_clip, summarize_group,
+    summarize_track,
+};
+use super::{paginate_bounds, parse_args, to_json};
+
+const DEFAULT_QUERY_LIMIT: usize = 50;
+const MAX_QUERY_LIMIT: usize = 500;
+
+/// 处理 `project.summary`：返回省 token 的工程紧凑摘要。
+pub(crate) fn handle_project_summary(
+    project: &Project,
+    project_dir: Option<&Path>,
+    raw: Value,
+) -> Result<Value, CommandError> {
+    let _: EmptyArgs = parse_args(raw)?;
+    Ok(build_project_summary(project, project_dir))
+}
+
+/// 处理 `project.query`：支持路径寻址与分页，按需精确提取局部文档数据。
+pub(crate) fn handle_project_query(project: &Project, raw: Value) -> Result<Value, CommandError> {
+    let args: ProjectQueryArgs = parse_args(raw)?;
+    let segments = parse_query_path(&args.path)?;
+
+    match segments.as_slice() {
+        ["tracks"] => query_tracks(project, &args),
+        ["tracks", track_id] => query_track(project, track_id, &args),
+        ["tracks", track_id, "clips"] => query_track_clips(project, track_id, &args),
+        ["tracks", track_id, "clips", clip_id] => query_clip(project, track_id, clip_id, &args),
+        ["buses"] => query_buses(project, &args),
+        ["buses", bus_id] => query_bus(project, bus_id, &args),
+        ["groups"] => query_groups(project, &args),
+        ["groups", group_id] => query_group(project, group_id, &args),
+        ["assets"] => query_assets(project, &args),
+        ["assets", asset_id] => query_asset(project, asset_id, &args),
+        _ => Err(CommandError::InvalidArgs(format!(
+            "不支持的查询路径 `{}`，可用路径：/tracks、/tracks/{{id}}、/tracks/{{id}}/clips、\
+             /tracks/{{id}}/clips/{{cid}}、/buses、/buses/{{id}}、/groups、/groups/{{gid}}、/assets、/assets/{{aid}}",
+            args.path
+        ))),
+    }
+}
+
+fn parse_query_path(path: &str) -> Result<Vec<&str>, CommandError> {
+    let trimmed = path.trim();
+    if !trimmed.starts_with('/') {
+        return Err(CommandError::InvalidArgs(format!(
+            "查询路径必须以 `/` 开头：{path}"
+        )));
+    }
+    let segments: Vec<&str> = trimmed
+        .trim_end_matches('/')
+        .split('/')
+        .skip(1)
+        .filter(|seg| !seg.is_empty())
+        .collect();
+    if segments.is_empty() {
+        return Err(CommandError::InvalidArgs(
+            "查询路径不能为空，请指定如 /tracks、/buses、/groups 或 /assets".to_owned(),
+        ));
+    }
+    Ok(segments)
+}
+
+fn query_tracks(project: &Project, args: &ProjectQueryArgs) -> Result<Value, CommandError> {
+    let total = project.tracks.len();
+    let (start, end, limit) = paginate_bounds(
+        total,
+        args.offset,
+        args.limit,
+        DEFAULT_QUERY_LIMIT,
+        MAX_QUERY_LIMIT,
+    )?;
+    let items: Vec<Value> = project.tracks[start..end]
+        .iter()
+        .map(|track| summarize_track(track, count_track_notes(track)))
+        .collect();
+
+    Ok(json!({
+        "path": args.path,
+        "total": total,
+        "offset": args.offset,
+        "limit": limit,
+        "items": items,
+    }))
+}
+
+fn query_track(
+    project: &Project,
+    raw_id: &str,
+    args: &ProjectQueryArgs,
+) -> Result<Value, CommandError> {
+    let track = find_track_by_str(project, raw_id)?;
+    let clips = if args.detailed {
+        to_json(&track.clips)?
+    } else {
+        Value::Array(track.clips.iter().map(summarize_clip).collect())
+    };
+    Ok(json!({
+        "path": args.path,
+        "track": {
+            "id": track.id,
+            "name": track.name,
+            "kind": track.kind,
+            "mixer": track.mixer,
+            "output_bus": track.output_bus,
+            "sends": track.sends,
+            "devices": track.devices,
+            "clips": clips,
+        }
+    }))
+}
+
+fn query_track_clips(
+    project: &Project,
+    raw_track_id: &str,
+    args: &ProjectQueryArgs,
+) -> Result<Value, CommandError> {
+    let track = find_track_by_str(project, raw_track_id)?;
+    let total = track.clips.len();
+    let (start, end, limit) = paginate_bounds(
+        total,
+        args.offset,
+        args.limit,
+        DEFAULT_QUERY_LIMIT,
+        MAX_QUERY_LIMIT,
+    )?;
+    let items: Vec<Value> = track.clips[start..end].iter().map(summarize_clip).collect();
+
+    Ok(json!({
+        "path": args.path,
+        "track_id": track.id,
+        "total": total,
+        "offset": args.offset,
+        "limit": limit,
+        "items": items,
+    }))
+}
+
+fn query_clip(
+    project: &Project,
+    raw_track_id: &str,
+    raw_clip_id: &str,
+    args: &ProjectQueryArgs,
+) -> Result<Value, CommandError> {
+    let track = find_track_by_str(project, raw_track_id)?;
+    let clip_id = ClipId::new(raw_clip_id)?;
+    let Some(clip) = track.clips.iter().find(|item| item.id == clip_id) else {
+        return Err(CommandError::NotFound(format!(
+            "轨道 `{}` 中不存在片段 `{clip_id}`",
+            track.id
+        )));
+    };
+
+    match &clip.content {
+        ClipContent::Midi { notes } => {
+            let total = notes.len();
+            let (start, end, limit) = paginate_bounds(
+                total,
+                args.offset,
+                args.limit,
+                DEFAULT_QUERY_LIMIT,
+                MAX_QUERY_LIMIT,
+            )?;
+            Ok(json!({
+                "path": args.path,
+                "track_id": track.id,
+                "clip": {
+                    "id": clip.id,
+                    "name": clip.name,
+                    "start": clip.start,
+                    "duration": clip.duration,
+                    "type": "midi",
+                    "notes_total": total,
+                    "offset": args.offset,
+                    "limit": limit,
+                    "notes": &notes[start..end],
+                }
+            }))
+        },
+        ClipContent::Audio {
+            asset_id,
+            source_offset_frames,
+            gain,
+        } => Ok(json!({
+            "path": args.path,
+            "track_id": track.id,
+            "clip": {
+                "id": clip.id,
+                "name": clip.name,
+                "start": clip.start,
+                "duration": clip.duration,
+                "type": "audio",
+                "asset_id": asset_id,
+                "source_offset_frames": source_offset_frames,
+                "gain": gain,
+            }
+        })),
+        _ => Err(CommandError::InternalError(
+            "遇到未支持的片段内容变体".to_owned(),
+        )),
+    }
+}
+
+fn query_buses(project: &Project, args: &ProjectQueryArgs) -> Result<Value, CommandError> {
+    let total = project.buses.len();
+    let (start, end, limit) = paginate_bounds(
+        total,
+        args.offset,
+        args.limit,
+        DEFAULT_QUERY_LIMIT,
+        MAX_QUERY_LIMIT,
+    )?;
+    let items: Vec<Value> = project.buses[start..end]
+        .iter()
+        .map(summarize_bus)
+        .collect();
+
+    Ok(json!({
+        "path": args.path,
+        "master": {
+            "id": MASTER_BUS_ID,
+            "mixer": project.master,
+        },
+        "total": total,
+        "offset": args.offset,
+        "limit": limit,
+        "items": items,
+    }))
+}
+
+fn query_bus(
+    project: &Project,
+    raw_bus_id: &str,
+    args: &ProjectQueryArgs,
+) -> Result<Value, CommandError> {
+    if raw_bus_id == MASTER_BUS_ID {
+        return Ok(json!({
+            "path": args.path,
+            "bus": {
+                "id": MASTER_BUS_ID,
+                "name": "主总线",
+                "is_master": true,
+                "mixer": project.master,
+            }
+        }));
+    }
+    let bus_id = BusId::new(raw_bus_id)?;
+    let Some(bus) = project.find_bus(&bus_id) else {
+        return Err(CommandError::NotFound(format!("总线 `{bus_id}` 不存在")));
+    };
+    Ok(json!({
+        "path": args.path,
+        "bus": to_json(bus)?,
+    }))
+}
+
+fn query_groups(project: &Project, args: &ProjectQueryArgs) -> Result<Value, CommandError> {
+    let all: Vec<&NodeGroup> = project.groups.values().collect();
+    let total = all.len();
+    let (start, end, limit) = paginate_bounds(
+        total,
+        args.offset,
+        args.limit,
+        DEFAULT_QUERY_LIMIT,
+        MAX_QUERY_LIMIT,
+    )?;
+    let items: Vec<Value> = all[start..end]
+        .iter()
+        .copied()
+        .map(summarize_group)
+        .collect();
+
+    Ok(json!({
+        "path": args.path,
+        "total": total,
+        "offset": args.offset,
+        "limit": limit,
+        "items": items,
+    }))
+}
+
+fn query_group(
+    project: &Project,
+    raw_group_id: &str,
+    args: &ProjectQueryArgs,
+) -> Result<Value, CommandError> {
+    let group_id = GroupId::new(raw_group_id)?;
+    let Some(group) = project.groups.get(&group_id) else {
+        return Err(CommandError::NotFound(format!(
+            "节点组 `{group_id}` 不存在"
+        )));
+    };
+    Ok(json!({
+        "path": args.path,
+        "group": to_json(group)?,
+    }))
+}
+
+fn query_assets(project: &Project, args: &ProjectQueryArgs) -> Result<Value, CommandError> {
+    let all: Vec<_> = project.assets.values().collect();
+    let total = all.len();
+    let (start, end, limit) = paginate_bounds(
+        total,
+        args.offset,
+        args.limit,
+        DEFAULT_QUERY_LIMIT,
+        MAX_QUERY_LIMIT,
+    )?;
+    let mut items = Vec::with_capacity(end - start);
+    for asset in &all[start..end] {
+        items.push(to_json(*asset)?);
+    }
+
+    Ok(json!({
+        "path": args.path,
+        "total": total,
+        "offset": args.offset,
+        "limit": limit,
+        "items": items,
+    }))
+}
+
+fn query_asset(
+    project: &Project,
+    raw_asset_id: &str,
+    args: &ProjectQueryArgs,
+) -> Result<Value, CommandError> {
+    let asset_id = AssetId::new(raw_asset_id)?;
+    let Some(asset) = project.assets.get(&asset_id) else {
+        return Err(CommandError::NotFound(format!(
+            "媒体素材 `{asset_id}` 不存在"
+        )));
+    };
+    Ok(json!({
+        "path": args.path,
+        "asset": to_json(asset)?,
+    }))
+}
+
+fn find_track_by_str<'a>(project: &'a Project, raw_id: &str) -> Result<&'a Track, CommandError> {
+    let track_id = TrackId::new(raw_id)?;
+    project
+        .find_track(&track_id)
+        .ok_or_else(|| CommandError::NotFound(format!("轨道 `{track_id}` 不存在")))
+}

@@ -8,6 +8,7 @@ members = [
     "crates/aurtrack-media",
     "crates/aurtrack-host",
     "crates/aurtrack-clap-fixture",
+    "crates/aurtrack-command",
 ]
 
 [workspace.package]

@@ -1,0 +1,155 @@
+use std::path::Path;
+
+use aurtrack_core::GroupId;
+use aurtrack_doc::{Bus, Clip, ClipContent, Project, Track};
+use aurtrack_graph::NodeGroup;
+use serde_json::{Value, json};
+
+/// 生成省 token 的工程紧凑摘要：仅包含全局元数据、统计计数与实体骨架，绝不倾倒整棵图或全部音符。
+pub(crate) fn build_project_summary(project: &Project, project_dir: Option<&Path>) -> Value {
+    let mut total_clips = 0usize;
+    let mut total_notes = 0usize;
+    let mut total_devices = 0usize;
+
+    let mut track_items = Vec::with_capacity(project.tracks.len());
+    for track in &project.tracks {
+        let note_count = count_track_notes(track);
+        total_clips += track.clips.len();
+        total_notes += note_count;
+        total_devices += track.devices.len();
+        track_items.push(summarize_track(track, note_count));
+    }
+
+    let mut bus_items = Vec::with_capacity(project.buses.len());
+    for bus in &project.buses {
+        total_devices += bus.devices.len();
+        bus_items.push(summarize_bus(bus));
+    }
+
+    let group_ids: Vec<&str> = project.groups.keys().map(GroupId::as_str).collect();
+
+    json!({
+        "name": project.name,
+        "format_version": project.format_version,
+        "project_dir": project_dir.map(|dir| dir.to_string_lossy().into_owned()),
+        "sample_rate": project.sample_rate,
+        "tempo": project.tempo,
+        "time_signature": project.time_signature,
+        "length_bars": project.length_bars,
+        "total_ticks": project.total_ticks(),
+        "loop_enabled": project.loop_enabled,
+        "loop_start": project.loop_start,
+        "loop_end": project.loop_end,
+        "master": project.master,
+        "counts": {
+            "tracks": project.tracks.len(),
+            "buses": project.buses.len(),
+            "groups": project.groups.len(),
+            "assets": project.assets.len(),
+            "clips": total_clips,
+            "notes": total_notes,
+            "devices": total_devices,
+        },
+        "tracks": track_items,
+        "buses": bus_items,
+        "group_ids": group_ids,
+    })
+}
+
+pub(crate) fn count_track_notes(track: &Track) -> usize {
+    track
+        .clips
+        .iter()
+        .map(|clip| match &clip.content {
+            ClipContent::Midi { notes } => notes.len(),
+            _ => 0,
+        })
+        .sum()
+}
+
+pub(crate) fn summarize_track(track: &Track, note_count: usize) -> Value {
+    json!({
+        "id": track.id,
+        "name": track.name,
+        "kind": track.kind,
+        "output_bus": track.output_bus,
+        "gain": track.mixer.gain,
+        "pan": track.mixer.pan,
+        "muted": track.mixer.muted,
+        "solo": track.mixer.solo,
+        "send_count": track.sends.len(),
+        "device_count": track.devices.len(),
+        "clip_count": track.clips.len(),
+        "note_count": note_count,
+    })
+}
+
+pub(crate) fn summarize_bus(bus: &Bus) -> Value {
+    json!({
+        "id": bus.id,
+        "name": bus.name,
+        "gain": bus.mixer.gain,
+        "pan": bus.mixer.pan,
+        "muted": bus.mixer.muted,
+        "solo": bus.mixer.solo,
+        "device_count": bus.devices.len(),
+    })
+}
+
+pub(crate) fn summarize_clip(clip: &Clip) -> Value {
+    match &clip.content {
+        ClipContent::Midi { notes } => json!({
+            "id": clip.id,
+            "name": clip.name,
+            "start": clip.start,
+            "duration": clip.duration,
+            "type": "midi",
+            "note_count": notes.len(),
+        }),
+        ClipContent::Audio {
+            asset_id,
+            source_offset_frames,
+            gain,
+        } => json!({
+            "id": clip.id,
+            "name": clip.name,
+            "start": clip.start,
+            "duration": clip.duration,
+            "type": "audio",
+            "asset_id": asset_id,
+            "source_offset_frames": source_offset_frames,
+            "gain": gain,
+        }),
+        _ => json!({
+            "id": clip.id,
+            "name": clip.name,
+            "start": clip.start,
+            "duration": clip.duration,
+            "type": "unknown",
+        }),
+    }
+}
+
+pub(crate) fn summarize_group(group: &NodeGroup) -> Value {
+    let inputs: Vec<&str> = group
+        .interface
+        .inputs
+        .iter()
+        .map(|socket| socket.id.as_str())
+        .collect();
+    let outputs: Vec<&str> = group
+        .interface
+        .outputs
+        .iter()
+        .map(|socket| socket.id.as_str())
+        .collect();
+    json!({
+        "id": group.id,
+        "name": group.name,
+        "is_instrument": group.is_instrument,
+        "inputs": inputs,
+        "outputs": outputs,
+        "node_count": group.graph.nodes.len(),
+        "connection_count": group.graph.connections.len(),
+    })
+}

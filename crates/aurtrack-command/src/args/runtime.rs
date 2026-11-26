@@ -1,0 +1,101 @@
+use aurtrack_core::{MidiPitch, SampleRate, Tick, TrackId, Velocity};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use super::default_true;
+
+/// `transport.play` 参数（运行时路由）：从当前位置或指定音乐刻启动实时回放。
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TransportPlayArgs {
+    /// 可选起播位置（960 PPQ 音乐刻）；缺省从当前播放头继续播放。
+    #[serde(default)]
+    pub from_tick: Option<Tick>,
+}
+
+/// `transport.stop` 参数（运行时路由）：停止回放并可选将播放头复位。
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TransportStopArgs {
+    /// 为 `true` 时将播放头复位至工程起点（或循环起点），默认 `false`。
+    #[serde(default)]
+    pub rewind: bool,
+}
+
+/// `transport.seek` 参数（运行时路由）：将实时回放播放头定位到指定音乐刻。
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TransportSeekArgs {
+    /// 目标音乐刻（960 PPQ，非负）。
+    pub tick: Tick,
+}
+
+/// `transport.state` 参数（运行时路由）：查询当前回放状态、播放头位置与实时表头电平。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TransportStateArgs {}
+
+/// `transport.audition` 参数（运行时路由）：在指定 MIDI 轨道上即时试听单个音符。
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TransportAuditionArgs {
+    pub track_id: TrackId,
+    pub pitch: MidiPitch,
+    /// 可选演奏力度（0.0..=1.0），缺省为 `0.8`。
+    #[serde(default)]
+    pub velocity: Option<Velocity>,
+    /// 可选持续音乐刻数（960 PPQ），缺省为 `480`（八分音符）。
+    #[serde(default)]
+    pub duration_ticks: Option<Tick>,
+}
+
+/// `render.wav` 参数（运行时路由）：离线渲染立体声 WAV 并可选附带客观音频分析报告。
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RenderWavArgs {
+    /// 输出 WAV 文件路径。
+    pub output_path: String,
+    /// 可选渲染起始音乐刻；缺省为 `0`。
+    #[serde(default)]
+    pub start_tick: Option<Tick>,
+    /// 可选渲染结束音乐刻；缺省为工程总音乐刻数。
+    #[serde(default)]
+    pub end_tick: Option<Tick>,
+    /// 可选覆盖渲染采样率；缺省沿用工程采样率。
+    #[serde(default)]
+    pub sample_rate: Option<SampleRate>,
+    /// 是否计算并返回 RMS、峰值、波峰因数、削波计数与频带能量分析；默认 `true`。
+    #[serde(default = "default_true")]
+    pub analyze: bool,
+}
+
+/// `media.import` 参数（运行时路由）：解码外部音频文件、按 `blake3` 去重落盘并登记为工程素材。
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MediaImportArgs {
+    /// 源音频文件本地路径（WAV/FLAC/MP3）。
+    pub source_path: String,
+    /// 可选素材显示名；缺省取源文件名。
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
+/// `plugin.scan` 参数（运行时路由）：通过隔离扫描子进程发现可用 CLAP 插件。
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PluginScanArgs {
+    /// 可选附加 CLAP 插件扫描目录；缺省扫描系统标准路径。
+    #[serde(default)]
+    pub search_paths: Vec<String>,
+}
+
+/// `plugin.inspect` 参数（运行时路由）：隔离探测指定 CLAP 插件的端口与参数目录。
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PluginInspectArgs {
+    /// `.clap` 插件文件路径。
+    pub plugin_path: String,
+    /// 可选包内稳定插件 ID（单文件包含多个插件时用于精确指定）。
+    #[serde(default)]
+    pub plugin_id: Option<String>,
+}
