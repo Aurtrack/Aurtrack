@@ -65,6 +65,11 @@ jobs:
       - name: 运行 Clippy
         if: steps.has-cargo.outputs.exists == 'true'
         run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: 构建 CLAP 测试夹具与隔离扫描器
+        if: steps.has-cargo.outputs.exists == 'true'
+        run: |
+          cargo build -p aurtrack-clap-fixture
+          cargo build -p aurtrack-host --bin aurtrack-plugin-scanner
       - name: 运行全部测试
         if: steps.has-cargo.outputs.exists == 'true'
         run: cargo test --workspace

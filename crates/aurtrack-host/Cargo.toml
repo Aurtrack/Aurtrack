@@ -1,0 +1,27 @@
+[package]
+name = "aurtrack-host"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "Aurtrack v1 CLAP 插件宿主、独立进程防崩扫描器与 BlockProcessor 适配层"
+
+[[bin]]
+name = "aurtrack-plugin-scanner"
+path = "src/bin/aurtrack-plugin-scanner.rs"
+
+[dependencies]
+aurtrack-core = { path = "../aurtrack-core" }
+base64 = "0.22"
+clack-extensions = { version = "0.2", features = ["params", "state", "audio-ports", "note-ports", "latency", "clack-host"] }
+clack-host = "0.2"
+dirs = "6"
+schemars.workspace = true
+serde.workspace = true
+serde_json = "1"
+thiserror.workspace = true
+
+[lints]
+workspace = true

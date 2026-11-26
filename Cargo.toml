@@ -4,6 +4,8 @@ members = [
     "crates/aurtrack-core",
     "crates/aurtrack-graph",
     "crates/aurtrack-media",
+    "crates/aurtrack-host",
+    "crates/aurtrack-clap-fixture",
 ]
 
 [workspace.package]

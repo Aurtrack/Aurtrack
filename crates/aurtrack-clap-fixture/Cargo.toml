@@ -1,0 +1,20 @@
+[package]
+name = "aurtrack-clap-fixture"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "Aurtrack v1 仓内真实 CLAP 测试夹具动态库（包含立体声增益效果器与正弦波乐器）"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+clack-plugin = "0.2"
+# 单独声明 clack-plugin 特性，避免把宿主侧 clack-host / libloading 编进测试插件动态库。
+clack-extensions = { version = "0.2", features = ["params", "state", "audio-ports", "note-ports", "latency", "clack-plugin"] }
+
+[lints]
+workspace = true
