@@ -1,5 +1,5 @@
 <script lang="ts">
-  // 立体声 WAV 离线导出与客观音频体检报告弹窗：峰值、RMS、ITU-R BS.1770 LUFS、波峰因数、削波与三频段能量分布。
+  // 立体声 WAV 离线导出与客观音频体检报告弹窗（蓝图浅色主题）：峰值、RMS、ITU-R BS.1770 LUFS、波峰因数、削波与三频段分布。
 
   import { dawApi, type AudioAnalysisDto } from '../lib/api';
   import { ticksPerBar } from '../lib/math/timelineMath';
@@ -95,7 +95,7 @@
       <header class="modal-header">
         <h2>{daw.t('render.title')}</h2>
         <button type="button" class="ghost" onclick={() => (daw.renderModalOpen = false)}>
-          ✕
+          ×
         </button>
       </header>
 
@@ -234,150 +234,47 @@
 {/if}
 
 <style>
-  .form-row {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    font-size: 11px;
-    color: var(--text-secondary);
-  }
-
-  .path-line {
-    display: flex;
-    gap: 8px;
-  }
-
-  .path-line input {
-    flex: 1;
-    min-width: 0;
-  }
-
-  .grid-3 {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 10px;
-  }
-
-  .check-row {
-    display: inline-flex;
-    align-items: center;
-    gap: 7px;
-    color: var(--text-primary);
-    cursor: pointer;
-  }
+  .form-row { display: flex; flex-direction: column; gap: 4px; font-family: var(--font-mono); font-size: 10px; color: var(--muted); }
+  .path-line { display: flex; gap: 8px; }
+  .path-line input { flex: 1; min-width: 0; }
+  .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  .check-row { display: inline-flex; align-items: center; gap: 7px; color: var(--ink); cursor: pointer; }
 
   .report-card {
-    background: var(--bg-canvas);
-    border: 1px solid var(--border-hairline);
-    border-radius: var(--radius-md);
+    background: var(--surface);
+    border: 1px solid var(--line);
     padding: 12px;
     display: flex;
     flex-direction: column;
     gap: 12px;
   }
 
-  .report-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-  }
-
-  .muted {
-    color: var(--text-muted);
-    font-size: 10px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  .metrics-grid {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 8px;
-  }
+  .report-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--ink); }
+  .muted { color: var(--muted); font-size: 10px; overflow: hidden; text-overflow: ellipsis; }
+  .metrics-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
 
   .metric {
-    background: var(--bg-panel);
-    border: 1px solid var(--border-hairline);
-    border-radius: var(--radius-sm);
+    background: var(--sheet);
+    border: 1px solid var(--line);
     padding: 8px;
     display: flex;
     flex-direction: column;
     gap: 2px;
   }
 
-  .metric .label {
-    font-size: 10px;
-    color: var(--text-muted);
-  }
+  .metric .label { font-family: var(--font-mono); font-size: 9px; color: var(--muted); }
+  .metric .value { font-size: 13px; font-weight: 700; color: var(--ink); }
+  .metric .sub { font-size: 10px; color: var(--muted); }
+  .ok-text { color: var(--meter-green) !important; }
+  .warn-text { color: var(--danger) !important; }
 
-  .metric .value {
-    font-size: 14px;
-    font-weight: 700;
-    color: var(--text-primary);
-  }
-
-  .metric .sub {
-    font-size: 10px;
-    color: var(--text-secondary);
-  }
-
-  .ok-text {
-    color: #4ade80 !important;
-  }
-
-  .warn-text {
-    color: #f87171 !important;
-  }
-
-  .bands-card {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
-
-  .bands-title {
-    font-size: 11px;
-    font-weight: 600;
-    color: var(--text-secondary);
-  }
-
-  .band-row {
-    display: grid;
-    grid-template-columns: 148px 1fr 48px;
-    align-items: center;
-    gap: 8px;
-    font-size: 11px;
-    color: var(--text-secondary);
-  }
-
-  .band-track {
-    height: 10px;
-    background: var(--bg-input);
-    border: 1px solid var(--border-hairline);
-    border-radius: 999px;
-    overflow: hidden;
-  }
-
-  .band-bar {
-    height: 100%;
-    border-radius: 999px;
-  }
-
-  .band-bar.low {
-    background: var(--accent-amber);
-  }
-
-  .band-bar.mid {
-    background: var(--meter-green);
-  }
-
-  .band-bar.high {
-    background: var(--accent-cyan);
-  }
-
-  .band-pct {
-    text-align: right;
-    color: var(--text-primary);
-  }
+  .bands-card { display: flex; flex-direction: column; gap: 6px; }
+  .bands-title { font-family: var(--font-mono); font-size: 10px; font-weight: 700; color: var(--ink); }
+  .band-row { display: grid; grid-template-columns: 148px 1fr 48px; align-items: center; gap: 8px; font-size: 11px; color: var(--muted); }
+  .band-track { height: 9px; background: var(--pane-head); border: 1px solid var(--line); overflow: hidden; }
+  .band-bar { height: 100%; }
+  .band-bar.low { background: var(--blue-dark); }
+  .band-bar.mid { background: var(--blue); }
+  .band-bar.high { background: var(--audio-accent); }
+  .band-pct { text-align: right; color: var(--ink); }
 </style>

@@ -1,5 +1,5 @@
 <script lang="ts">
-  // 钢琴卷帘底部力度轨：展示每个音符的演奏力度柱状条，支持按住拖拽实时调整并提交单条撤销命令。
+  // 钢琴卷帘底部力度轨：蓝图浅色柱状条，支持按住拖拽实时调整力度并提交单条撤销命令。
 
   import type { NoteDto } from '../lib/bindings';
   import { drawVelocityLaneCanvas } from '../lib/canvas/drawPianoRoll';
@@ -99,7 +99,7 @@
 </script>
 
 <div class="velocity-row" style:height={`${height}px`}>
-  <div class="vel-label" style:width={`${keyboardWidth}px`}>
+  <div class="vel-label mono" style:width={`${keyboardWidth}px`}>
     <span>{daw.t('piano.velocity')}</span>
   </div>
   <canvas
@@ -118,21 +118,22 @@
   .velocity-row {
     display: flex;
     flex-shrink: 0;
-    border-top: 1px solid var(--border-hairline);
+    border-top: 1px solid var(--line-strong);
   }
 
   .vel-label {
-    background: var(--bg-panel);
-    border-right: 1px solid var(--border-hairline);
+    background: var(--pane-head);
+    border-right: 1px solid var(--line-strong);
     display: flex;
     align-items: center;
     justify-content: center;
-    font-size: 10px;
-    color: var(--text-muted);
+    font-size: 9px;
+    color: var(--muted);
     flex-shrink: 0;
   }
 
   .vel-canvas {
     cursor: ns-resize;
+    touch-action: none;
   }
 </style>

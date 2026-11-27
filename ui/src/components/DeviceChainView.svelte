@@ -1,5 +1,5 @@
 <script lang="ts">
-  // 轨道与总线水平设备链视图：切换目标通道、挂载内置透明预设节点组或打开 CLAP 插件浏览器。
+  // [05] 设备链独立模块化面板：切换目标通道、挂载内置透明预设节点组或打开 CLAP 插件浏览器。
 
   import type { DeviceSlotDto, PresetSummaryDto } from '../lib/bindings';
   import { daw } from '../lib/stores/daw.svelte';
@@ -31,36 +31,40 @@
 </script>
 
 <section class="device-chain">
-  <div class="chain-toolbar">
-    <div class="left">
-      <strong>{daw.t('devices.title')}</strong>
-      {#if project}
-        <label class="target-picker">
-          <span>{daw.t('devices.target')}</span>
-          <select
-            value={owner ? `${owner.kind}:${owner.id}` : ''}
-            onchange={(e) => {
-              const [kind, id] = (e.currentTarget as HTMLSelectElement).value.split(':');
-              if (kind === 'track' && id) daw.selectTrack(id);
-              if (kind === 'bus' && id) daw.selectBus(id);
-            }}
-          >
-            {#each project.tracks as track (track.id)}
-              <option value={`track:${track.id}`}>[Track] {track.name}</option>
-            {/each}
-            {#each project.buses as bus (bus.id)}
-              <option value={`bus:${bus.id}`}>[Bus] {bus.name}</option>
-            {/each}
-          </select>
-        </label>
-      {/if}
-    </div>
+  <div class="section-head">
+    <span class="index">05</span>
+    <span class="title">{daw.t('devices.title')}</span>
+    <span class="rule"></span>
+    <span class="meta">{owner ? `${owner.name} · ${owner.devices.length}` : '—'}</span>
+  </div>
 
-    <div class="right">
+  <div class="chain-toolbar">
+    {#if project}
+      <label class="target-picker">
+        <span>{daw.t('devices.target')}</span>
+        <select
+          value={owner ? `${owner.kind}:${owner.id}` : ''}
+          onchange={(e) => {
+            const [kind, id] = (e.currentTarget as HTMLSelectElement).value.split(':');
+            if (kind === 'track' && id) daw.selectTrack(id);
+            if (kind === 'bus' && id) daw.selectBus(id);
+          }}
+        >
+          {#each project.tracks as track (track.id)}
+            <option value={`track:${track.id}`}>[Track] {track.name}</option>
+          {/each}
+          {#each project.buses as bus (bus.id)}
+            <option value={`bus:${bus.id}`}>[Bus] {bus.name}</option>
+          {/each}
+        </select>
+      </label>
+    {/if}
+
+    <div class="actions">
       <div class="preset-menu-wrap">
         <button
           type="button"
-          class="primary"
+          class="mini primary"
           disabled={!owner}
           onclick={() => (presetMenuOpen = !presetMenuOpen)}
         >
@@ -96,7 +100,7 @@
 
       <button
         type="button"
-        class="accent-cyan"
+        class="mini accent-audio"
         disabled={!owner}
         onclick={() => (daw.pluginModalOpen = true)}
       >
@@ -129,52 +133,74 @@
     min-height: 0;
     display: flex;
     flex-direction: column;
-    background: var(--bg-canvas);
+    background: var(--sheet);
     overflow: hidden;
   }
 
   .chain-toolbar {
-    height: 34px;
-    padding: 0 12px;
-    background: var(--bg-panel);
-    border-bottom: 1px solid var(--border-hairline);
+    padding: 5px 10px;
+    background: var(--pane-head);
+    border-bottom: 1px solid var(--line);
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 10px;
+    flex-wrap: wrap;
+    gap: 6px;
     flex-shrink: 0;
   }
 
-  .left,
-  .right { display: flex; align-items: center; gap: 8px; }
-  .target-picker { display: inline-flex; align-items: center; gap: 6px; color: var(--text-secondary); font-size: 11px; }
+  .target-picker {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: var(--muted);
+  }
+
+  .target-picker select {
+    max-width: 148px;
+    padding: 2px 5px;
+    font-size: 10px;
+  }
+
+  .actions {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+  }
+
+  .mini {
+    padding: 2px 7px;
+    font-size: 10px;
+  }
+
   .preset-menu-wrap { position: relative; }
 
   .preset-dropdown {
     position: absolute;
     right: 0;
-    top: calc(100% + 5px);
-    width: 300px;
-    max-height: 360px;
+    top: calc(100% + 4px);
+    width: 288px;
+    max-height: 320px;
     overflow-y: auto;
-    background: var(--bg-elevated);
-    border: 1px solid var(--border-strong);
-    border-radius: var(--radius-md);
-    box-shadow: 0 16px 36px rgba(0, 0, 0, 0.55);
-    padding: 6px;
-    z-index: 45;
+    background: var(--sheet);
+    border: 1px solid var(--line-strong);
+    box-shadow: 0 12px 28px rgba(27, 31, 38, 0.16);
+    padding: 5px;
+    z-index: 50;
     display: flex;
     flex-direction: column;
-    gap: 3px;
+    gap: 2px;
   }
 
   .preset-group-label {
     padding: 4px 6px 2px;
-    font-size: 10px;
+    font-family: var(--font-mono);
+    font-size: 9px;
     font-weight: 700;
-    color: var(--text-muted);
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
+    color: var(--muted);
+    letter-spacing: 0.06em;
   }
 
   .preset-item {
@@ -189,27 +215,29 @@
     white-space: normal;
   }
 
-  .preset-item:hover { background: var(--bg-hover); border-color: var(--border-hairline); }
+  .preset-item:hover { background: var(--selected-tint); border-color: var(--line); }
   .preset-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-  .preset-name { font-weight: 600; color: var(--text-primary); }
-  .preset-desc { font-size: 10px; color: var(--text-muted); }
+  .preset-name { font-family: var(--font-sans); font-weight: 600; font-size: 11px; color: var(--ink); }
+  .preset-desc { font-family: var(--font-sans); font-size: 10px; color: var(--muted); }
 
   .empty-chain {
     flex: 1;
     display: flex;
     align-items: center;
     justify-content: center;
-    color: var(--text-muted);
-    padding: 20px;
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    padding: 18px;
     text-align: center;
   }
 
   .rack-scroll {
     flex: 1;
     min-height: 0;
-    padding: 10px;
+    padding: 8px;
     display: flex;
-    gap: 10px;
+    gap: 8px;
     overflow-x: auto;
     overflow-y: hidden;
   }

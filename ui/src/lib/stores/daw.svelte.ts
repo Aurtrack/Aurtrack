@@ -1,4 +1,4 @@
-// Aurtrack 桌面端主状态仓库（Svelte 5 Runes）：承载工程快照、选中态、核心命令与波形瓦片缓存。
+// Aurtrack 桌面端主状态仓库（Svelte 5 Runes）：承载工程快照、选中态、核心命令、命令日志与波形瓦片缓存。
 
 import { dawApi, isTauriRuntime, type RenderWavResultDto } from '../api';
 import type {
@@ -14,13 +14,19 @@ import type {
 } from '../bindings';
 import { translate, type I18nKey, type Locale } from '../i18n';
 import { DEFAULT_KEYBOARD_OCTAVE, clampOctave } from '../math/keyboardPiano';
+import { tickToFrame } from '../math/timelineMath';
 import {
   MASTER_BUS_ID,
   findSelectedClip,
+  formatLogTime,
+  insertWaveformTileCache,
   isAudioTrack,
+  isMidiClip,
   isMidiTrack,
   reconcileSelection,
+  summarizeCommandArgs,
   waveformTileKey,
+  type CommandLogEntry,
 } from './dawHelpers';
 import {
   opExportArchive,
@@ -34,7 +40,7 @@ import {
 } from './dawProjectOps';
 import { telemetry } from './telemetry.svelte';
 
-export type DockTab = 'piano-roll' | 'mixer' | 'devices';
+export type { CommandLogEntry } from './dawHelpers';
 
 export interface ToastMessage {
   id: number;
@@ -42,7 +48,7 @@ export interface ToastMessage {
   text: string;
 }
 
-const MAX_TILE_CACHE = 96;
+const MAX_COMMAND_LOG = 100;
 
 class DawStore {
   bootstrap = $state<DesktopBootstrapDto | null>(null);
@@ -54,7 +60,6 @@ class DawStore {
   selectedBusId = $state<string | null>(null);
   selectedClipId = $state<string | null>(null);
   selectedNoteIds = $state<string[]>([]);
-  activeTab = $state<DockTab>('piano-roll');
   deviceTarget = $state<'track' | 'bus'>('track');
 
   keyboardPianoEnabled = $state(true);
@@ -62,6 +67,7 @@ class DawStore {
   locale = $state<Locale>('zh-CN');
 
   toast = $state<ToastMessage | null>(null);
+  commandLog = $state<CommandLogEntry[]>([]);
   renderModalOpen = $state(false);
   pluginModalOpen = $state(false);
   renderReport = $state<RenderWavResultDto | null>(null);
@@ -72,21 +78,18 @@ class DawStore {
   waveformTiles = $state<Record<string, WaveformTileDto>>({});
   private inFlightTiles = new Set<string>();
   private toastSeq = 0;
+  private logSeq = 0;
   private toastTimer: ReturnType<typeof setTimeout> | null = null;
   private refreshPending = false;
 
-  get project(): ProjectSnapshotDto | null {
-    return this.bootstrap?.project ?? null;
-  }
+  get project(): ProjectSnapshotDto | null { return this.bootstrap?.project ?? null; }
 
   get selectedTrack(): TrackDto | null {
-    if (!this.project || !this.selectedTrackId) return null;
-    return this.project.tracks.find((track) => track.id === this.selectedTrackId) ?? null;
+    return this.project?.tracks.find((item) => item.id === this.selectedTrackId) ?? null;
   }
 
   get selectedBus(): BusDto | null {
-    if (!this.project || !this.selectedBusId) return null;
-    return this.project.buses.find((bus) => bus.id === this.selectedBusId) ?? null;
+    return this.project?.buses.find((item) => item.id === this.selectedBusId) ?? null;
   }
 
   get selectedClipContext(): { track: TrackDto; clip: ClipDto } | null {
@@ -120,12 +123,8 @@ class DawStore {
       runCommand: (c, a, o) => this.runCommand(c, a, o),
       createTrack: (kind) => this.createTrack(kind),
       createClip: (tid, s, d, aid) => this.createClip(tid, s, d, aid),
-      clearWaveforms: () => {
-        this.waveformTiles = {};
-      },
-      setRenderReport: (report) => {
-        this.renderReport = report;
-      },
+      clearWaveforms: () => { this.waveformTiles = {}; },
+      setRenderReport: (report) => { this.renderReport = report; },
     };
   }
 
@@ -133,21 +132,28 @@ class DawStore {
     return translate(this.locale, key, params);
   }
 
-  toggleLocale(): void {
-    this.locale = this.locale === 'zh-CN' ? 'en' : 'zh-CN';
+  setLocale(next: Locale): void {
+    this.locale = next;
+    if (typeof document !== 'undefined') document.documentElement.lang = next;
   }
 
-  setPianoOctave(octave: number): void {
-    this.pianoOctave = clampOctave(octave);
+  toggleLocale(): void { this.setLocale(this.locale === 'zh-CN' ? 'en' : 'zh-CN'); }
+  setPianoOctave(octave: number): void { this.pianoOctave = clampOctave(octave); }
+
+  pushCommandLog(cmd: string, ok: boolean, detail: string): void {
+    this.logSeq += 1;
+    const entry: CommandLogEntry = { id: this.logSeq, time: formatLogTime(), cmd, ok, detail };
+    const next = [entry, ...this.commandLog];
+    this.commandLog = next.length > MAX_COMMAND_LOG ? next.slice(0, MAX_COMMAND_LOG) : next;
   }
+
+  clearCommandLog(): void { this.commandLog = []; }
 
   showToast(text: string, kind: ToastMessage['kind'] = 'info'): void {
     this.toastSeq += 1;
     this.toast = { id: this.toastSeq, kind, text };
     if (this.toastTimer) clearTimeout(this.toastTimer);
-    this.toastTimer = setTimeout(() => {
-      this.toast = null;
-    }, 3600);
+    this.toastTimer = setTimeout(() => { this.toast = null; }, 3600);
   }
 
   selectTrack(trackId: string): void {
@@ -218,17 +224,22 @@ class DawStore {
   async runCommand<T = Record<string, unknown>>(
     cmd: string,
     args: Record<string, unknown> = {},
-    options?: { gestureId?: string | null; silent?: boolean },
+    options?: { gestureId?: string | null; silent?: boolean; skipRefresh?: boolean; skipLog?: boolean },
   ): Promise<T | null> {
     try {
       const res = await dawApi.executeCommand<T>(cmd, args, { gestureId: options?.gestureId ?? null });
+      if (!options?.skipLog) {
+        this.pushCommandLog(cmd, true, summarizeCommandArgs(args) || `rev ${res.revision}`);
+      }
       if (res.warnings && res.warnings.length > 0 && !options?.silent) {
         this.showToast(res.warnings[0], 'info');
       }
-      await this.refreshBootstrap();
+      if (!options?.skipRefresh) await this.refreshBootstrap();
       return res.data;
     } catch (error) {
-      this.showToast(error instanceof Error ? error.message : String(error), 'error');
+      const msg = error instanceof Error ? error.message : String(error);
+      if (!options?.skipLog) this.pushCommandLog(cmd, false, msg);
+      if (!options?.silent) this.showToast(msg, 'error');
       return null;
     }
   }
@@ -243,27 +254,66 @@ class DawStore {
   renderWav(args: { output_path: string; start_tick?: number; end_tick?: number; sample_rate?: number; analyze: boolean }): Promise<RenderWavResultDto | null> {
     return opRenderWav(this.opsCtx, args);
   }
-
-  async updateProject(patch: Record<string, unknown>, gestureId?: string): Promise<void> {
-    await this.runCommand('project.update', patch, { gestureId });
+  updateProject(patch: Record<string, unknown>, gestureId?: string): Promise<unknown> {
+    return this.runCommand('project.update', patch, { gestureId });
   }
 
-  // ---- 走带、历史与音频设备 ----
-  play(): Promise<unknown> { return this.runCommand('transport.play', {}, { silent: true }); }
-  stop(rewind = false): Promise<unknown> { return this.runCommand('transport.stop', { rewind }, { silent: true }); }
-  togglePlayback(): Promise<unknown> { return telemetry.isPlaying ? this.stop(false) : this.play(); }
-  seekTick(tick: number): Promise<unknown> { return this.runCommand('transport.seek', { tick: Math.max(0, Math.round(tick)) }, { silent: true }); }
-  toggleLoop(): Promise<void> { return this.project ? this.updateProject({ loop_enabled: !this.project.loop_enabled }) : Promise.resolve(); }
+  // ---- 走带、历史与音频设备（纯走带命令跳过整份工程重拉，确保零卡顿） ----
+  async play(): Promise<unknown> {
+    telemetry.isPlaying = true;
+    if (!isTauriRuntime()) {
+      this.pushCommandLog('transport.play', true, 'preview');
+      return null;
+    }
+    return this.runCommand('transport.play', {}, { silent: true, skipRefresh: true });
+  }
+
+  async stop(rewind = false): Promise<unknown> {
+    telemetry.isPlaying = false;
+    if (rewind) telemetry.setPlayhead(0, 0);
+    if (!isTauriRuntime()) {
+      this.pushCommandLog('transport.stop', true, rewind ? 'rewind=true' : 'preview');
+      return null;
+    }
+    return this.runCommand('transport.stop', { rewind }, { silent: true, skipRefresh: true });
+  }
+
+  togglePlayback(): Promise<unknown> {
+    return telemetry.isPlaying ? this.stop(false) : this.play();
+  }
+
+  /** 即时乐观更新播放头并发送轻量 transport.seek（绝不触发 refreshBootstrap）。 */
+  async seekTick(tick: number, options?: { sendBackend?: boolean; log?: boolean }): Promise<void> {
+    const maxTick = this.project?.length_ticks ?? Number.MAX_SAFE_INTEGER;
+    const clamped = Math.max(0, Math.min(maxTick, Math.round(Number.isFinite(tick) ? tick : 0)));
+    const frame = tickToFrame(clamped, this.project?.tempo_bpm ?? 120, this.project?.sample_rate ?? 48_000);
+    telemetry.setPlayhead(clamped, frame);
+
+    if (options?.sendBackend === false) return;
+    if (!isTauriRuntime()) {
+      if (options?.log) this.pushCommandLog('transport.seek', true, `tick=${clamped}`);
+      return;
+    }
+    await this.runCommand('transport.seek', { tick: clamped }, { silent: true, skipRefresh: true, skipLog: !options?.log });
+  }
+
+  toggleLoop(): Promise<unknown> {
+    return this.project ? this.updateProject({ loop_enabled: !this.project.loop_enabled }) : Promise.resolve();
+  }
+
   undo(): Promise<unknown> { return this.runCommand('history.undo', {}); }
   redo(): Promise<unknown> { return this.runCommand('history.redo', {}); }
 
   async selectAudioDevice(deviceName: string | null): Promise<void> {
     try {
       const active = await dawApi.selectAudioDevice(deviceName);
+      this.pushCommandLog('audio.select_device', true, active);
       this.showToast(this.t('toast.deviceSelected', { name: active }), 'success');
       await this.refreshBootstrap();
     } catch (error) {
-      this.showToast(error instanceof Error ? error.message : String(error), 'error');
+      const msg = error instanceof Error ? error.message : String(error);
+      this.pushCommandLog('audio.select_device', false, msg);
+      this.showToast(msg, 'error');
     }
   }
 
@@ -291,9 +341,7 @@ class DawStore {
 
   async createBus(): Promise<void> {
     const index = (this.project?.buses.length ?? 0) + 1;
-    const res = await this.runCommand<{ bus_id: string }>('bus.create', {
-      name: this.t('mixer.busNameDefault', { index }),
-    });
+    const res = await this.runCommand<{ bus_id: string }>('bus.create', { name: this.t('mixer.busNameDefault', { index }) });
     if (res?.bus_id) this.selectBus(res.bus_id);
   }
 
@@ -326,7 +374,7 @@ class DawStore {
     if (res?.clip_id) this.selectClip(trackId, res.clip_id);
   }
 
-  updateClip(trackId: string, clipId: string, patch: { name?: string; start?: number; duration?: number }, gestureId?: string): Promise<unknown> {
+  updateClip(trackId: string, clipId: string, patch: { name?: string; start?: number; duration?: number; source_offset_frames?: number; gain?: number }, gestureId?: string): Promise<unknown> {
     return this.runCommand('clip.update', { track_id: trackId, clip_id: clipId, ...patch }, { gestureId });
   }
   deleteClip(trackId: string, clipId: string): Promise<unknown> { return this.runCommand('clip.delete', { track_id: trackId, clip_id: clipId }); }
@@ -360,7 +408,7 @@ class DawStore {
   async deleteSelection(): Promise<void> {
     const ctx = this.selectedClipContext;
     if (!ctx) return;
-    if (this.activeTab === 'piano-roll' && this.selectedNoteIds.length > 0) {
+    if (isMidiClip(ctx.clip) && this.selectedNoteIds.length > 0) {
       await this.deleteNotes(ctx.track.id, ctx.clip.id, [...this.selectedNoteIds]);
       return;
     }
@@ -376,29 +424,17 @@ class DawStore {
   // ---- 设备与 CLAP 插件 ----
   async addPresetDevice(groupId: string): Promise<void> {
     const owner = this.activeDeviceOwner;
-    if (!owner) {
-      this.showToast(this.t('toast.noTrackSelected'), 'info');
-      return;
-    }
+    if (!owner) { this.showToast(this.t('toast.noTrackSelected'), 'info'); return; }
     const args: Record<string, unknown> = { group_id: groupId };
-    if (owner.kind === 'track') args.track_id = owner.id;
-    else args.bus_id = owner.id;
+    if (owner.kind === 'track') args.track_id = owner.id; else args.bus_id = owner.id;
     await this.runCommand('device.add_group', args);
   }
 
   async addClapDevice(plugin: PluginSummaryDto): Promise<void> {
     const owner = this.activeDeviceOwner;
-    if (!owner) {
-      this.showToast(this.t('toast.noTrackSelected'), 'info');
-      return;
-    }
-    const args: Record<string, unknown> = {
-      plugin_id: plugin.plugin_id,
-      plugin_path: plugin.path,
-      name: plugin.name,
-    };
-    if (owner.kind === 'track') args.track_id = owner.id;
-    else args.bus_id = owner.id;
+    if (!owner) { this.showToast(this.t('toast.noTrackSelected'), 'info'); return; }
+    const args: Record<string, unknown> = { plugin_id: plugin.plugin_id, plugin_path: plugin.path, name: plugin.name };
+    if (owner.kind === 'track') args.track_id = owner.id; else args.bus_id = owner.id;
     const ok = await this.runCommand('device.add_clap', args);
     if (ok) this.showToast(this.t('toast.pluginMounted', { name: plugin.name }), 'success');
   }
@@ -415,8 +451,11 @@ class DawStore {
       const result = await dawApi.scanPlugins(extraPaths ?? this.pluginSearchPaths);
       this.discoveredPlugins = result.plugins;
       this.pluginScanFailures = result.failures;
+      this.pushCommandLog('plugin.scan', true, `${result.plugins.length} found`);
     } catch (error) {
-      this.showToast(error instanceof Error ? error.message : String(error), 'error');
+      const msg = error instanceof Error ? error.message : String(error);
+      this.pushCommandLog('plugin.scan', false, msg);
+      this.showToast(msg, 'error');
     }
   }
 
@@ -430,17 +469,7 @@ class DawStore {
     void dawApi
       .getWaveformTile(assetId, levelIndex, startBin, count)
       .then((tile) => {
-        const keys = Object.keys(this.waveformTiles);
-        if (keys.length >= MAX_TILE_CACHE) {
-          const trimmed: Record<string, WaveformTileDto> = {};
-          for (const keep of keys.slice(keys.length - MAX_TILE_CACHE + 16)) {
-            trimmed[keep] = this.waveformTiles[keep];
-          }
-          trimmed[key] = tile;
-          this.waveformTiles = trimmed;
-        } else {
-          this.waveformTiles = { ...this.waveformTiles, [key]: tile };
-        }
+        this.waveformTiles = insertWaveformTileCache(this.waveformTiles, key, tile);
       })
       .catch(() => {})
       .finally(() => this.inFlightTiles.delete(key));

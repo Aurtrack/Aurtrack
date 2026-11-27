@@ -1,23 +1,26 @@
-// 时间线 DPR 感知 Canvas 绘制器：小节标尺、循环高亮区、视口裁剪轨面、MIDI 缩略音符、立体声波形瓦片与播放头。
+// 时间线 DPR 感知蓝图 Canvas 绘制器：小节标尺、可拖循环边界、内联轨道标签、片段编排与播放头。
 
-import type { ClipDto, ProjectSnapshotDto, TrackDto, WaveformTileDto } from '../bindings';
-import { isMidiClip } from '../stores/dawHelpers';
+import type { ProjectSnapshotDto, TrackDto, WaveformTileDto } from '../bindings';
 import {
-  WAVEFORM_MIPMAP_LEVELS,
-  pickMipmapLevel,
-  tickToFrame,
   tickToX,
   ticksPerBar,
   ticksPerBeat,
   visibleTickRange,
   visibleTrackRange,
 } from '../math/timelineMath';
+import { isMidiTrack } from '../stores/dawHelpers';
+import { drawTimelineClip } from './drawTimelineClips';
 
 export interface TimelineDragPreview {
   trackId: string;
   clipId: string;
   startTick: number;
   durationTick: number;
+}
+
+export interface TimelineLoopPreview {
+  startTick: number;
+  endTick: number;
 }
 
 export interface TimelineRenderParams {
@@ -31,13 +34,20 @@ export interface TimelineRenderParams {
   rowHeight: number;
   rulerHeight: number;
   playheadTick: number;
+  scrubbing: boolean;
   selectedTrackId: string | null;
   selectedClipId: string | null;
   dragPreview: TimelineDragPreview | null;
+  loopPreview: TimelineLoopPreview | null;
+  emptyText: string;
   requestTile: (assetId: string, level: number, startBin: number, count: number) => WaveformTileDto | null;
 }
 
-/** 绘制完整时间线视口（标尺 + 可见轨道 + 可见片段 + 播放头）。 */
+const LANE_LABEL_H = 16;
+const MONO_FONT = '"Cascadia Mono", Consolas, "Microsoft YaHei", monospace';
+const SANS_FONT = '"Bahnschrift", "Segoe UI", "Microsoft YaHei", sans-serif';
+
+/** 绘制完整瑞士制图蓝图风格时间线视口（背景网格 + 轨道片段 + 循环区 + 标尺 + 播放头）。 */
 export function drawTimelineCanvas(params: TimelineRenderParams): void {
   const {
     ctx,
@@ -50,83 +60,94 @@ export function drawTimelineCanvas(params: TimelineRenderParams): void {
     rowHeight,
     rulerHeight,
     playheadTick,
+    scrubbing,
     selectedTrackId,
     selectedClipId,
     dragPreview,
+    loopPreview,
+    emptyText,
     requestTile,
   } = params;
 
   ctx.clearRect(0, 0, width, height);
-  ctx.fillStyle = '#14161a';
+  ctx.fillStyle = '#f2f2ee';
   ctx.fillRect(0, 0, width, height);
+
+  ctx.fillStyle = '#c4cad3';
+  for (let gx = 12; gx < width; gx += 24) {
+    for (let gy = rulerHeight + 12; gy < height; gy += 24) {
+      ctx.fillRect(gx, gy, 1, 1);
+    }
+  }
 
   const barTicks = ticksPerBar(project.time_sig_num, project.time_sig_den);
   const beatTicks = ticksPerBeat(project.time_sig_den);
   const { startTick, endTick } = visibleTickRange(scrollX, width, pxPerTick, 64);
+  const loopStart = loopPreview ? loopPreview.startTick : project.loop_start_tick;
+  const loopEnd = loopPreview ? loopPreview.endTick : project.loop_end_tick;
+  const loopActive = project.loop_enabled || loopPreview !== null;
 
-  drawGridAndTracks(
-    ctx,
-    width,
-    height,
-    project.tracks,
-    selectedTrackId,
-    startTick,
-    endTick,
-    barTicks,
-    beatTicks,
-    pxPerTick,
-    scrollX,
-    scrollY,
-    rowHeight,
-    rulerHeight,
+  drawGridAndTrackRows(
+    ctx, width, height, project.tracks, selectedTrackId,
+    startTick, endTick, barTicks, beatTicks, pxPerTick, scrollX, scrollY, rowHeight, rulerHeight,
   );
 
-  // 裁剪轨道区域绘制片段，防止滚出顶部标尺。
   ctx.save();
   ctx.beginPath();
   ctx.rect(0, rulerHeight, width, Math.max(0, height - rulerHeight));
   ctx.clip();
 
-  const { startIndex, endIndex } = visibleTrackRange(
-    scrollY,
-    Math.max(0, height - rulerHeight),
-    rowHeight,
-    project.tracks.length,
-  );
-
-  for (let i = startIndex; i < endIndex; i += 1) {
-    const track = project.tracks[i];
-    const laneTop = rulerHeight + i * rowHeight - scrollY;
-    for (const clip of track.clips) {
-      const activeDrag =
-        dragPreview && dragPreview.clipId === clip.id ? dragPreview : null;
-      const start = activeDrag ? activeDrag.startTick : clip.start_tick;
-      const duration = activeDrag ? activeDrag.durationTick : clip.duration_tick;
-      if (start + duration < startTick || start > endTick) {
-        continue;
-      }
-      drawClip({
-        ctx,
-        project,
-        clip,
-        startTick: start,
-        durationTick: duration,
-        laneTop,
-        rowHeight,
-        pxPerTick,
-        scrollX,
-        selected: clip.id === selectedClipId,
-        requestTile,
-      });
+  if (loopActive && loopEnd > loopStart) {
+    const lx1 = Math.max(0, tickToX(loopStart, pxPerTick, scrollX));
+    const lx2 = Math.min(width, tickToX(loopEnd, pxPerTick, scrollX));
+    if (lx2 > lx1) {
+      ctx.fillStyle = 'rgba(47, 95, 208, 0.08)';
+      ctx.fillRect(lx1, rulerHeight, lx2 - lx1, height - rulerHeight);
     }
+  }
+
+  if (project.tracks.length === 0) {
+    ctx.fillStyle = '#5f6878';
+    ctx.font = `11px ${MONO_FONT}`;
+    ctx.textBaseline = 'top';
+    ctx.fillText(emptyText, 14, rulerHeight + 16);
+  } else {
+    const { startIndex, endIndex } = visibleTrackRange(
+      scrollY, Math.max(0, height - rulerHeight), rowHeight, project.tracks.length,
+    );
+    for (let i = startIndex; i < endIndex; i += 1) {
+      const track = project.tracks[i];
+      const laneTop = rulerHeight + i * rowHeight - scrollY;
+      drawInlineTrackHeader(ctx, width, laneTop, track, track.id === selectedTrackId);
+
+      for (const clip of track.clips) {
+        const activeDrag = dragPreview && dragPreview.clipId === clip.id ? dragPreview : null;
+        const start = activeDrag ? activeDrag.startTick : clip.start_tick;
+        const duration = activeDrag ? activeDrag.durationTick : clip.duration_tick;
+        if (start + duration < startTick || start > endTick) continue;
+        drawTimelineClip({
+          ctx, project, clip, startTick: start, durationTick: duration,
+          laneTop: laneTop + LANE_LABEL_H,
+          clipAreaHeight: Math.max(24, rowHeight - LANE_LABEL_H),
+          pxPerTick, scrollX, selected: clip.id === selectedClipId, requestTile,
+        });
+      }
+    }
+  }
+
+  if (loopActive && loopEnd > loopStart) {
+    drawLoopGuides(ctx, width, height, rulerHeight, loopStart, loopEnd, pxPerTick, scrollX);
   }
   ctx.restore();
 
-  drawRuler(ctx, width, project, startTick, endTick, barTicks, beatTicks, pxPerTick, scrollX, rulerHeight);
-  drawPlayhead(ctx, height, rulerHeight, playheadTick, pxPerTick, scrollX);
+  drawRuler(
+    ctx, width, project, loopStart, loopEnd, loopActive,
+    startTick, endTick, barTicks, beatTicks, pxPerTick, scrollX, rulerHeight,
+  );
+  drawPlayhead(ctx, width, height, playheadTick, pxPerTick, scrollX, scrubbing);
 }
 
-function drawGridAndTracks(
+function drawGridAndTrackRows(
   ctx: CanvasRenderingContext2D,
   width: number,
   height: number,
@@ -143,17 +164,15 @@ function drawGridAndTracks(
   rulerHeight: number,
 ): void {
   const { startIndex, endIndex } = visibleTrackRange(
-    scrollY,
-    Math.max(0, height - rulerHeight),
-    rowHeight,
-    tracks.length,
+    scrollY, Math.max(0, height - rulerHeight), rowHeight, tracks.length,
   );
   for (let i = startIndex; i < endIndex; i += 1) {
     const top = rulerHeight + i * rowHeight - scrollY;
     const isSel = tracks[i].id === selectedTrackId;
-    ctx.fillStyle = isSel ? '#1c2029' : i % 2 === 0 ? '#15181d' : '#171a20';
+    ctx.fillStyle = isSel ? '#e4eaf6' : i % 2 === 0 ? '#ffffff' : '#f7f7f4';
     ctx.fillRect(0, top, width, rowHeight);
-    ctx.strokeStyle = '#252a34';
+
+    ctx.strokeStyle = '#b8c0cb';
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(0, top + rowHeight - 0.5);
@@ -161,14 +180,11 @@ function drawGridAndTracks(
     ctx.stroke();
   }
 
-  // 绘制垂直拍线与小节线（按缩放级别自动省略过密拍线）。
-  const showBeats = beatTicks * pxPerTick >= 14;
-  const step = showBeats ? beatTicks : barTicks;
+  const step = beatTicks * pxPerTick >= 14 ? beatTicks : barTicks;
   const firstTick = Math.floor(startTick / step) * step;
   for (let t = firstTick; t <= endTick; t += step) {
     const x = Math.round(tickToX(t, pxPerTick, scrollX)) + 0.5;
-    const isBar = t % barTicks === 0;
-    ctx.strokeStyle = isBar ? '#2e3440' : '#1f232c';
+    ctx.strokeStyle = t % barTicks === 0 ? '#b8c0cb' : '#d8dde5';
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(x, rulerHeight);
@@ -177,10 +193,95 @@ function drawGridAndTracks(
   }
 }
 
+function drawInlineTrackHeader(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  laneTop: number,
+  track: TrackDto,
+  selected: boolean,
+): void {
+  const midi = isMidiTrack(track);
+  ctx.fillStyle = selected ? 'rgba(47, 95, 208, 0.1)' : 'rgba(238, 240, 241, 0.85)';
+  ctx.fillRect(0, laneTop, width, LANE_LABEL_H);
+
+  ctx.strokeStyle = '#d8dde5';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(0, laneTop + LANE_LABEL_H - 0.5);
+  ctx.lineTo(width, laneTop + LANE_LABEL_H - 0.5);
+  ctx.stroke();
+
+  ctx.fillStyle = midi ? '#2f5fd0' : '#0f766e';
+  ctx.fillRect(0, laneTop, 3, LANE_LABEL_H);
+
+  ctx.font = `700 8px ${MONO_FONT}`;
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = midi ? 'rgba(47, 95, 208, 0.14)' : 'rgba(15, 118, 110, 0.14)';
+  ctx.fillRect(7, laneTop + 2, 26, LANE_LABEL_H - 4);
+  ctx.fillStyle = midi ? '#1e3f8f' : '#0f766e';
+  ctx.fillText(midi ? 'MIDI' : 'AUD', 10, laneTop + LANE_LABEL_H / 2 + 0.5);
+
+  ctx.font = `600 10px ${SANS_FONT}`;
+  ctx.fillStyle = '#1b1f26';
+  ctx.fillText(track.name, 38, laneTop + LANE_LABEL_H / 2 + 0.5);
+
+  let statusX = 38 + ctx.measureText(track.name).width + 8;
+  ctx.font = `700 8px ${MONO_FONT}`;
+  if (track.mixer.muted) {
+    ctx.fillStyle = '#ea580c';
+    ctx.fillText('M', statusX, laneTop + LANE_LABEL_H / 2 + 0.5);
+    statusX += 12;
+  }
+  if (track.mixer.solo) {
+    ctx.fillStyle = '#d97706';
+    ctx.fillText('S', statusX, laneTop + LANE_LABEL_H / 2 + 0.5);
+  }
+}
+
+function drawLoopGuides(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  rulerHeight: number,
+  loopStart: number,
+  loopEnd: number,
+  pxPerTick: number,
+  scrollX: number,
+): void {
+  const lx1 = Math.round(tickToX(loopStart, pxPerTick, scrollX)) + 0.5;
+  const lx2 = Math.round(tickToX(loopEnd, pxPerTick, scrollX)) + 0.5;
+  ctx.save();
+  ctx.strokeStyle = '#2f5fd0';
+  ctx.lineWidth = 1;
+  ctx.setLineDash([4, 3]);
+  ctx.beginPath();
+  if (lx1 >= 0 && lx1 <= width) {
+    ctx.moveTo(lx1, rulerHeight);
+    ctx.lineTo(lx1, height);
+  }
+  if (lx2 >= 0 && lx2 <= width) {
+    ctx.moveTo(lx2, rulerHeight);
+    ctx.lineTo(lx2, height);
+  }
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  if (lx1 >= -20 && lx1 <= width - 24) {
+    ctx.fillStyle = '#2f5fd0';
+    ctx.font = `700 8px ${MONO_FONT}`;
+    ctx.textBaseline = 'top';
+    ctx.fillText('LOOP', lx1 + 4, rulerHeight + 3);
+  }
+  ctx.restore();
+}
+
 function drawRuler(
   ctx: CanvasRenderingContext2D,
   width: number,
   project: ProjectSnapshotDto,
+  loopStart: number,
+  loopEnd: number,
+  loopActive: boolean,
   startTick: number,
   endTick: number,
   barTicks: number,
@@ -189,47 +290,65 @@ function drawRuler(
   scrollX: number,
   rulerHeight: number,
 ): void {
-  ctx.fillStyle = '#1b1e24';
+  ctx.fillStyle = '#eef0f1';
   ctx.fillRect(0, 0, width, rulerHeight);
 
-  // 循环区间高亮指示条。
-  const loopX1 = tickToX(project.loop_start_tick, pxPerTick, scrollX);
-  const loopX2 = tickToX(project.loop_end_tick, pxPerTick, scrollX);
-  if (loopX2 > 0 && loopX1 < width) {
-    ctx.fillStyle = project.loop_enabled
-      ? 'rgba(240, 165, 0, 0.24)'
-      : 'rgba(148, 163, 184, 0.1)';
-    ctx.fillRect(Math.max(0, loopX1), 0, Math.min(width, loopX2) - Math.max(0, loopX1), 6);
-    if (project.loop_enabled) {
-      ctx.fillStyle = '#f0a500';
-      ctx.fillRect(Math.max(0, loopX1), 0, Math.min(width, loopX2) - Math.max(0, loopX1), 2);
+  if (loopEnd > loopStart) {
+    const lx1 = tickToX(loopStart, pxPerTick, scrollX);
+    const lx2 = tickToX(loopEnd, pxPerTick, scrollX);
+    if (lx2 > 0 && lx1 < width) {
+      const c1 = Math.max(0, lx1);
+      const c2 = Math.min(width, lx2);
+      ctx.fillStyle = loopActive ? 'rgba(47, 95, 208, 0.22)' : 'rgba(141, 152, 168, 0.18)';
+      ctx.fillRect(c1, 0, Math.max(0, c2 - c1), 6);
+      if (loopActive) {
+        ctx.fillStyle = '#2f5fd0';
+        ctx.fillRect(c1, 0, Math.max(0, c2 - c1), 2);
+        if (lx1 >= -6 && lx1 <= width + 6) {
+          ctx.beginPath();
+          ctx.moveTo(lx1, 0);
+          ctx.lineTo(lx1 + 6, 0);
+          ctx.lineTo(lx1, 8);
+          ctx.closePath();
+          ctx.fill();
+        }
+        if (lx2 >= -6 && lx2 <= width + 6) {
+          ctx.beginPath();
+          ctx.moveTo(lx2, 0);
+          ctx.lineTo(lx2 - 6, 0);
+          ctx.lineTo(lx2, 8);
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
     }
   }
 
-  ctx.strokeStyle = '#2e3440';
+  ctx.strokeStyle = '#8d98a8';
+  ctx.lineWidth = 1;
   ctx.beginPath();
   ctx.moveTo(0, rulerHeight - 0.5);
   ctx.lineTo(width, rulerHeight - 0.5);
   ctx.stroke();
 
   const firstBar = Math.floor(startTick / barTicks) * barTicks;
-  ctx.font = '600 10px "JetBrains Mono", Consolas, monospace';
+  ctx.font = `600 10px ${MONO_FONT}`;
   ctx.textBaseline = 'middle';
   for (let t = firstBar; t <= endTick + barTicks; t += barTicks) {
     const x = Math.round(tickToX(t, pxPerTick, scrollX)) + 0.5;
-    const barNum = Math.floor(t / barTicks) + 1;
-    ctx.strokeStyle = '#475166';
+    ctx.strokeStyle = '#8d98a8';
     ctx.beginPath();
-    ctx.moveTo(x, 8);
+    ctx.moveTo(x, 9);
     ctx.lineTo(x, rulerHeight);
     ctx.stroke();
-    ctx.fillStyle = '#a2adbe';
-    ctx.fillText(String(barNum), x + 4, rulerHeight * 0.56);
 
-    if (beatTicks * pxPerTick >= 22) {
+    ctx.fillStyle = '#1b1f26';
+    ctx.fillText(String(Math.floor(t / barTicks) + 1), x + 4, rulerHeight * 0.6);
+
+    if (beatTicks * pxPerTick >= 20) {
       for (let b = 1; b < project.time_sig_num; b += 1) {
         const bx = Math.round(tickToX(t + b * beatTicks, pxPerTick, scrollX)) + 0.5;
-        ctx.strokeStyle = '#333a48';
+        ctx.strokeStyle = '#b8c0cb';
         ctx.beginPath();
         ctx.moveTo(bx, rulerHeight - 6);
         ctx.lineTo(bx, rulerHeight);
@@ -239,154 +358,32 @@ function drawRuler(
   }
 }
 
-function drawClip(args: {
-  ctx: CanvasRenderingContext2D;
-  project: ProjectSnapshotDto;
-  clip: ClipDto;
-  startTick: number;
-  durationTick: number;
-  laneTop: number;
-  rowHeight: number;
-  pxPerTick: number;
-  scrollX: number;
-  selected: boolean;
-  requestTile: (assetId: string, level: number, startBin: number, count: number) => WaveformTileDto | null;
-}): void {
-  const { ctx, project, clip, startTick, durationTick, laneTop, rowHeight, pxPerTick, scrollX, selected, requestTile } = args;
-  const x = tickToX(startTick, pxPerTick, scrollX);
-  const w = Math.max(8, durationTick * pxPerTick);
-  const y = laneTop + 4;
-  const h = rowHeight - 8;
-  const headerH = 16;
-  const midi = isMidiClip(clip);
-
-  ctx.save();
-  ctx.beginPath();
-  ctx.roundRect(x, y, w, h, 4);
-  ctx.fillStyle = midi ? 'rgba(240, 165, 0, 0.14)' : 'rgba(56, 189, 248, 0.14)';
-  ctx.fill();
-  ctx.clip();
-
-  // 片段标题栏。
-  ctx.fillStyle = midi
-    ? selected ? 'rgba(240, 165, 0, 0.45)' : 'rgba(240, 165, 0, 0.28)'
-    : selected ? 'rgba(56, 189, 248, 0.45)' : 'rgba(56, 189, 248, 0.28)';
-  ctx.fillRect(x, y, w, headerH);
-  ctx.fillStyle = '#f3f6fb';
-  ctx.font = '600 10px Inter, "Segoe UI", sans-serif';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(clip.name, x + 6, y + headerH / 2);
-
-  if (midi) {
-    drawMidiMiniNotes(ctx, clip, x, y + headerH + 2, w, h - headerH - 4, pxPerTick);
-  } else if (clip.asset_id) {
-    drawAudioStereoWaveform(ctx, project, clip, durationTick, x, y + headerH + 1, w, h - headerH - 2, requestTile);
-  }
-  ctx.restore();
-
-  ctx.strokeStyle = selected
-    ? midi ? '#f0a500' : '#38bdf8'
-    : midi ? 'rgba(240, 165, 0, 0.55)' : 'rgba(56, 189, 248, 0.55)';
-  ctx.lineWidth = selected ? 1.5 : 1;
-  ctx.beginPath();
-  ctx.roundRect(x + 0.5, y + 0.5, w - 1, h - 1, 4);
-  ctx.stroke();
-}
-
-function drawMidiMiniNotes(
-  ctx: CanvasRenderingContext2D,
-  clip: ClipDto,
-  clipX: number,
-  bodyY: number,
-  clipW: number,
-  bodyH: number,
-  pxPerTick: number,
-): void {
-  if (clip.notes.length === 0 || bodyH <= 4) return;
-  let minP = 127;
-  let maxP = 0;
-  for (const n of clip.notes) {
-    if (n.pitch < minP) minP = n.pitch;
-    if (n.pitch > maxP) maxP = n.pitch;
-  }
-  const span = Math.max(12, maxP - minP + 2);
-  ctx.fillStyle = '#fbbf24';
-  for (const note of clip.notes) {
-    const nx = clipX + note.start_tick * pxPerTick;
-    if (nx > clipX + clipW) continue;
-    const nw = Math.max(2, note.duration_tick * pxPerTick);
-    const norm = (note.pitch - minP) / span;
-    const ny = bodyY + (1 - norm) * (bodyH - 4);
-    ctx.fillRect(nx, ny, nw, 3);
-  }
-}
-
-function drawAudioStereoWaveform(
-  ctx: CanvasRenderingContext2D,
-  project: ProjectSnapshotDto,
-  clip: ClipDto,
-  durationTick: number,
-  clipX: number,
-  bodyY: number,
-  clipW: number,
-  bodyH: number,
-  requestTile: (assetId: string, level: number, startBin: number, count: number) => WaveformTileDto | null,
-): void {
-  if (!clip.asset_id || clipW < 4 || bodyH < 10) return;
-  const asset = project.assets.find((item) => item.id === clip.asset_id);
-  const sampleRate = asset?.sample_rate ?? project.sample_rate;
-  const clipFrames = Math.max(1, tickToFrame(durationTick, project.tempo_bpm, sampleRate));
-  const offsetFrames = clip.source_offset_frames ?? 0;
-  const framesPerPx = clipFrames / Math.max(1, clipW);
-  const level = pickMipmapLevel(framesPerPx);
-  const spb = WAVEFORM_MIPMAP_LEVELS[level];
-  const startBin = Math.floor(offsetFrames / spb);
-  const binCount = Math.min(2048, Math.max(8, Math.ceil(clipFrames / spb)));
-  const tile = requestTile(clip.asset_id, level, startBin, binCount);
-  if (!tile || tile.max_left.length === 0) return;
-
-  const halfH = bodyH / 2;
-  const leftCenter = bodyY + halfH * 0.5;
-  const rightCenter = bodyY + halfH * 1.5;
-  const ampScale = halfH * 0.44;
-  const bins = tile.max_left.length;
-  const colStep = Math.max(1, Math.floor(bins / Math.max(1, clipW)));
-
-  ctx.fillStyle = 'rgba(56, 189, 248, 0.72)';
-  for (let i = 0; i < bins; i += colStep) {
-    const px = clipX + (i / bins) * clipW;
-    const topL = leftCenter - tile.max_left[i] * ampScale;
-    const botL = leftCenter - tile.min_left[i] * ampScale;
-    ctx.fillRect(px, topL, Math.max(1, clipW / (bins / colStep)), Math.max(1, botL - topL));
-
-    const topR = rightCenter - tile.max_right[i] * ampScale;
-    const botR = rightCenter - tile.min_right[i] * ampScale;
-    ctx.fillRect(px, topR, Math.max(1, clipW / (bins / colStep)), Math.max(1, botR - topR));
-  }
-}
-
 function drawPlayhead(
   ctx: CanvasRenderingContext2D,
+  width: number,
   height: number,
-  rulerHeight: number,
   playheadTick: number,
   pxPerTick: number,
   scrollX: number,
+  scrubbing: boolean,
 ): void {
   const x = Math.round(tickToX(playheadTick, pxPerTick, scrollX)) + 0.5;
-  if (x < -8 || x > ctx.canvas.width) return;
-  ctx.fillStyle = '#f0a500';
+  if (x < -8 || x > width + 8) return;
+
+  const color = scrubbing ? '#2f5fd0' : '#1e3f8f';
+  const halfTri = scrubbing ? 6 : 5;
+  ctx.fillStyle = color;
   ctx.beginPath();
-  ctx.moveTo(x - 5, 0);
-  ctx.lineTo(x + 5, 0);
-  ctx.lineTo(x, 8);
+  ctx.moveTo(x - halfTri, 0);
+  ctx.lineTo(x + halfTri, 0);
+  ctx.lineTo(x, scrubbing ? 10 : 8);
   ctx.closePath();
   ctx.fill();
 
-  ctx.strokeStyle = '#f0a500';
-  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = scrubbing ? 2 : 1.5;
   ctx.beginPath();
-  ctx.moveTo(x, rulerHeight - 16);
+  ctx.moveTo(x, 7);
   ctx.lineTo(x, height);
   ctx.stroke();
 }

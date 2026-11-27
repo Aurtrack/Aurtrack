@@ -4,15 +4,20 @@ import {
   PPQ,
   dbToGain,
   formatBarBeatTick,
+  formatCompactBbt,
   formatDb,
   formatPan,
   formatTimecode,
   frameToTick,
   gainToDb,
   hitTestClip,
+  hitTestLoopEdge,
+  isPlayheadScrubHit,
   pickMipmapLevel,
+  progressRatioToTick,
   snapTick,
   tickToFrame,
+  tickToProgressRatio,
   tickToX,
   ticksPerBar,
   visibleTickRange,
@@ -105,5 +110,87 @@ describe('timelineMath', () => {
     expect(formatPan(0)).toBe('C');
     expect(formatPan(-0.5)).toBe('L50');
     expect(formatPan(1)).toBe('R100');
+  });
+
+  it('紧凑走带格式、循环手柄命中与播放头擦洗判定准确', () => {
+    expect(formatCompactBbt(0, 4, 4)).toBe('001:01.000');
+    expect(formatCompactBbt(3840 + 960 * 2 + 120, 4, 4)).toBe('002:03.120');
+
+    // 循环范围 [1000, 3000]，pxPerTick = 0.1 -> X 坐标 100px 与 300px
+    expect(
+      hitTestLoopEdge({
+        pointerX: 103,
+        pointerY: 12,
+        rulerHeight: 26,
+        loopEnabled: true,
+        loopStartTick: 1000,
+        loopEndTick: 3000,
+        pxPerTick: 0.1,
+        scrollX: 0,
+      }),
+    ).toBe('loop-start');
+    expect(
+      hitTestLoopEdge({
+        pointerX: 296,
+        pointerY: 12,
+        rulerHeight: 26,
+        loopEnabled: true,
+        loopStartTick: 1000,
+        loopEndTick: 3000,
+        pxPerTick: 0.1,
+        scrollX: 0,
+      }),
+    ).toBe('loop-end');
+    expect(
+      hitTestLoopEdge({
+        pointerX: 100,
+        pointerY: 12,
+        rulerHeight: 26,
+        loopEnabled: false,
+        loopStartTick: 1000,
+        loopEndTick: 3000,
+        pxPerTick: 0.1,
+        scrollX: 0,
+      }),
+    ).toBeNull();
+
+    // 标尺内任意 X 或标尺下方播放头竖线 8px 内均可触发擦洗
+    expect(
+      isPlayheadScrubHit({
+        pointerX: 220,
+        pointerY: 14,
+        rulerHeight: 26,
+        playheadTick: 1000,
+        pxPerTick: 0.1,
+        scrollX: 0,
+      }),
+    ).toBe(true);
+    expect(
+      isPlayheadScrubHit({
+        pointerX: 105,
+        pointerY: 40,
+        rulerHeight: 26,
+        playheadTick: 1000,
+        pxPerTick: 0.1,
+        scrollX: 0,
+      }),
+    ).toBe(true);
+    expect(
+      isPlayheadScrubHit({
+        pointerX: 220,
+        pointerY: 40,
+        rulerHeight: 26,
+        playheadTick: 1000,
+        pxPerTick: 0.1,
+        scrollX: 0,
+      }),
+    ).toBe(false);
+
+    // 进度条比例 <-> 音乐刻往返与越界钳制
+    expect(progressRatioToTick(0.5, 3840 * 4)).toBe(3840 * 2);
+    expect(progressRatioToTick(-0.5, 3840)).toBe(0);
+    expect(progressRatioToTick(1.8, 3840)).toBe(3840);
+    expect(tickToProgressRatio(1920, 3840)).toBeCloseTo(0.5, 6);
+    expect(tickToProgressRatio(9999, 3840)).toBe(1);
   });
 });

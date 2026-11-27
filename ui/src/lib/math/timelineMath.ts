@@ -205,3 +205,106 @@ export function formatPan(pan: number, centerLabel = 'C'): string {
   const pct = Math.min(100, Math.round(Math.abs(pan) * 100));
   return pan < 0 ? `L${pct}` : `R${pct}`;
 }
+
+/** 格式化紧凑等宽蓝图走带时间（如 `001:01.000`）。 */
+export function formatCompactBbt(tick: number, timeSigNum = 4, timeSigDen = 4): string {
+  const clamped = Math.max(0, Math.round(Number.isFinite(tick) ? tick : 0));
+  const barTicks = ticksPerBar(timeSigNum, timeSigDen);
+  const beatTicks = ticksPerBeat(timeSigDen);
+  const bar = Math.floor(clamped / barTicks) + 1;
+  const remAfterBar = clamped % barTicks;
+  const beat = Math.floor(remAfterBar / beatTicks) + 1;
+  const subTick = remAfterBar % beatTicks;
+  return `${String(bar).padStart(3, '0')}:${String(beat).padStart(2, '0')}.${String(subTick).padStart(3, '0')}`;
+}
+
+export type LoopEdgeHit = 'loop-start' | 'loop-end';
+
+/**
+ * 命中测试时间线标尺上的循环起点/终点手柄。
+ * 仅在循环启用且指针位于标尺高度附近时生效，便于拖拽调整循环区间。
+ */
+export function hitTestLoopEdge(args: {
+  pointerX: number;
+  pointerY: number;
+  rulerHeight: number;
+  loopEnabled: boolean;
+  loopStartTick: number;
+  loopEndTick: number;
+  pxPerTick: number;
+  scrollX: number;
+  tolerancePx?: number;
+}): LoopEdgeHit | null {
+  const {
+    pointerX,
+    pointerY,
+    rulerHeight,
+    loopEnabled,
+    loopStartTick,
+    loopEndTick,
+    pxPerTick,
+    scrollX,
+    tolerancePx = 7,
+  } = args;
+  if (!loopEnabled || pointerY < 0 || pointerY > rulerHeight + 6) {
+    return null;
+  }
+  const startX = tickToX(loopStartTick, pxPerTick, scrollX);
+  const endX = tickToX(loopEndTick, pxPerTick, scrollX);
+  const distStart = Math.abs(pointerX - startX);
+  const distEnd = Math.abs(pointerX - endX);
+  if (distStart <= tolerancePx && distStart <= distEnd) {
+    return 'loop-start';
+  }
+  if (distEnd <= tolerancePx) {
+    return 'loop-end';
+  }
+  return null;
+}
+
+/**
+ * 判断点击是否命中标尺区域或顶部播放头指示线附近，用于启动播放头拖拽擦洗（scrubbing）。
+ */
+export function isPlayheadScrubHit(args: {
+  pointerX: number;
+  pointerY: number;
+  rulerHeight: number;
+  playheadTick: number;
+  pxPerTick: number;
+  scrollX: number;
+  tolerancePx?: number;
+}): boolean {
+  const {
+    pointerX,
+    pointerY,
+    rulerHeight,
+    playheadTick,
+    pxPerTick,
+    scrollX,
+    tolerancePx = 8,
+  } = args;
+  if (pointerY <= rulerHeight) {
+    return true;
+  }
+  // 在标尺下方 24px 缓冲带内点住播放头竖线也允许直接拖动，提高操作容错率。
+  if (pointerY <= rulerHeight + 24) {
+    const playheadX = tickToX(playheadTick, pxPerTick, scrollX);
+    return Math.abs(pointerX - playheadX) <= tolerancePx;
+  }
+  return false;
+}
+
+/** 将进度条归一化比例 `[0, 1]` 映射为合法音乐刻 `[0, totalTicks]`。 */
+export function progressRatioToTick(ratio: number, totalTicks: number): number {
+  const safeTotal = Number.isFinite(totalTicks) && totalTicks > 0 ? totalTicks : 0;
+  if (!Number.isFinite(ratio) || safeTotal <= 0) return 0;
+  const clamped = Math.max(0, Math.min(1, ratio));
+  return Math.round(clamped * safeTotal);
+}
+
+/** 将当前音乐刻映射为进度条归一化比例 `[0, 1]`。 */
+export function tickToProgressRatio(tick: number, totalTicks: number): number {
+  const safeTotal = Number.isFinite(totalTicks) && totalTicks > 0 ? totalTicks : 0;
+  if (!Number.isFinite(tick) || safeTotal <= 0) return 0;
+  return Math.max(0, Math.min(1, tick / safeTotal));
+}

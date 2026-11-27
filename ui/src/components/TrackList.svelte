@@ -1,31 +1,15 @@
 <script lang="ts">
-  // 时间线左侧轨道头列表：新增 MIDI/音频轨、导入音频、轨道选择、内联重命名、静音/独奏与迷你立体声电平表。
+  // [02] 轨道独立模块化面板：新建 MIDI/音频轨、导入音频、轨道选择、内联重命名、静音/独奏与立体声电平表。
 
   import type { TrackDto } from '../lib/bindings';
   import { daw } from '../lib/stores/daw.svelte';
   import { isMidiTrack } from '../lib/stores/dawHelpers';
   import { telemetry } from '../lib/stores/telemetry.svelte';
 
-  interface Props {
-    rowHeight: number;
-    rulerHeight: number;
-    scrollY: number;
-    onScrollY: (next: number) => void;
-  }
-
-  let { rowHeight, rulerHeight, scrollY, onScrollY }: Props = $props();
-
   let editingTrackId = $state<string | null>(null);
   let nameDraft = $state('');
-  let listEl = $state<HTMLDivElement | null>(null);
 
   const tracks = $derived(daw.project?.tracks ?? []);
-
-  $effect(() => {
-    if (listEl && Math.abs(listEl.scrollTop - scrollY) > 1) {
-      listEl.scrollTop = scrollY;
-    }
-  });
 
   function beginRename(track: TrackDto): void {
     editingTrackId = track.id;
@@ -48,27 +32,27 @@
   }
 </script>
 
-<aside class="track-list-pane">
-  <div class="list-header" style:height={`${rulerHeight}px`}>
-    <span class="section-title">{daw.t('tracks.title')}</span>
-    <div class="actions">
-      <button type="button" class="mini-btn" onclick={() => void daw.createTrack('midi')}>
-        {daw.t('tracks.addMidi')}
-      </button>
-      <button type="button" class="mini-btn accent-cyan" onclick={() => void daw.createTrack('audio')}>
-        {daw.t('tracks.addAudio')}
-      </button>
-      <button type="button" class="mini-btn" onclick={() => void daw.importAudioFile()}>
-        {daw.t('tracks.importAudio')}
-      </button>
-    </div>
+<section class="tracks-panel">
+  <div class="section-head">
+    <span class="index">02</span>
+    <span class="title">{daw.t('tracks.title')}</span>
+    <span class="rule"></span>
+    <span class="meta">{tracks.length}</span>
   </div>
 
-  <div
-    class="track-rows"
-    bind:this={listEl}
-    onscroll={(e) => onScrollY((e.currentTarget as HTMLDivElement).scrollTop)}
-  >
+  <div class="tracks-toolbar">
+    <button type="button" class="mini-btn primary" onclick={() => void daw.createTrack('midi')}>
+      {daw.t('tracks.addMidi')}
+    </button>
+    <button type="button" class="mini-btn accent-audio" onclick={() => void daw.createTrack('audio')}>
+      {daw.t('tracks.addAudio')}
+    </button>
+    <button type="button" class="mini-btn" onclick={() => void daw.importAudioFile()}>
+      {daw.t('tracks.importAudio')}
+    </button>
+  </div>
+
+  <div class="track-rows">
     {#if tracks.length === 0}
       <div class="empty-state">{daw.t('tracks.empty')}</div>
     {/if}
@@ -82,7 +66,6 @@
         class:selected
         class:midi-accent={midi}
         class:audio-accent={!midi}
-        style:height={`${rowHeight}px`}
         role="button"
         tabindex="0"
         onclick={() => daw.selectTrack(track.id)}
@@ -133,7 +116,7 @@
               void daw.deleteTrack(track.id);
             }}
           >
-            ✕
+            ×
           </button>
         </div>
 
@@ -164,6 +147,7 @@
               S
             </button>
             <span class="meta mono">
+              {daw.t('tracks.clipsCount', { count: track.clips.length })} ·
               {daw.t('tracks.devicesCount', { count: track.devices.length })}
             </span>
           </div>
@@ -188,90 +172,79 @@
       </div>
     {/each}
   </div>
-</aside>
+</section>
 
 <style>
-  .track-list-pane {
-    width: 248px;
-    flex-shrink: 0;
-    background: var(--bg-panel);
-    border-right: 1px solid var(--border-hairline);
+  .tracks-panel {
+    flex: 1;
+    min-height: 0;
+    background: var(--sheet);
     display: flex;
     flex-direction: column;
     overflow: hidden;
   }
 
-  .list-header {
-    padding: 0 8px;
-    background: var(--bg-elevated);
-    border-bottom: 1px solid var(--border-hairline);
+  .tracks-toolbar {
+    padding: 5px 10px;
+    background: var(--pane-head);
+    border-bottom: 1px solid var(--line);
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: 4px;
+    gap: 5px;
     flex-shrink: 0;
   }
 
-  .section-title {
-    font-size: 11px;
-    font-weight: 600;
-    color: var(--text-secondary);
-  }
-
-  .actions {
-    display: flex;
-    gap: 3px;
-  }
-
   .mini-btn {
-    padding: 2px 6px;
+    padding: 2px 7px;
     font-size: 10px;
   }
 
   .track-rows {
     flex: 1;
+    min-height: 0;
     overflow-y: auto;
     overflow-x: hidden;
+    background: var(--surface);
   }
 
   .empty-state {
-    padding: 20px 12px;
-    color: var(--text-muted);
+    padding: 18px 12px;
+    color: var(--muted);
     text-align: center;
-    font-size: 11px;
+    font-family: var(--font-mono);
+    font-size: 10px;
   }
 
   .track-card {
-    padding: 7px 8px 7px 10px;
-    border-bottom: 1px solid var(--border-hairline);
+    padding: 7px 10px;
+    border-bottom: 1px solid var(--line);
     border-left: 3px solid transparent;
     display: flex;
     flex-direction: column;
-    justify-content: space-between;
+    gap: 6px;
     cursor: pointer;
-    background: var(--bg-panel);
-    transition: background-color 0.1s ease;
+    background: var(--surface);
   }
 
   .track-card.midi-accent {
-    border-left-color: rgba(240, 165, 0, 0.55);
+    border-left-color: rgba(47, 95, 208, 0.45);
   }
 
   .track-card.audio-accent {
-    border-left-color: rgba(56, 189, 248, 0.55);
+    border-left-color: rgba(15, 118, 110, 0.45);
   }
 
   .track-card:hover {
-    background: var(--bg-elevated);
+    background: #f5f7fb;
   }
 
   .track-card.selected {
-    background: #252b36;
-    border-left-color: var(--accent-amber);
+    background: var(--selected-tint);
+    border-left-color: var(--blue);
   }
 
   .track-card.selected.audio-accent {
-    border-left-color: var(--accent-cyan);
+    border-left-color: var(--audio-accent);
   }
 
   .top-row,
@@ -287,9 +260,12 @@
     min-width: 0;
     justify-content: flex-start;
     background: transparent;
-    border-color: transparent;
+    border: 0;
     padding: 0 2px;
+    font-family: var(--font-sans);
+    font-size: 12px;
     font-weight: 600;
+    color: var(--ink);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -297,68 +273,76 @@
 
   .track-name:hover {
     background: transparent;
-    border-color: transparent;
+    border: 0;
+    color: var(--blue-dark);
   }
 
   .rename-input {
     flex: 1;
     min-width: 0;
-    padding: 2px 5px;
+    padding: 1px 5px;
     font-size: 11px;
   }
 
   .icon-del {
-    padding: 1px 4px;
-    font-size: 10px;
-    color: var(--text-muted);
+    padding: 0 4px;
+    font-size: 12px;
+    color: var(--muted);
   }
 
   .icon-del:hover {
-    color: #fca5a5;
+    color: var(--danger);
+    border-color: var(--danger);
+    background: var(--danger-tint);
   }
 
   .ms-group {
     display: flex;
     align-items: center;
     gap: 4px;
+    min-width: 0;
   }
 
   .ms-btn {
-    width: 21px;
-    height: 19px;
+    width: 20px;
+    height: 18px;
     padding: 0;
     font-size: 10px;
     font-weight: 700;
   }
 
   .ms-btn.is-mute {
-    background: rgba(249, 115, 22, 0.25);
+    background: var(--mute-tint);
     border-color: var(--mute);
-    color: #fdba74;
+    color: var(--mute);
   }
 
   .ms-btn.is-solo {
-    background: rgba(234, 179, 8, 0.25);
+    background: var(--solo-tint);
     border-color: var(--solo);
-    color: #fde047;
+    color: var(--solo);
   }
 
   .meta {
-    font-size: 10px;
-    color: var(--text-muted);
+    font-size: 9px;
+    color: var(--muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .mini-meters {
-    width: 68px;
+    width: 58px;
     display: flex;
     flex-direction: column;
-    gap: 3px;
+    gap: 2px;
+    flex-shrink: 0;
   }
 
   .meter-track {
     height: 4px;
-    background: var(--bg-input);
-    border-radius: 2px;
+    background: #dfe4ec;
+    border: 1px solid var(--line);
     overflow: hidden;
   }
 

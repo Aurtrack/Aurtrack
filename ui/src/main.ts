@@ -1,7 +1,8 @@
-// Aurtrack Studio 前端入口：加载深色录音室主题并挂载 Svelte 5 根组件。
+// Aurtrack Studio 前端入口：加载瑞士制图蓝图浅色主题与模块化布局样式并挂载 Svelte 5 根组件。
 
 import { mount } from 'svelte';
 import './styles/theme.css';
+import './styles/layout.css';
 import App from './App.svelte';
 
 const target = document.getElementById('app');

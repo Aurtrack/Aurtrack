@@ -5,9 +5,53 @@ import type {
   DeviceSlotDto,
   ProjectSnapshotDto,
   TrackDto,
+  WaveformTileDto,
 } from '../bindings';
 
 export const MASTER_BUS_ID = 'bus-master';
+
+export interface CommandLogEntry {
+  id: number;
+  time: string;
+  cmd: string;
+  ok: boolean;
+  detail: string;
+}
+
+export function formatLogTime(): string {
+  const now = new Date();
+  const h = String(now.getHours()).padStart(2, '0');
+  const m = String(now.getMinutes()).padStart(2, '0');
+  const s = String(now.getSeconds()).padStart(2, '0');
+  return `${h}:${m}:${s}`;
+}
+
+export function summarizeCommandArgs(args: Record<string, unknown>): string {
+  const entries = Object.entries(args).filter(([, v]) => v !== undefined);
+  if (entries.length === 0) return '';
+  return entries
+    .slice(0, 4)
+    .map(([k, v]) => `${k}=${typeof v === 'object' ? JSON.stringify(v) : String(v)}`)
+    .join(' ');
+}
+
+export function insertWaveformTileCache(
+  current: Record<string, WaveformTileDto>,
+  key: string,
+  tile: WaveformTileDto,
+  maxEntries = 96,
+): Record<string, WaveformTileDto> {
+  const keys = Object.keys(current);
+  if (keys.length < maxEntries) {
+    return { ...current, [key]: tile };
+  }
+  const trimmed: Record<string, WaveformTileDto> = {};
+  for (const keep of keys.slice(keys.length - maxEntries + 16)) {
+    trimmed[keep] = current[keep];
+  }
+  trimmed[key] = tile;
+  return trimmed;
+}
 
 /** 判断轨道是否为 MIDI 轨道（兼容不同大小写格式）。 */
 export function isMidiTrack(track: TrackDto | null | undefined): boolean {

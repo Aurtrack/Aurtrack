@@ -1,5 +1,5 @@
 <script lang="ts">
-  // 单个立体声混音通道条组件：统一复用轨道、自定义总线与主总线的推子手势、声像、M/S、表头与发送路由。
+  // 单个蓝图风格立体声混音通道条：统一复用轨道、自定义总线与主总线的推子手势、声像、M/S、表头与发送路由。
 
   import type { BusDto, BusSendDto, MixerDto } from '../lib/bindings';
   import { GestureSession } from '../lib/gesture';
@@ -275,10 +275,10 @@
 
 <style>
   .strip {
-    width: 150px;
+    width: 148px;
     flex-shrink: 0;
-    background: var(--bg-panel);
-    border: 1px solid var(--border-hairline);
+    background: var(--surface);
+    border: 1px solid var(--line);
     border-radius: var(--radius-md);
     padding: 8px;
     display: flex;
@@ -286,43 +286,43 @@
     gap: 6px;
   }
 
-  .strip.selected { border-color: var(--accent-amber); background: #1f242e; }
-  .bus-strip { background: #171d24; border-color: rgba(56, 189, 248, 0.3); }
-  .master-strip { margin-left: auto; background: #201d19; border-color: rgba(240, 165, 0, 0.55); }
+  .strip.selected { border-color: var(--blue); background: var(--selected-tint); }
+  .bus-strip { background: #f3faf9; border-color: rgba(15, 118, 110, 0.55); }
+  .master-strip { margin-left: auto; background: #eef2fa; border-color: var(--blue); }
 
   .strip-head { display: flex; align-items: center; gap: 5px; }
-  .strip-name { flex: 1; font-weight: 600; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .strip-name { flex: 1; font-weight: 600; font-size: 11px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-  .routing-row { display: flex; align-items: center; justify-content: space-between; gap: 4px; font-size: 10px; color: var(--text-muted); }
-  .routing-row select { flex: 1; min-width: 0; padding: 2px 4px; font-size: 10px; }
+  .routing-row { display: flex; align-items: center; justify-content: space-between; gap: 4px; font-family: var(--font-mono); font-size: 9px; color: var(--muted); }
+  .routing-row select { flex: 1; min-width: 0; padding: 1px 4px; font-size: 9px; }
 
-  .sends-box { background: var(--bg-canvas); border: 1px solid var(--border-hairline); border-radius: var(--radius-sm); padding: 4px; display: flex; flex-direction: column; gap: 3px; max-height: 60px; overflow-y: auto; }
-  .sends-head { display: flex; align-items: center; justify-content: space-between; font-size: 10px; color: var(--text-muted); }
-  .add-send-select { max-width: 74px; padding: 1px 3px; font-size: 9px; }
+  .sends-box { background: var(--sheet); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 4px; display: flex; flex-direction: column; gap: 3px; max-height: 62px; overflow-y: auto; }
+  .sends-head { display: flex; align-items: center; justify-content: space-between; font-family: var(--font-mono); font-size: 9px; color: var(--muted); }
+  .add-send-select { max-width: 72px; padding: 1px 3px; font-size: 9px; }
   .send-item { display: flex; align-items: center; gap: 3px; }
-  .send-target { width: 38px; font-size: 9px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-secondary); }
+  .send-target { width: 38px; font-size: 9px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
   .send-item input[type='range'] { flex: 1; min-width: 0; height: 10px; }
   .tiny { padding: 1px 4px; font-size: 9px; }
 
   .pan-row { display: flex; align-items: center; gap: 5px; }
   .pan-row input { flex: 1; min-width: 0; }
-  .pan-val { width: 28px; text-align: right; font-size: 10px; color: var(--text-secondary); }
+  .pan-val { width: 28px; text-align: right; font-size: 10px; color: var(--muted); }
 
-  .fader-stage { flex: 1; min-height: 92px; display: flex; align-items: stretch; justify-content: center; gap: 12px; }
+  .fader-stage { flex: 1; min-height: 88px; display: flex; align-items: stretch; justify-content: center; gap: 12px; }
   .fader-col { display: flex; align-items: center; justify-content: center; width: 30px; }
-  .vertical-fader { writing-mode: vertical-lr; direction: rtl; height: 100%; max-height: 128px; width: 22px; }
+  .vertical-fader { writing-mode: vertical-lr; direction: rtl; height: 100%; max-height: 124px; width: 22px; }
 
   .stereo-meter { display: flex; flex-direction: column; align-items: center; gap: 3px; }
-  .clip-led { width: 18px; height: 6px; padding: 0; border-radius: 2px; background: #2b1f21; border: 1px solid #4a2a2e; }
-  .clip-led.lit { background: var(--meter-red); border-color: #fca5a5; box-shadow: 0 0 6px rgba(239, 68, 68, 0.8); }
-  .meter-bars { flex: 1; display: flex; gap: 3px; padding: 2px; background: var(--bg-input); border: 1px solid var(--border-hairline); border-radius: 3px; }
-  .bar-slot { position: relative; width: 6px; height: 100%; background: #101318; border-radius: 2px; overflow: hidden; }
+  .clip-led { width: 18px; height: 6px; padding: 0; border-radius: 1px; background: #e5e7eb; border: 1px solid var(--line); }
+  .clip-led.lit { background: var(--meter-red); border-color: var(--meter-red); }
+  .meter-bars { flex: 1; display: flex; gap: 3px; padding: 2px; background: var(--pane-head); border: 1px solid var(--line); }
+  .bar-slot { position: relative; width: 6px; height: 100%; background: #dde2ea; overflow: hidden; }
   .bar-fill { position: absolute; bottom: 0; left: 0; right: 0; background: linear-gradient(to top, var(--meter-green), var(--meter-amber) 78%, var(--meter-red)); transition: height 25ms linear; }
-  .bar-hold { position: absolute; left: 0; right: 0; height: 2px; background: #f8fafc; }
+  .bar-hold { position: absolute; left: 0; right: 0; height: 2px; background: var(--ink); }
 
-  .db-readout { text-align: center; font-size: 11px; color: var(--accent-amber); background: var(--bg-input); border: 1px solid var(--border-hairline); border-radius: var(--radius-sm); padding: 2px 4px; }
+  .db-readout { text-align: center; font-size: 10px; font-weight: 700; color: var(--blue-dark); background: var(--pane-head); border: 1px solid var(--line); padding: 2px 4px; }
   .ms-row { display: flex; gap: 5px; justify-content: center; }
-  .ms-btn { flex: 1; font-weight: 700; font-size: 11px; padding: 3px 0; }
-  .ms-btn.is-mute { background: rgba(249, 115, 22, 0.25); border-color: var(--mute); color: #fdba74; }
-  .ms-btn.is-solo { background: rgba(234, 179, 8, 0.25); border-color: var(--solo); color: #fde047; }
+  .ms-btn { flex: 1; font-weight: 700; font-size: 10px; padding: 2px 0; }
+  .ms-btn.is-mute { background: var(--mute-tint); border-color: var(--mute); color: var(--mute); }
+  .ms-btn.is-solo { background: var(--solo-tint); border-color: var(--solo); color: var(--solo); }
 </style>

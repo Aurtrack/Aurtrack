@@ -1,16 +1,14 @@
 <script lang="ts">
-  // 钢琴卷帘编辑器：可点击/滑奏试听的左侧琴键 + 视口裁剪音符画布 + 底部力度轨。
+  // [07] 钢琴卷帘独立模块化面板：顶部 22px 可拖拽定位标尺 + 蓝图工具栏 + 左侧可试听琴键 + 视口裁剪音符网格 + 力度轨。
 
-  import { daw } from '../lib/stores/daw.svelte';
-  import { isMidiClip } from '../lib/stores/dawHelpers';
-  import { telemetry } from '../lib/stores/telemetry.svelte';
-  import { nextGestureId } from '../lib/gesture';
   import {
     clampPitch,
     drawPianoGridCanvas,
     drawPianoKeysCanvas,
+    drawPianoRulerCanvas,
     type NoteDragPreview,
   } from '../lib/canvas/drawPianoRoll';
+  import { nextGestureId } from '../lib/gesture';
   import {
     MIDI_COUNT,
     SNAP_OPTIONS,
@@ -19,25 +17,33 @@
     snapNoteTick,
     yToPitch,
   } from '../lib/math/pianoRollMath';
-  import { PPQ, ticksPerBar, xToTick } from '../lib/math/timelineMath';
+  import { PPQ, snapTick, ticksPerBar, xToTick } from '../lib/math/timelineMath';
+  import { daw } from '../lib/stores/daw.svelte';
+  import { isMidiClip } from '../lib/stores/dawHelpers';
+  import { telemetry } from '../lib/stores/telemetry.svelte';
   import PianoVelocityLane from './PianoVelocityLane.svelte';
 
   const KEYBOARD_W = 54;
-  const ROW_HEIGHT = 16;
-  const VELOCITY_H = 56;
+  const RULER_H = 22;
+  const VELOCITY_H = 54;
 
   let bodyEl = $state<HTMLDivElement | null>(null);
+  let rulerCanvas = $state<HTMLCanvasElement | null>(null);
   let keysCanvas = $state<HTMLCanvasElement | null>(null);
   let gridCanvas = $state<HTMLCanvasElement | null>(null);
 
-  let gridW = $state(700);
+  let gridW = $state(640);
   let gridH = $state(200);
+  let rowHeight = $state(16);
   let pxPerTick = $state(0.11);
   let scrollX = $state(0);
-  let scrollY = $state(Math.max(0, pitchToY(72, ROW_HEIGHT, 0)));
+  let scrollY = $state(Math.max(0, pitchToY(72, 16, 0)));
   let snapId = $state<'1/4' | '1/8' | '1/16' | '1/32' | 'free'>('1/16');
 
   let activeKeyPitch = $state<number | null>(null);
+  let rulerScrubbing = $state(false);
+  let lastRulerSeekAt = 0;
+
   let dragPreview = $state<NoteDragPreview | null>(null);
   let dragAnchor = $state<{
     trackId: string;
@@ -56,13 +62,14 @@
   const barTicks = $derived(
     daw.project ? ticksPerBar(daw.project.time_sig_num, daw.project.time_sig_den) : 3840,
   );
+  const scrubbing = $derived(rulerScrubbing || telemetry.isScrubbing);
 
   $effect(() => {
     if (!bodyEl) return;
     const ro = new ResizeObserver((entries) => {
       for (const entry of entries) {
-        gridW = Math.max(180, Math.floor(entry.contentRect.width - KEYBOARD_W));
-        gridH = Math.max(96, Math.floor(entry.contentRect.height - VELOCITY_H));
+        gridW = Math.max(160, Math.floor(entry.contentRect.width - KEYBOARD_W));
+        gridH = Math.max(84, Math.floor(entry.contentRect.height - RULER_H - VELOCITY_H));
       }
     });
     ro.observe(bodyEl);
@@ -84,13 +91,31 @@
   }
 
   $effect(() => {
+    const rCanvas = rulerCanvas;
     const kCanvas = keysCanvas;
     const gCanvas = gridCanvas;
     const active = midiClip;
-    if (!kCanvas || !gCanvas || !active) return;
+    if (!rCanvas || !kCanvas || !gCanvas || !active) return;
+
+    const rCtx = setupCanvas(rCanvas, gridW, RULER_H);
+    if (rCtx) {
+      drawPianoRulerCanvas({
+        ctx: rCtx,
+        width: gridW,
+        height: RULER_H,
+        clip: active.clip,
+        pxPerTick,
+        scrollX,
+        barTicks,
+        timeSigNum: daw.project?.time_sig_num ?? 4,
+        timeSigDen: daw.project?.time_sig_den ?? 4,
+        playheadTick: telemetry.transportTick,
+        scrubbing,
+      });
+    }
 
     const kCtx = setupCanvas(kCanvas, KEYBOARD_W, gridH);
-    if (kCtx) drawPianoKeysCanvas(kCtx, KEYBOARD_W, gridH, ROW_HEIGHT, scrollY, activeKeyPitch);
+    if (kCtx) drawPianoKeysCanvas(kCtx, KEYBOARD_W, gridH, rowHeight, scrollY, activeKeyPitch);
 
     const gCtx = setupCanvas(gCanvas, gridW, gridH);
     if (gCtx) {
@@ -100,7 +125,7 @@
         height: gridH,
         clip: active.clip,
         pxPerTick,
-        rowHeight: ROW_HEIGHT,
+        rowHeight,
         scrollX,
         scrollY,
         snapTicks,
@@ -108,14 +133,52 @@
         selectedNoteIds: daw.selectedNoteIds,
         dragPreview,
         playheadTick: telemetry.transportTick,
+        scrubbing,
       });
     }
   });
 
+  function songTickFromRulerX(clientX: number, free: boolean): number {
+    if (!rulerCanvas || !midiClip) return 0;
+    const rect = rulerCanvas.getBoundingClientRect();
+    const localRaw = xToTick(clientX - rect.left, pxPerTick, scrollX);
+    const grid = snapTicks > 0 ? snapTicks : PPQ / 4;
+    const localTick = free ? localRaw : snapTick(localRaw, grid);
+    return midiClip.clip.start_tick + localTick;
+  }
+
+  function handleRulerPointerDown(event: PointerEvent): void {
+    if (event.button !== 0 || !rulerCanvas || !midiClip) return;
+    event.preventDefault();
+    rulerScrubbing = true;
+    telemetry.beginScrub();
+    rulerCanvas.setPointerCapture(event.pointerId);
+    lastRulerSeekAt = performance.now();
+    void daw.seekTick(songTickFromRulerX(event.clientX, event.altKey), { sendBackend: true, log: false });
+  }
+
+  function handleRulerPointerMove(event: PointerEvent): void {
+    if (!rulerScrubbing) return;
+    const now = performance.now();
+    const shouldSend = now - lastRulerSeekAt >= 32;
+    if (shouldSend) lastRulerSeekAt = now;
+    void daw.seekTick(songTickFromRulerX(event.clientX, event.altKey), { sendBackend: shouldSend, log: false });
+  }
+
+  function handleRulerPointerUp(event: PointerEvent): void {
+    if (!rulerScrubbing) return;
+    rulerScrubbing = false;
+    if (rulerCanvas?.hasPointerCapture(event.pointerId)) {
+      rulerCanvas.releasePointerCapture(event.pointerId);
+    }
+    void daw.seekTick(songTickFromRulerX(event.clientX, event.altKey), { sendBackend: true, log: true });
+    telemetry.endScrub();
+  }
+
   function playKeyAt(event: PointerEvent): void {
     const rect = keysCanvas?.getBoundingClientRect();
     if (!rect) return;
-    const pitch = yToPitch(event.clientY - rect.top, ROW_HEIGHT, scrollY);
+    const pitch = yToPitch(event.clientY - rect.top, rowHeight, scrollY);
     if (pitch === activeKeyPitch) return;
     if (activeKeyPitch !== null) void daw.auditionSelectedTrack(activeKeyPitch, false);
     activeKeyPitch = pitch;
@@ -134,7 +197,7 @@
     const rect = gridCanvas.getBoundingClientRect();
     const x = event.clientX - rect.left;
     const y = event.clientY - rect.top;
-    const hit = hitTestNote(midiClip.clip.notes, x, y, pxPerTick, ROW_HEIGHT, scrollX, scrollY);
+    const hit = hitTestNote(midiClip.clip.notes, x, y, pxPerTick, rowHeight, scrollX, scrollY);
 
     if (event.button === 2) {
       if (hit) void daw.deleteNotes(midiClip.track.id, midiClip.clip.id, [hit.note.id]);
@@ -166,7 +229,7 @@
       };
       if (mode === 'move') void daw.auditionSelectedTrack(hit.note.pitch, true, hit.note.velocity);
     } else {
-      const pitch = yToPitch(y, ROW_HEIGHT, scrollY);
+      const pitch = yToPitch(y, rowHeight, scrollY);
       const start = snapNoteTick(pointerTick, snapTicks);
       const defaultDur = snapTicks > 0 ? snapTicks : PPQ / 2;
       dragPreview = { mode: 'create', noteId: null, pitch, startTick: start, durationTick: defaultDur, velocity: 0.82 };
@@ -200,7 +263,7 @@
     } else {
       const delta = curTick - dragAnchor.pointerStartTick;
       const nextStart = snapNoteTick(Math.max(0, dragAnchor.origStart + delta), snapTicks);
-      const nextPitch = clampPitch(yToPitch(event.clientY - rect.top, ROW_HEIGHT, scrollY));
+      const nextPitch = clampPitch(yToPitch(event.clientY - rect.top, rowHeight, scrollY));
       if (nextPitch !== dragAnchor.auditionPitch) {
         if (dragAnchor.auditionPitch !== null) void daw.auditionSelectedTrack(dragAnchor.auditionPitch, false);
         dragAnchor.auditionPitch = nextPitch;
@@ -247,40 +310,93 @@
     if (event.shiftKey || Math.abs(event.deltaX) > Math.abs(event.deltaY)) {
       scrollX = Math.max(0, scrollX + (Math.abs(event.deltaX) > 0 ? event.deltaX : event.deltaY));
     } else {
-      scrollY = Math.max(0, Math.min(Math.max(0, MIDI_COUNT * ROW_HEIGHT - gridH), scrollY + event.deltaY));
+      scrollY = Math.max(0, Math.min(Math.max(0, MIDI_COUNT * rowHeight - gridH), scrollY + event.deltaY));
     }
   }
 </script>
 
 <section class="piano-roll">
+  <div class="section-head">
+    <span class="index">07</span>
+    <span class="title">{daw.t('piano.title')}</span>
+    <span class="rule"></span>
+    <span class="meta">
+      {#if midiClip}
+        {midiClip.track.name} · {midiClip.clip.name} · {daw.t('piano.notesCount', { count: midiClip.clip.notes.length })}
+      {:else}
+        —
+      {/if}
+    </span>
+  </div>
+
   {#if !midiClip}
     <div class="empty-piano">{daw.t('piano.emptyHint')}</div>
   {:else}
     <div class="toolbar">
-      <div class="left">
-        <span class="badge midi">{midiClip.track.name}</span>
-        <strong class="clip-title">{midiClip.clip.name}</strong>
-        <span class="meta mono">{daw.t('piano.notesCount', { count: midiClip.clip.notes.length })}</span>
-        {#if daw.keyboardPianoEnabled}
-          <span class="badge ok">{daw.t('piano.keyboardActive')}</span>
-        {/if}
+      <label class="tool-group">
+        <span class="tool-label">{daw.t('piano.snap')}</span>
+        <select class="mono" bind:value={snapId}>
+          {#each SNAP_OPTIONS as opt}
+            <option value={opt.id}>{opt.id === 'free' ? daw.t('piano.snap.free') : opt.id}</option>
+          {/each}
+        </select>
+      </label>
+
+      <div class="tool-group">
+        <span class="tool-label">{daw.t('piano.keyHeight')}</span>
+        <button type="button" class="mini" onclick={() => (rowHeight = Math.max(10, rowHeight - 2))}>−</button>
+        <span class="mono readout">{rowHeight}px</span>
+        <button type="button" class="mini" onclick={() => (rowHeight = Math.min(28, rowHeight + 2))}>+</button>
       </div>
 
-      <div class="right">
-        <label class="snap-select">
-          <span>{daw.t('piano.snap')}</span>
-          <select class="mono" bind:value={snapId}>
-            {#each SNAP_OPTIONS as opt}
-              <option value={opt.id}>{opt.id === 'free' ? daw.t('piano.snap.free') : opt.id}</option>
-            {/each}
-          </select>
-        </label>
+      <div class="tool-group">
+        <span class="tool-label">{daw.t('piano.timeZoom')}</span>
         <button type="button" class="mini" title={daw.t('piano.zoomOut')} onclick={() => (pxPerTick = Math.max(0.03, pxPerTick * 0.8))}>−</button>
+        <span class="mono readout">{Math.round(pxPerTick * 1000)}%</span>
         <button type="button" class="mini" title={daw.t('piano.zoomIn')} onclick={() => (pxPerTick = Math.min(0.6, pxPerTick * 1.25))}>+</button>
+      </div>
+
+      <span class="spacer"></span>
+
+      <div class="tool-group">
+        <button
+          type="button"
+          class="mini"
+          class:active={daw.keyboardPianoEnabled}
+          title={daw.t('piano.keyboardActive')}
+          onclick={() => (daw.keyboardPianoEnabled = !daw.keyboardPianoEnabled)}
+        >
+          🎹
+        </button>
+        {#each [3, 4, 5] as oct}
+          <button
+            type="button"
+            class="mini"
+            class:active={daw.pianoOctave === oct}
+            onclick={() => daw.setPianoOctave(oct)}
+          >
+            C{oct}
+          </button>
+        {/each}
       </div>
     </div>
 
     <div class="editor-body" bind:this={bodyEl}>
+      <div class="ruler-row" style:height={`${RULER_H}px`}>
+        <div class="ruler-corner mono" style:width={`${KEYBOARD_W}px`}>BAR</div>
+        <canvas
+          bind:this={rulerCanvas}
+          class="ruler-canvas"
+          aria-label="Piano Roll Playhead Ruler"
+          style:width={`${gridW}px`}
+          style:height={`${RULER_H}px`}
+          onpointerdown={handleRulerPointerDown}
+          onpointermove={handleRulerPointerMove}
+          onpointerup={handleRulerPointerUp}
+          onpointercancel={handleRulerPointerUp}
+        ></canvas>
+      </div>
+
       <div class="top-grid-row" style:height={`${gridH}px`}>
         <canvas
           bind:this={keysCanvas}
@@ -326,22 +442,25 @@
       />
     </div>
 
-    <div class="piano-hint">{daw.t('piano.hint')}</div>
+    <footer class="section-foot">{daw.t('piano.hint')}</footer>
   {/if}
 </section>
 
 <style>
-  .piano-roll { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--bg-canvas); overflow: hidden; }
-  .empty-piano { flex: 1; display: flex; align-items: center; justify-content: center; color: var(--text-muted); font-size: 12px; }
-  .toolbar { height: 32px; padding: 0 10px; background: var(--bg-panel); border-bottom: 1px solid var(--border-hairline); display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-shrink: 0; }
-  .left, .right { display: flex; align-items: center; gap: 8px; }
-  .clip-title { font-size: 12px; }
-  .meta { font-size: 11px; color: var(--text-muted); }
-  .snap-select { display: inline-flex; align-items: center; gap: 5px; color: var(--text-secondary); font-size: 11px; }
-  .mini { padding: 2px 7px; }
+  .piano-roll { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--sheet); overflow: hidden; }
+  .empty-piano { flex: 1; display: flex; align-items: center; justify-content: center; color: var(--muted); font-family: var(--font-mono); font-size: 11px; padding: 16px; text-align: center; }
+  .toolbar { padding: 4px 10px; background: var(--pane-head); border-bottom: 1px solid var(--line); display: flex; align-items: center; flex-wrap: wrap; gap: 8px; flex-shrink: 0; }
+  .tool-group { display: inline-flex; align-items: center; gap: 4px; }
+  .tool-label { font-family: var(--font-mono); font-size: 9px; color: var(--muted); }
+  .toolbar select { height: 20px; padding: 0 4px; font-size: 10px; }
+  .mini { height: 20px; padding: 0 6px; font-size: 10px; }
+  .readout { min-width: 34px; text-align: center; font-size: 9px; color: var(--muted); }
+  .spacer { flex: 1; }
   .editor-body { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+  .ruler-row { display: flex; flex-shrink: 0; }
+  .ruler-corner { background: var(--pane-head); border-right: 1px solid var(--line-strong); border-bottom: 1px solid var(--line-strong); display: flex; align-items: center; justify-content: center; font-size: 9px; color: var(--muted); flex-shrink: 0; }
+  .ruler-canvas { cursor: col-resize; touch-action: none; display: block; }
   .top-grid-row { display: flex; flex-shrink: 0; }
-  .keys-canvas { border-right: 1px solid var(--border-hairline); cursor: pointer; flex-shrink: 0; }
-  .grid-canvas { cursor: crosshair; }
-  .piano-hint { height: 22px; padding: 0 10px; background: var(--bg-panel); border-top: 1px solid var(--border-hairline); display: flex; align-items: center; font-size: 10px; color: var(--text-muted); flex-shrink: 0; }
+  .keys-canvas { border-right: 1px solid var(--line-strong); cursor: pointer; flex-shrink: 0; touch-action: none; }
+  .grid-canvas { cursor: crosshair; touch-action: none; }
 </style>

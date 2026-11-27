@@ -1,5 +1,5 @@
 <script lang="ts">
-  // 单个设备槽卡片：显示透明节点组节点数或 CLAP 标识、旁通、复音数与实时预览手势参数滑块。
+  // 单个蓝图风格设备槽卡片：透明节点组节点数或 CLAP 标识、旁通、复音数与实时预览手势参数滑块。
 
   import { dawApi } from '../lib/api';
   import type { DeviceParamDto, DeviceSlotDto } from '../lib/bindings';
@@ -185,50 +185,51 @@
 
 <style>
   .device-card {
-    width: 268px;
+    width: 256px;
     flex-shrink: 0;
-    background: var(--bg-panel);
-    border: 1px solid var(--border-hairline);
+    background: var(--surface);
+    border: 1px solid var(--line);
     border-radius: var(--radius-md);
     display: flex;
     flex-direction: column;
     overflow: hidden;
   }
 
-  .device-card.bypassed { opacity: 0.58; }
+  .device-card.bypassed { opacity: 0.56; }
 
   .card-head {
-    padding: 8px 10px;
-    background: var(--bg-elevated);
-    border-bottom: 1px solid var(--border-hairline);
+    padding: 7px 9px;
+    background: var(--pane-head);
+    border-bottom: 1px solid var(--line);
     display: flex;
     align-items: flex-start;
     justify-content: space-between;
     gap: 8px;
   }
 
-  .title-col { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+  .title-col { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
   .title-line { display: flex; align-items: center; gap: 5px; }
-  .slot-idx { font-size: 10px; color: var(--text-muted); }
-  .device-name { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .slot-idx { font-size: 10px; color: var(--blue); font-weight: 700; }
+  .device-name { font-size: 11px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .head-actions { display: flex; gap: 4px; flex-shrink: 0; }
-  .mini { padding: 2px 6px; font-size: 10px; }
+  .mini { padding: 2px 5px; font-size: 9px; }
 
   .poly-row {
-    padding: 5px 10px;
-    border-bottom: 1px solid var(--border-hairline);
+    padding: 4px 9px;
+    border-bottom: 1px solid var(--line);
     display: flex;
     align-items: center;
     justify-content: space-between;
-    font-size: 11px;
-    color: var(--text-secondary);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: var(--muted);
   }
 
-  .params-body { flex: 1; overflow-y: auto; padding: 8px 10px; display: flex; flex-direction: column; gap: 8px; }
-  .params-msg { color: var(--text-muted); font-size: 11px; padding: 12px 0; text-align: center; }
+  .params-body { flex: 1; overflow-y: auto; padding: 8px 9px; display: flex; flex-direction: column; gap: 7px; }
+  .params-msg { color: var(--muted); font-family: var(--font-mono); font-size: 10px; padding: 10px 0; text-align: center; }
   .param-row { display: flex; flex-direction: column; gap: 2px; }
   .param-meta { display: flex; align-items: center; justify-content: space-between; font-size: 11px; }
-  .param-label { color: var(--text-secondary); }
-  .param-val { color: var(--accent-amber); font-size: 10px; }
+  .param-label { color: var(--ink); }
+  .param-val { color: var(--blue-dark); font-weight: 600; font-size: 10px; }
   .param-row input[type='range'] { width: 100%; margin: 0; }
 </style>

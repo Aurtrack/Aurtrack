@@ -1,5 +1,5 @@
 <script lang="ts">
-  // 第三方 CLAP 插件隔离扫描与浏览器弹窗：管理扫描目录、过滤列表、显示延迟/状态与一键挂载。
+  // 第三方 CLAP 插件隔离扫描与浏览器弹窗（蓝图浅色主题）：管理扫描目录、过滤列表、显示延迟/状态与一键挂载。
 
   import { dawApi } from '../lib/api';
   import type { PluginSummaryDto } from '../lib/bindings';
@@ -56,7 +56,7 @@
       <header class="modal-header">
         <h2>{daw.t('plugins.title')}</h2>
         <button type="button" class="ghost" onclick={() => (daw.pluginModalOpen = false)}>
-          ✕
+          ×
         </button>
       </header>
 
@@ -117,7 +117,7 @@
 
                 <button
                   type="button"
-                  class="accent-cyan"
+                  class="accent-audio"
                   disabled={!daw.activeDeviceOwner}
                   onclick={() => void mountPlugin(plugin)}
                 >
@@ -152,124 +152,60 @@
 {/if}
 
 <style>
-  .scan-bar {
-    display: flex;
-    gap: 8px;
-  }
-
-  .search-input {
-    flex: 1;
-    min-width: 0;
-  }
-
-  .folder-chips {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
+  .scan-bar { display: flex; gap: 8px; }
+  .search-input { flex: 1; min-width: 0; }
+  .folder-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 
   .chip {
     display: inline-flex;
     align-items: center;
     gap: 4px;
     padding: 2px 6px;
-    border-radius: var(--radius-sm);
-    background: var(--bg-input);
-    border: 1px solid var(--border-hairline);
+    background: var(--surface);
+    border: 1px solid var(--line);
     font-size: 10px;
-    color: var(--text-secondary);
+    color: var(--ink);
     max-width: 280px;
   }
 
-  .chip-text {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .chip-x {
-    padding: 0 3px;
-    font-size: 11px;
-  }
+  .chip-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .chip-x { padding: 0 3px; font-size: 11px; }
 
   .empty-box {
-    padding: 26px 16px;
+    padding: 24px 16px;
     text-align: center;
-    color: var(--text-muted);
-    background: var(--bg-canvas);
-    border: 1px dashed var(--border-hairline);
-    border-radius: var(--radius-md);
+    color: var(--muted);
+    background: var(--surface);
+    border: 1px dashed var(--line-strong);
+    font-family: var(--font-mono);
+    font-size: 10px;
   }
 
-  .plugin-list {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-  }
+  .plugin-list { display: flex; flex-direction: column; gap: 8px; }
 
   .plugin-row {
-    padding: 10px 12px;
-    background: var(--bg-canvas);
-    border: 1px solid var(--border-hairline);
-    border-radius: var(--radius-md);
+    padding: 9px 12px;
+    background: var(--surface);
+    border: 1px solid var(--line);
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 12px;
   }
 
-  .plugin-info {
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-  }
-
-  .row-top,
-  .row-meta {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-
-  .row-meta {
-    font-size: 10px;
-    color: var(--text-secondary);
-  }
-
-  .muted {
-    color: var(--text-muted);
-    font-size: 11px;
-  }
-
-  .plugin-path {
-    font-size: 10px;
-    color: var(--text-muted);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
+  .plugin-info { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+  .row-top, .row-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+  .row-meta { font-size: 10px; color: var(--muted); }
+  .muted { color: var(--muted); font-size: 11px; }
+  .plugin-path { font-size: 10px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
   .failures-box {
-    background: var(--danger-dim);
-    border: 1px solid rgba(239, 68, 68, 0.4);
-    border-radius: var(--radius-md);
+    background: var(--danger-tint);
+    border: 1px solid var(--danger);
     padding: 8px 10px;
-    color: #fecaca;
+    color: var(--danger);
   }
 
-  .failures-box summary {
-    cursor: pointer;
-    font-weight: 600;
-  }
-
-  .failures-box ul {
-    margin: 6px 0 0;
-    padding-left: 16px;
-    font-size: 10px;
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-  }
+  .failures-box summary { cursor: pointer; font-weight: 600; }
+  .failures-box ul { margin: 6px 0 0; padding-left: 16px; font-size: 10px; display: flex; flex-direction: column; gap: 3px; }
 </style>

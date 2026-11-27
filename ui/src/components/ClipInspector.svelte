@@ -1,0 +1,404 @@
+<script lang="ts">
+  // [03] 片段检查器面板：查看与新建当前轨道的 MIDI/音频片段，用 Blender 风格 NumberField 编辑起止、素材偏移与增益。
+
+  import { midiToNoteName } from '../lib/math/pianoRollMath';
+  import { formatBarBeatTick, ticksPerBar, ticksPerBeat } from '../lib/math/timelineMath';
+  import { daw } from '../lib/stores/daw.svelte';
+  import { isAudioTrack, isMidiClip } from '../lib/stores/dawHelpers';
+  import NumberField from './NumberField.svelte';
+
+  const project = $derived(daw.project);
+  const track = $derived(daw.selectedTrack);
+  const clips = $derived(track?.clips ?? []);
+  const selectedClip = $derived(
+    clips.find((c) => c.id === daw.selectedClipId) ?? clips[0] ?? null,
+  );
+  const beatTicks = $derived(ticksPerBeat(project?.time_sig_den ?? 4));
+  const barTicks = $derived(
+    project ? ticksPerBar(project.time_sig_num, project.time_sig_den) : 3840,
+  );
+
+  let clipNameDraft = $state('');
+
+  $effect(() => {
+    clipNameDraft = selectedClip?.name ?? '';
+  });
+
+  function addClipOnTrack(): void {
+    if (!track) return;
+    const endOfLast = clips.reduce((acc, c) => Math.max(acc, c.start_tick + c.duration_tick), 0);
+    void daw.createClip(track.id, endOfLast, barTicks);
+  }
+
+  function commitClipName(): void {
+    if (!track || !selectedClip) return;
+    const trimmed = clipNameDraft.trim();
+    if (trimmed && trimmed !== selectedClip.name) {
+      void daw.updateClip(track.id, selectedClip.id, { name: trimmed });
+    } else {
+      clipNameDraft = selectedClip.name;
+    }
+  }
+</script>
+
+<section class="clips-panel">
+  <div class="section-head">
+    <span class="index">03</span>
+    <span class="title">{daw.t('clips.title')}</span>
+    <span class="rule"></span>
+    <span class="meta">{daw.t('clips.total', { count: clips.length })}</span>
+  </div>
+
+  {#if !track}
+    <div class="empty-msg">{daw.t('clips.noTrack')}</div>
+  {:else}
+    <div class="clips-toolbar">
+      <span class="badge" class:midi={!isAudioTrack(track)} class:audio={isAudioTrack(track)}>
+        {track.name}
+      </span>
+      <span class="spacer"></span>
+      <button type="button" class="mini primary" onclick={addClipOnTrack}>
+        {isAudioTrack(track) ? daw.t('clips.addAudio') : daw.t('clips.addMidi')}
+      </button>
+    </div>
+
+    <div class="clips-scroll">
+      {#if clips.length === 0}
+        <div class="empty-msg">{daw.t('clips.empty')}</div>
+      {:else}
+        <div class="clip-list">
+          {#each clips as clip (clip.id)}
+            {@const active = clip.id === selectedClip?.id}
+            <div class="clip-row" class:selected={active}>
+              <button
+                type="button"
+                class="clip-pick"
+                onclick={() => daw.selectClip(track.id, clip.id)}
+              >
+                <span class="clip-name">{clip.name}</span>
+                <span class="clip-meta mono">
+                  {formatBarBeatTick(clip.start_tick, project?.time_sig_num ?? 4, project?.time_sig_den ?? 4)}
+                  · {(clip.duration_tick / beatTicks).toFixed(2)}B
+                  {#if isMidiClip(clip)}· {clip.notes.length}N{/if}
+                </span>
+              </button>
+              <button
+                type="button"
+                class="ghost del-btn"
+                title={daw.t('clips.delete')}
+                onclick={() => void daw.deleteClip(track.id, clip.id)}
+              >
+                ×
+              </button>
+            </div>
+          {/each}
+        </div>
+      {/if}
+
+      {#if selectedClip}
+        {@const clip = selectedClip}
+        <div class="inspector-card">
+          <label class="field">
+            <span class="field-label">{daw.t('clips.name')}</span>
+            <input
+              type="text"
+              bind:value={clipNameDraft}
+              onblur={commitClipName}
+              onkeydown={(e) => {
+                if (e.key === 'Enter') commitClipName();
+              }}
+            />
+          </label>
+
+          <div class="grid-2">
+            <div class="field">
+              <span class="field-label">{daw.t('clips.start')}</span>
+              <NumberField
+                value={clip.start_tick / beatTicks}
+                min={0}
+                step={0.25}
+                precision={2}
+                onchange={(beats) =>
+                  void daw.updateClip(track.id, clip.id, {
+                    start: Math.max(0, Math.round(beats * beatTicks)),
+                  })}
+              />
+            </div>
+
+            <div class="field">
+              <span class="field-label">{daw.t('clips.duration')}</span>
+              <NumberField
+                value={clip.duration_tick / beatTicks}
+                min={0.25}
+                step={0.25}
+                precision={2}
+                onchange={(beats) =>
+                  void daw.updateClip(track.id, clip.id, {
+                    duration: Math.max(240, Math.round(beats * beatTicks)),
+                  })}
+              />
+            </div>
+
+            {#if !isMidiClip(clip)}
+              <div class="field">
+                <span class="field-label">{daw.t('clips.sourceOffset')}</span>
+                <NumberField
+                  value={clip.source_offset_frames ?? 0}
+                  min={0}
+                  step={480}
+                  precision={0}
+                  onchange={(frames) =>
+                    void daw.updateClip(track.id, clip.id, {
+                      source_offset_frames: Math.max(0, Math.round(frames)),
+                    })}
+                />
+              </div>
+
+              <div class="field">
+                <span class="field-label">{daw.t('clips.gain')}</span>
+                <NumberField
+                  value={clip.gain ?? 1}
+                  min={0}
+                  max={2}
+                  step={0.05}
+                  precision={2}
+                  onchange={(gain) => void daw.updateClip(track.id, clip.id, { gain })}
+                />
+              </div>
+            {/if}
+          </div>
+
+          {#if isMidiClip(clip)}
+            <div class="notes-summary">
+              <div class="notes-head mono">
+                {daw.t('clips.notesSummary', { count: clip.notes.length })}
+              </div>
+              {#if clip.notes.length === 0}
+                <div class="notes-empty">{daw.t('clips.noNotes')}</div>
+              {:else}
+                <div class="notes-list">
+                  {#each clip.notes as note (note.id)}
+                    <div
+                      class="note-chip mono"
+                      class:selected={daw.selectedNoteIds.includes(note.id)}
+                    >
+                      <button
+                        type="button"
+                        class="note-pick"
+                        onclick={() => (daw.selectedNoteIds = [note.id])}
+                      >
+                        <span class="pitch">{midiToNoteName(note.pitch)}</span>
+                        <span class="pos">
+                          {(note.start_tick / beatTicks).toFixed(2)}B · {(note.duration_tick / beatTicks).toFixed(2)}B · {Math.round(note.velocity * 100)}%
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        class="ghost del-note"
+                        onclick={() => void daw.deleteNotes(track.id, clip.id, [note.id])}
+                      >
+                        ×
+                      </button>
+                    </div>
+                  {/each}
+                </div>
+              {/if}
+            </div>
+          {/if}
+        </div>
+      {:else if clips.length > 0}
+        <div class="empty-msg">{daw.t('clips.noClip')}</div>
+      {/if}
+    </div>
+  {/if}
+</section>
+
+<style>
+  .clips-panel {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--sheet);
+    overflow: hidden;
+  }
+
+  .clips-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 10px;
+    border-bottom: 1px solid var(--line);
+    background: var(--pane-head);
+    flex-shrink: 0;
+  }
+
+  .spacer { flex: 1; }
+  .mini { padding: 2px 7px; font-size: 10px; }
+
+  .clips-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .empty-msg {
+    padding: 18px 12px;
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    text-align: center;
+  }
+
+  .clip-list {
+    border-bottom: 1px solid var(--line);
+    background: var(--surface);
+  }
+
+  .clip-row {
+    display: flex;
+    align-items: center;
+    border-bottom: 1px solid #e6e9ef;
+  }
+
+  .clip-row.selected {
+    background: var(--selected-tint);
+  }
+
+  .clip-pick {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 1px;
+    padding: 5px 10px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    text-align: left;
+  }
+
+  .clip-pick:hover {
+    background: rgba(47, 95, 208, 0.06);
+    border: 0;
+  }
+
+  .clip-name {
+    font-family: var(--font-sans);
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--ink);
+  }
+
+  .clip-meta {
+    font-size: 9px;
+    color: var(--muted);
+  }
+
+  .del-btn {
+    padding: 2px 7px;
+    color: var(--muted);
+  }
+
+  .del-btn:hover {
+    color: var(--danger);
+    border-color: var(--danger);
+    background: var(--danger-tint);
+  }
+
+  .inspector-card {
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .grid-2 {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+  }
+
+  .field-label {
+    font-family: var(--font-mono);
+    font-size: 9px;
+    color: var(--muted);
+  }
+
+  .notes-summary {
+    border: 1px solid var(--line);
+    background: var(--surface);
+  }
+
+  .notes-head {
+    padding: 4px 8px;
+    background: var(--pane-head);
+    border-bottom: 1px solid var(--line);
+    font-size: 9px;
+    color: var(--muted);
+  }
+
+  .notes-empty {
+    padding: 10px;
+    font-size: 10px;
+    color: var(--muted);
+    text-align: center;
+  }
+
+  .notes-list {
+    max-height: 150px;
+    overflow-y: auto;
+  }
+
+  .note-chip {
+    display: flex;
+    align-items: center;
+    border-bottom: 1px solid #eef0f4;
+    font-size: 10px;
+  }
+
+  .note-chip.selected {
+    background: var(--selected-tint);
+  }
+
+  .note-pick {
+    flex: 1;
+    display: flex;
+    justify-content: space-between;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    padding: 3px 8px;
+    font-size: 10px;
+  }
+
+  .note-pick:hover {
+    background: rgba(47, 95, 208, 0.06);
+    border: 0;
+  }
+
+  .pitch {
+    color: var(--blue-dark);
+    font-weight: 700;
+  }
+
+  .pos {
+    color: var(--muted);
+    font-size: 9px;
+  }
+
+  .del-note {
+    padding: 0 5px;
+    font-size: 10px;
+  }
+</style>

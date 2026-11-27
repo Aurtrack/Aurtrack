@@ -1,4 +1,4 @@
-// 60Hz 高频实时遥测状态仓库（播放头位置、主总线与各轨立体声峰值电平、峰值保持衰减）。
+// 60Hz 高频实时遥测状态仓库（播放头位置、乐观拖拽擦洗、主总线与各轨立体声峰值电平、峰值保持衰减）。
 
 import type { TelemetryEvent, TransportChangedEvent } from '../bindings';
 
@@ -13,6 +13,7 @@ export interface StereoPeakHold {
 const PEAK_FALL_RATE = 0.88;
 const HOLD_DECAY_RATE = 0.965;
 const CLIP_THRESHOLD = 0.999;
+const SEEK_GUARD_MS = 120;
 
 function sanitizeLevel(value: number): number {
   if (!Number.isFinite(value) || value <= 0) return 0;
@@ -36,6 +37,7 @@ class TelemetryStore {
   transportFrame = $state(0);
   transportTick = $state(0);
   isPlaying = $state(false);
+  isScrubbing = $state(false);
   masterPeak = $state<[number, number]>([0, 0]);
   masterHold = $state<StereoPeakHold>({
     left: 0,
@@ -47,11 +49,36 @@ class TelemetryStore {
   trackPeaks = $state<[number, number][]>([]);
   trackHolds = $state<StereoPeakHold[]>([]);
 
+  // 防止旧的 60Hz 遥测帧在拖拽定位刚下发时把播放头拉回旧位置。
+  private scrubGuardUntil = 0;
+
+  /** 开始拖拽播放头/进度条，阻止在途遥测帧覆盖本地乐观播放头位置。 */
+  beginScrub(): void {
+    this.isScrubbing = true;
+    this.scrubGuardUntil = Date.now() + SEEK_GUARD_MS;
+  }
+
+  /** 结束拖拽定位，并保留短暂保护窗口等待最终 transport.seek 回执生效。 */
+  endScrub(): void {
+    this.isScrubbing = false;
+    this.scrubGuardUntil = Date.now() + SEEK_GUARD_MS;
+  }
+
+  /** 本地 60fps 乐观更新播放头位置，实现时间线、钢琴窗与进度条零延迟响应。 */
+  setPlayhead(tick: number, frame: number): void {
+    this.transportTick = Math.max(0, Math.round(Number.isFinite(tick) ? tick : 0));
+    this.transportFrame = Math.max(0, Math.round(Number.isFinite(frame) ? frame : 0));
+    this.scrubGuardUntil = Date.now() + SEEK_GUARD_MS;
+  }
+
   /** 消费来自后端 60Hz 遥测推送帧。 */
   applyTelemetry(event: TelemetryEvent): void {
-    this.transportFrame = event.transport_frame;
-    this.transportTick = event.transport_tick;
-    this.isPlaying = event.is_playing;
+    if (!this.isScrubbing && Date.now() >= this.scrubGuardUntil) {
+      this.transportFrame = event.transport_frame;
+      this.transportTick = event.transport_tick;
+      this.isPlaying = event.is_playing;
+    }
+
     const [mL, mR] = event.master_peak;
     this.masterPeak = [sanitizeLevel(mL), sanitizeLevel(mR)];
     this.masterHold = advanceHold(this.masterHold, mL, mR);
@@ -70,8 +97,10 @@ class TelemetryStore {
   /** 消费来自后端的走带状态变化事件（播放、停止、定位）。 */
   applyTransport(event: TransportChangedEvent): void {
     this.isPlaying = event.is_playing;
-    this.transportFrame = event.frame;
-    this.transportTick = event.tick;
+    if (!this.isScrubbing) {
+      this.transportFrame = event.frame;
+      this.transportTick = event.tick;
+    }
   }
 
   /** 手动清除全部通道的削波锁定指示灯。 */
@@ -80,7 +109,7 @@ class TelemetryStore {
     this.trackHolds = this.trackHolds.map((item) => ({ ...item, clipped: false }));
   }
 
-  /** 将线性峰值转换为 0..1 的对数表头显示高度（-60 dB .. +0 dB）。 */
+  /** 将线性峰值转换为 0..100 的对数表头显示百分比（-60 dB .. +0 dB）。 */
   static meterPercent(linear: number): number {
     if (!Number.isFinite(linear) || linear <= 0.001) return 0;
     const db = 20 * Math.log10(linear);

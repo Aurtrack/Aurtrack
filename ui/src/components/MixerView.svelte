@@ -1,5 +1,5 @@
 <script lang="ts">
-  // 立体声混音台视图：编排全部轨道条、自定义总线与右侧主总线，接入实时预览与单次撤销手势。
+  // [04] 立体声混音台独立模块化面板：编排轨道条、自定义总线与右侧主总线，支持实时预览与单次撤销手势。
 
   import { dawApi } from '../lib/api';
   import { daw } from '../lib/stores/daw.svelte';
@@ -11,9 +11,11 @@
 </script>
 
 <section class="mixer-view">
-  <div class="mixer-toolbar">
-    <strong>{daw.t('mixer.title')}</strong>
-    <button type="button" onclick={() => void daw.createBus()}>
+  <div class="section-head">
+    <span class="index">04</span>
+    <span class="title">{daw.t('mixer.title')}</span>
+    <span class="rule"></span>
+    <button type="button" class="mini" onclick={() => void daw.createBus()}>
       {daw.t('mixer.addBus')}
     </button>
   </div>
@@ -71,19 +73,13 @@
     min-height: 0;
     display: flex;
     flex-direction: column;
-    background: var(--bg-canvas);
+    background: var(--sheet);
     overflow: hidden;
   }
 
-  .mixer-toolbar {
-    height: 32px;
-    padding: 0 12px;
-    background: var(--bg-panel);
-    border-bottom: 1px solid var(--border-hairline);
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    flex-shrink: 0;
+  .mini {
+    padding: 2px 7px;
+    font-size: 10px;
   }
 
   .strips-container {
