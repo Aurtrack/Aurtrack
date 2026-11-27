@@ -47,6 +47,150 @@ impl RuntimeSession {
         Ok(())
     }
 
+    /// 对纯混音/单参数/循环边界变更走无锁实时控制通道，避免每次微调重建整份 DSP 与插件会话。
+    /// 返回 `Ok(true)` 表示已通过快速通道完成同步，无需全量 `PreparedSession::compile`。
+    pub(crate) fn try_fast_sync_engine(
+        &mut self,
+        cmd_id: &str,
+        raw_args: &serde_json::Value,
+    ) -> Result<bool, CommandError> {
+        match cmd_id {
+            cmd_ids::TRACK_UPDATE => self.fast_sync_track_update(raw_args),
+            cmd_ids::BUS_UPDATE => self.fast_sync_bus_update(raw_args),
+            cmd_ids::DEVICE_SET_PARAM => self.fast_sync_device_param(raw_args),
+            cmd_ids::PROJECT_UPDATE => self.fast_sync_project_update(raw_args),
+            _ => Ok(false),
+        }
+    }
+
+    fn fast_sync_track_update(
+        &mut self,
+        raw_args: &serde_json::Value,
+    ) -> Result<bool, CommandError> {
+        if raw_args.get("output_bus").is_some_and(|val| !val.is_null()) {
+            return Ok(false);
+        }
+        let Some(project) = self.doc.project() else {
+            return Ok(false);
+        };
+        let Some(track_id) = raw_args.get("track_id").and_then(serde_json::Value::as_str) else {
+            return Ok(false);
+        };
+        let Some(track) = project.tracks.iter().find(|t| t.id.as_str() == track_id) else {
+            return Ok(false);
+        };
+        self.with_engine_control(|control| {
+            control.set_track_mixer(
+                &track.id,
+                track.mixer.gain,
+                track.mixer.pan,
+                track.mixer.muted,
+                track.mixer.solo,
+            )
+        })
+        .map_err(RuntimeError::into_command_error)?;
+        Ok(true)
+    }
+
+    fn fast_sync_bus_update(&mut self, raw_args: &serde_json::Value) -> Result<bool, CommandError> {
+        let Some(project) = self.doc.project() else {
+            return Ok(false);
+        };
+        let Some(bus_id) = raw_args.get("bus_id").and_then(serde_json::Value::as_str) else {
+            return Ok(false);
+        };
+        if bus_id == aurtrack_doc::MASTER_BUS_ID {
+            self.with_engine_control(|control| {
+                control.set_master_mixer(
+                    project.master.gain,
+                    project.master.pan,
+                    project.master.muted,
+                )
+            })
+            .map_err(RuntimeError::into_command_error)?;
+            return Ok(true);
+        }
+        let Some(bus) = project.buses.iter().find(|b| b.id.as_str() == bus_id) else {
+            return Ok(false);
+        };
+        self.with_engine_control(|control| {
+            control.set_bus_mixer(
+                &bus.id,
+                bus.mixer.gain,
+                bus.mixer.pan,
+                bus.mixer.muted,
+                bus.mixer.solo,
+            )
+        })
+        .map_err(RuntimeError::into_command_error)?;
+        Ok(true)
+    }
+
+    fn fast_sync_device_param(
+        &mut self,
+        raw_args: &serde_json::Value,
+    ) -> Result<bool, CommandError> {
+        let Some(node_id_str) = raw_args.get("node_id").and_then(serde_json::Value::as_str) else {
+            return Ok(false);
+        };
+        let Some(param_key) = raw_args.get("param").and_then(serde_json::Value::as_str) else {
+            return Ok(false);
+        };
+        let Some(value) = raw_args.get("value").and_then(serde_json::Value::as_f64) else {
+            return Ok(false);
+        };
+        let Ok(node_id) = aurtrack_core::NodeId::new(node_id_str) else {
+            return Ok(false);
+        };
+        let param_id = if let Ok(numeric) = param_key.parse::<u32>() {
+            Some(numeric)
+        } else {
+            self.device_params_cache.get(&node_id).and_then(|list| {
+                list.iter()
+                    .find(|desc| desc.key == param_key)
+                    .map(|desc| desc.id)
+            })
+        };
+        let Some(param_id) = param_id else {
+            return Ok(false);
+        };
+        self.with_engine_control(|control| control.set_device_param(&node_id, param_id, value))
+            .map_err(RuntimeError::into_command_error)?;
+        Ok(true)
+    }
+
+    fn fast_sync_project_update(
+        &mut self,
+        raw_args: &serde_json::Value,
+    ) -> Result<bool, CommandError> {
+        let changes_clock = raw_args
+            .get("sample_rate")
+            .is_some_and(|val| !val.is_null())
+            || raw_args.get("tempo").is_some_and(|val| !val.is_null())
+            || raw_args
+                .get("time_signature")
+                .is_some_and(|val| !val.is_null());
+        if changes_clock {
+            return Ok(false);
+        }
+        let Some(project) = self.doc.project() else {
+            return Ok(false);
+        };
+        let active_sr = self.active_sample_rate();
+        let loop_start = project.loop_start.to_frame(project.tempo, active_sr);
+        let loop_end = project.loop_end.to_frame(project.tempo, active_sr);
+        self.with_engine_control(|control| {
+            control.set_loop(project.loop_enabled, loop_start, loop_end)?;
+            control.set_master_mixer(
+                project.master.gain,
+                project.master.pan,
+                project.master.muted,
+            )
+        })
+        .map_err(RuntimeError::into_command_error)?;
+        Ok(true)
+    }
+
     /// 重新编译实时音频会话并热替换；若仅因外部插件或素材缺失失败则保活旧会话并返回中文警告。
     pub(crate) fn sync_engine_session_soft(&mut self) -> Result<Vec<String>, CommandError> {
         let Some(project) = self.doc.project().cloned() else {

@@ -195,7 +195,12 @@ class DawStore {
     }
 
     return dawApi.subscribeEvents({
-      onProjectChanged: () => void this.refreshBootstrap(),
+      onProjectChanged: (ev) => {
+        // 避免本端刚由 runCommand 刷新过的同一修订号触发重复全量拉取；外部 CLI/MCP 变更仍即时同步。
+        const currentRev = this.bootstrap?.revision ?? -1;
+        if (ev.revision <= currentRev) return;
+        void this.refreshBootstrap();
+      },
       onTransportChanged: (ev) => telemetry.applyTransport(ev),
       onTelemetry: (ev) => telemetry.applyTelemetry(ev),
     });

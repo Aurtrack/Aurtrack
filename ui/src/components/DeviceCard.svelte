@@ -11,10 +11,9 @@
     slot: DeviceSlotDto;
     index: number;
     nodeCount: number | null;
-    revision: number;
   }
 
-  let { slot, index, nodeCount, revision }: Props = $props();
+  let { slot, index, nodeCount }: Props = $props();
 
   let params = $state<DeviceParamDto[]>([]);
   let loading = $state(false);
@@ -24,9 +23,10 @@
   const clap = $derived(isClapDevice(slot));
 
   $effect(() => {
+    // 仅在设备槽位本体或挂载目标切换时拉取参数元数据，避免每次工程 revision 变动重复请求 IPC。
     const slotId = slot.id;
-    const _rev = revision;
-    void _rev;
+    const targetKey = clap ? (slot.plugin_id ?? '') : (slot.group_id ?? '');
+    void targetKey;
     loading = true;
     void dawApi
       .getDeviceParameters(slotId)

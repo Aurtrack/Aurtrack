@@ -17,7 +17,7 @@ use crate::dto::DesktopBootstrapDto;
 use crate::snapshot::{built_in_preset_summaries, history_to_dto, project_to_dto};
 
 /// 桌面宿主持有的默认工程稳定标识（工程改名时保持稳定，避免前端不必要地重建视口状态）。
-const DEFAULT_PROJECT_ID: &str = "aurtrack-project";
+pub(crate) const DEFAULT_PROJECT_ID: &str = "aurtrack-project";
 
 /// Tauri 桌面外壳托管的共享应用状态。
 pub struct DesktopState {
@@ -182,6 +182,10 @@ impl DesktopState {
         self.scanner_config.clone()
     }
 
+    pub(crate) fn ipc_session_file_owned(&self) -> Option<String> {
+        self.ipc_session_file.clone()
+    }
+
     pub(crate) fn register_background_thread(&self, handle: JoinHandle<()>) {
         if let Ok(mut threads) = self.background_threads.lock() {
             threads.push(handle);
@@ -265,14 +269,5 @@ fn start_local_ipc(session: &Arc<Mutex<RuntimeSession>>) -> (Option<ServerHandle
 }
 
 fn detect_active_sample_rate(session: &RuntimeSession) -> SampleRate {
-    if let Some(active_name) = session.active_audio_device()
-        && let Ok(devices) = session.list_audio_devices()
-        && let Some(device) = devices.iter().find(|item| item.name == active_name)
-        && let Ok(rate) = SampleRate::new(device.default_sample_rate)
-    {
-        return rate;
-    }
-    session
-        .project()
-        .map_or(SampleRate::DEFAULT, |project| project.sample_rate)
+    session.active_sample_rate()
 }

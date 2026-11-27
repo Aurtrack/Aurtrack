@@ -90,12 +90,19 @@
     return ctx;
   }
 
+  // 左侧静态琴键单独重绘，避免 60Hz 播放头推进时重复绘制键盘。
+  $effect(() => {
+    const kCanvas = keysCanvas;
+    if (!kCanvas || !midiClip) return;
+    const kCtx = setupCanvas(kCanvas, KEYBOARD_W, gridH);
+    if (kCtx) drawPianoKeysCanvas(kCtx, KEYBOARD_W, gridH, rowHeight, scrollY, activeKeyPitch);
+  });
+
   $effect(() => {
     const rCanvas = rulerCanvas;
-    const kCanvas = keysCanvas;
     const gCanvas = gridCanvas;
     const active = midiClip;
-    if (!rCanvas || !kCanvas || !gCanvas || !active) return;
+    if (!rCanvas || !gCanvas || !active) return;
 
     const rCtx = setupCanvas(rCanvas, gridW, RULER_H);
     if (rCtx) {
@@ -113,9 +120,6 @@
         scrubbing,
       });
     }
-
-    const kCtx = setupCanvas(kCanvas, KEYBOARD_W, gridH);
-    if (kCtx) drawPianoKeysCanvas(kCtx, KEYBOARD_W, gridH, rowHeight, scrollY, activeKeyPitch);
 
     const gCtx = setupCanvas(gCanvas, gridW, gridH);
     if (gCtx) {

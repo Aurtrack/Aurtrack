@@ -24,7 +24,7 @@ export const commands = {
 	getDeviceParameters: (nodeId: string, options?: InvokeOptions) => typedError<DeviceParamDto[], string>(__TAURI_INVOKE("get_device_parameters", { nodeId }, options)),
 	/**  按缩放层级与桶切片区间查询音频素材的立体声波形峰值瓦片。 */
 	getWaveformTile: (assetId: string, levelIndex: number, startBin: number, count: number, options?: InvokeOptions) => typedError<WaveformTileDto, string>(__TAURI_INVOKE("get_waveform_tile", { assetId, levelIndex, startBin, count }, options)),
-	/**  枚举本机可用的立体声音频输出设备列表。 */
+	/**  枚举本机可用的立体声音频输出设备列表（在后台阻塞线程池执行，绝不卡死主窗口）。 */
 	listAudioDevices: (options?: InvokeOptions) => typedError<AudioDeviceDto[], string>(__TAURI_INVOKE("list_audio_devices", undefined, options)),
 	/**  切换或启用系统实时音频输出设备，`None` 表示使用系统默认输出设备。 */
 	selectAudioDevice: (deviceName: string | null, options?: InvokeOptions) => typedError<string, string>(__TAURI_INVOKE("select_audio_device", { deviceName }, options)),

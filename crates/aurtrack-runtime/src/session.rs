@@ -292,6 +292,7 @@ impl RuntimeSession {
         }
 
         let prev_revision = self.doc.revision();
+        let raw_args = request.args.clone();
         let mut response = self.doc.execute(request)?;
         let new_revision = self.doc.revision();
         if new_revision == prev_revision {
@@ -299,7 +300,11 @@ impl RuntimeSession {
         }
 
         self.sync_media_after_doc_change(cmd_id)?;
-        let warnings = self.sync_engine_session_soft()?;
+        let warnings = if self.try_fast_sync_engine(cmd_id, &raw_args)? {
+            Vec::new()
+        } else {
+            self.sync_engine_session_soft()?
+        };
         if !warnings.is_empty() {
             response.warnings.extend(warnings);
         }
@@ -310,7 +315,7 @@ impl RuntimeSession {
         Ok(response)
     }
 
-    pub(crate) fn active_sample_rate(&self) -> SampleRate {
+    pub fn active_sample_rate(&self) -> SampleRate {
         if let Some(handle) = self.audio_output.as_ref() {
             return handle.sample_rate();
         }

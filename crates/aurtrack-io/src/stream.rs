@@ -221,7 +221,7 @@ where
     let stream_config = cpal::StreamConfig {
         channels,
         sample_rate: supported.sample_rate(),
-        buffer_size: cpal::BufferSize::Default,
+        buffer_size: select_low_latency_buffer_size(supported.buffer_size()),
     };
 
     let stream = match sample_format {
@@ -262,6 +262,17 @@ where
         channels,
         device_name,
     })
+}
+
+/// 面向交互式实时试听与键盘弹奏选择低延迟硬件缓冲（目标 256 帧，48 kHz 下约 5.3 ms）。
+fn select_low_latency_buffer_size(supported: &cpal::SupportedBufferSize) -> cpal::BufferSize {
+    match supported {
+        cpal::SupportedBufferSize::Range { min, max } => {
+            let target = 256_u32.clamp(*min, *max);
+            cpal::BufferSize::Fixed(target)
+        },
+        cpal::SupportedBufferSize::Unknown => cpal::BufferSize::Default,
+    }
 }
 
 fn select_device(host: &cpal::Host, requested: Option<&str>) -> Result<cpal::Device, IoError> {

@@ -120,7 +120,6 @@
           {slot}
           index={idx}
           nodeCount={nodeCountForSlot(slot)}
-          revision={daw.bootstrap?.revision ?? 0}
         />
       {/each}
     </div>
