@@ -16,6 +16,10 @@ path = "src/lib.rs"
 name = "aurtrack-desktop"
 path = "src/main.rs"
 
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
 [dependencies]
 aurtrack-command = { path = "../../crates/aurtrack-command" }
 aurtrack-core = { path = "../../crates/aurtrack-core" }

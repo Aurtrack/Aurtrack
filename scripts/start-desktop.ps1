@@ -64,7 +64,7 @@ try {
 
         if ($BuildOnly) {
             Invoke-Step 'Building desktop app (debug)...' {
-                cargo build -p aurtrack-desktop --bin aurtrack-desktop
+                cargo build --no-default-features -p aurtrack-desktop --bin aurtrack-desktop
             }
             Write-Host '[Aurtrack] Debug build ready.' -ForegroundColor Green
             return
@@ -82,7 +82,7 @@ try {
                 throw 'Vite dev server did not start on http://localhost:5173 within 30s.'
             }
             Invoke-Step 'Launching Aurtrack Desktop (dev mode)...' {
-                cargo run -p aurtrack-desktop --bin aurtrack-desktop
+                cargo run --no-default-features -p aurtrack-desktop --bin aurtrack-desktop
             }
         } finally {
             if ($viteProc -and -not $viteProc.HasExited) {
