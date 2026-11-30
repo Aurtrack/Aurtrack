@@ -2,12 +2,16 @@ import { describe, expect, it } from 'vitest';
 import {
   MAX_SPLIT_RATIO,
   MIN_SPLIT_RATIO,
+  PANEL_KINDS,
+  PANEL_LABEL_KEYS,
   WORKSPACE_IDS,
+  WORKSPACES,
   clampRatio,
   closePane,
   countLeaves,
   createDefaultWorkspace,
   createDefaultWorkspaceRoots,
+  hasPanel,
   makeLeaf,
   makeSplit,
   parseLayoutNode,
@@ -20,7 +24,13 @@ import {
 } from '../math/layoutTree';
 
 describe('layoutTree 递归二分面板树', () => {
-  it('四套内置工作区预设构造合法且包含预期主面板', () => {
+  it('五套内置工作区预设与九种面板构造合法且包含预期主面板', () => {
+    expect(PANEL_KINDS).toContain('nodes');
+    expect(PANEL_KINDS).toHaveLength(9);
+    expect(PANEL_LABEL_KEYS.nodes).toBe('panel.nodes');
+    expect(WORKSPACE_IDS).toEqual(['layout', 'edit', 'mix', 'devices', 'nodes']);
+    expect(WORKSPACES.map((item) => item.id)).toEqual([...WORKSPACE_IDS]);
+
     for (const id of WORKSPACE_IDS) {
       const root = createDefaultWorkspace(id);
       expect(countLeaves(root)).toBeGreaterThanOrEqual(3);
@@ -31,6 +41,35 @@ describe('layoutTree 递归二分面板树', () => {
     expect(layoutRoot.direction).toBe('row');
     expect(layoutRoot.ratio).toBeCloseTo(0.64, 4);
     expect(countLeaves(layoutRoot)).toBe(5);
+
+    const nodesRoot = createDefaultWorkspace('nodes') as SplitNode;
+    expect(nodesRoot.kind).toBe('split');
+    expect(nodesRoot.direction).toBe('row');
+    expect(nodesRoot.ratio).toBeCloseTo(0.24, 4);
+    expect(countLeaves(nodesRoot)).toBe(4);
+    const leftCol = nodesRoot.first as SplitNode;
+    const rightCol = nodesRoot.second as SplitNode;
+    expect(leftCol.direction).toBe('column');
+    expect(leftCol.ratio).toBeCloseTo(0.46, 4);
+    expect(leftCol.first.kind === 'pane' && leftCol.first.panel).toBe('tracks');
+    expect(leftCol.second.kind === 'pane' && leftCol.second.panel).toBe('devices');
+    expect(rightCol.direction).toBe('column');
+    expect(rightCol.ratio).toBeCloseTo(0.24, 4);
+    expect(rightCol.first.kind === 'pane' && rightCol.first.panel).toBe('timeline');
+    expect(rightCol.second.kind === 'pane' && rightCol.second.panel).toBe('nodes');
+  });
+
+  it('hasPanel 递归检测布局树中是否存在指定类型面板', () => {
+    const layoutRoot = createDefaultWorkspace('layout');
+    const nodesRoot = createDefaultWorkspace('nodes');
+    expect(hasPanel(layoutRoot, 'nodes')).toBe(false);
+    expect(hasPanel(layoutRoot, 'timeline')).toBe(true);
+    expect(hasPanel(nodesRoot, 'nodes')).toBe(true);
+    expect(hasPanel(nodesRoot, 'piano')).toBe(false);
+
+    const single = makeLeaf('devices', 'p1');
+    expect(hasPanel(single, 'nodes')).toBe(false);
+    expect(hasPanel(setPanePanel(single, 'p1', 'nodes'), 'nodes')).toBe(true);
   });
 
   it('splitPane 按 row/column 拆分目标叶子并保留原面板类型', () => {
@@ -120,5 +159,25 @@ describe('layoutTree 递归二分面板树', () => {
     expect(parseLayoutNode({ kind: 'pane', id: 'p1', panel: 'unknown_panel' })).toBeNull();
     expect(parsePersistedLayout('{bad json')).toBeNull();
     expect(parsePersistedLayout(JSON.stringify({ active: 'layout', roots: {} }))).toBeNull();
+  });
+
+  it('parsePersistedLayout 向后兼容旧版 4 工作区 JSON 并自动补齐 nodes 预设', () => {
+    const customDevices = makeSplit('row', 0.4, makeLeaf('tracks', 't1'), makeLeaf('devices', 'd1'), 's-dev');
+    const legacyJson = JSON.stringify({
+      active: 'devices',
+      roots: {
+        layout: createDefaultWorkspace('layout'),
+        edit: createDefaultWorkspace('edit'),
+        mix: createDefaultWorkspace('mix'),
+        devices: customDevices,
+      },
+    });
+
+    const restored = parsePersistedLayout(legacyJson);
+    expect(restored).not.toBeNull();
+    expect(restored?.active).toBe('devices');
+    expect(restored?.roots.devices).toEqual(customDevices);
+    expect(hasPanel(restored!.roots.nodes, 'nodes')).toBe(true);
+    expect(countLeaves(restored!.roots.nodes)).toBe(4);
   });
 });

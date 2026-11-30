@@ -6,6 +6,7 @@
   import { GestureSession } from '../lib/gesture';
   import { daw } from '../lib/stores/daw.svelte';
   import { isClapDevice } from '../lib/stores/dawHelpers';
+  import { nodeEditor } from '../lib/stores/nodeEditor.svelte';
 
   interface Props {
     slot: DeviceSlotDto;
@@ -120,6 +121,17 @@
     </div>
 
     <div class="head-actions">
+      {#if !clap && slot.group_id}
+        <button
+          type="button"
+          class="mini primary"
+          onclick={() => {
+            if (slot.group_id) void nodeEditor.openGroupInEditor(slot.group_id, slot.id, slot.name);
+          }}
+        >
+          {daw.t('devices.editNodes')}
+        </button>
+      {/if}
       <button
         type="button"
         class="mini"

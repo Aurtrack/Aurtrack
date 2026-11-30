@@ -5,7 +5,10 @@ import type {
   AudioDeviceDto,
   DesktopBootstrapDto,
   DeviceParamDto,
+  NodeGroupDetailDto,
+  NodeTypeInfoDto,
   PluginScanResultDto,
+  PortSpecDto,
   PresetSummaryDto,
   WaveformTileDto,
 } from './bindings';
@@ -269,4 +272,121 @@ export function createDemoDevices(): AudioDeviceDto[] {
 
 export function createDemoPluginScan(): PluginScanResultDto {
   return { plugins: [], failures: [] };
+}
+
+function demoPort(
+  id: string,
+  name: string,
+  socketType: string,
+  opts?: { def?: number; min?: number; max?: number; unit?: string; multi?: boolean },
+): PortSpecDto {
+  return {
+    id,
+    name,
+    socket_type: socketType,
+    default_value: opts?.def ?? null,
+    min: opts?.min ?? null,
+    max: opts?.max ?? null,
+    unit: opts?.unit ?? '',
+    multi_input: opts?.multi ?? false,
+  };
+}
+
+export function createDemoNodeCatalog(): NodeTypeInfoDto[] {
+  const monoIn = demoPort('audio', '单声道输入', 'audio_mono');
+  const monoOut = demoPort('out', '输出', 'audio_mono');
+  const stereoIn = demoPort('audio', '立体声输入', 'audio_stereo');
+  const stereoOut = demoPort('out', '输出', 'audio_stereo');
+  const ctrlOut = demoPort('out', '输出', 'control');
+  return [
+    { id: 'note.separate', name: '音符拆解', category: 'input', inputs: [demoPort('note', '音符', 'note')], outputs: [demoPort('freq', '频率', 'control'), demoPort('gate', '门控', 'control'), demoPort('velocity', '力度', 'control')] },
+    { id: 'value.float', name: '浮点常量', category: 'input', inputs: [demoPort('value', '数值', 'control', { def: 0 })], outputs: [demoPort('value', '数值', 'control')] },
+    { id: 'value.int', name: '整数常量', category: 'input', inputs: [demoPort('value', '整数', 'int', { def: 1 })], outputs: [demoPort('value', '整数', 'int')] },
+    { id: 'osc.sine', name: '正弦振荡器', category: 'oscillator', inputs: [demoPort('freq', '频率', 'control', { def: 440, min: 20, max: 20000, unit: 'Hz' })], outputs: [monoOut] },
+    { id: 'osc.saw', name: '锯齿波振荡器', category: 'oscillator', inputs: [demoPort('freq', '频率', 'control', { def: 440, min: 20, max: 20000, unit: 'Hz' })], outputs: [monoOut] },
+    { id: 'osc.noise', name: '白噪声源', category: 'oscillator', inputs: [demoPort('gain', '增益', 'control', { def: 1, min: 0, max: 2 })], outputs: [monoOut] },
+    { id: 'math.add', name: '加法', category: 'math', inputs: [demoPort('a', 'A', 'control', { def: 0 }), demoPort('b', 'B', 'control', { def: 0 })], outputs: [ctrlOut] },
+    { id: 'math.mul', name: '乘法', category: 'math', inputs: [demoPort('a', 'A', 'control', { def: 1 }), demoPort('b', 'B', 'control', { def: 1 })], outputs: [ctrlOut] },
+    { id: 'env.adsr', name: 'ADSR 包络', category: 'envelope', inputs: [demoPort('gate', '门控', 'control', { def: 0 }), demoPort('attack', '起音', 'control', { def: 0.01, min: 0.001, max: 5, unit: 's' }), demoPort('release', '释音', 'control', { def: 0.35, min: 0.001, max: 10, unit: 's' })], outputs: [ctrlOut] },
+    { id: 'filter.biquad.lowpass', name: '二阶低通滤波器', category: 'filter', inputs: [monoIn, demoPort('cutoff', '截止频率', 'control', { def: 2000, min: 20, max: 20000, unit: 'Hz' }), demoPort('q', '共振 Q', 'control', { def: 0.707, min: 0.1, max: 20 })], outputs: [monoOut] },
+    { id: 'delay.stereo', name: '立体声反馈延迟', category: 'delay', inputs: [stereoIn, demoPort('time_ms', '延迟时间', 'control', { def: 280, min: 1, max: 2000, unit: 'ms' }), demoPort('feedback', '反馈量', 'control', { def: 0.35, min: 0, max: 0.95 }), demoPort('mix', '干湿比', 'control', { def: 0.25, min: 0, max: 1 })], outputs: [stereoOut] },
+    { id: 'buffer.sample', name: '采样回放器', category: 'sampler', inputs: [demoPort('gate', '门控', 'control', { def: 0 }), demoPort('pitch_ratio', '变调比', 'control', { def: 1, min: 0.1, max: 4 })], outputs: [stereoOut] },
+    { id: 'stereo.pan', name: '立体声声像', category: 'routing', inputs: [monoIn, demoPort('pan', '声像', 'control', { def: 0, min: -1, max: 1 })], outputs: [stereoOut] },
+    { id: 'stereo.gain', name: '立体声增益', category: 'routing', inputs: [stereoIn, demoPort('gain', '增益', 'control', { def: 1, min: 0, max: 4 })], outputs: [stereoOut] },
+    { id: 'stereo.mix', name: '立体声混合', category: 'routing', inputs: [demoPort('audio', '立体声输入', 'audio_stereo', { multi: true })], outputs: [stereoOut] },
+    { id: 'node.group', name: '子节点组', category: 'group', inputs: [], outputs: [] },
+    { id: 'zone.repeat.input', name: '重复区入口', category: 'zone', inputs: [], outputs: [] },
+    { id: 'zone.repeat.output', name: '重复区出口', category: 'zone', inputs: [], outputs: [] },
+  ];
+}
+
+export function createDemoGroupGraph(groupId: string): NodeGroupDetailDto {
+  const preset = DEMO_PRESETS.find((item) => item.group_id === groupId);
+  if (groupId === 'preset.fx.delay') {
+    const inPorts = [
+      demoPort('audio', '立体声输入', 'audio_stereo'),
+      demoPort('time_ms', '延迟时间', 'control', { def: 280, min: 1, max: 2000, unit: 'ms' }),
+      demoPort('feedback', '反馈量', 'control', { def: 0.35, min: 0, max: 0.95, unit: '%' }),
+      demoPort('mix', '干湿比', 'control', { def: 0.25, min: 0, max: 1, unit: '%' }),
+    ];
+    const outPort = demoPort('audio', '立体声输出', 'audio_stereo');
+    return {
+      id: groupId,
+      name: preset?.name ?? '立体声回声延迟',
+      is_instrument: false,
+      is_builtin: true,
+      usage_count: 1,
+      inputs: inPorts.map(({ multi_input: _m, ...s }) => s),
+      outputs: [{ id: 'audio', name: '立体声输出', socket_type: 'audio_stereo', default_value: null, min: null, max: null, unit: '' }],
+      nodes: [
+        { id: 'in', type_id: 'group.input', label: '组输入', category: 'group', bypassed: false, group_ref: null, asset_ref: null, repeat_zone: null, params: [], inputs: [], outputs: inPorts },
+        { id: 'delay', type_id: 'delay.stereo', label: '立体声反馈延迟', category: 'delay', bypassed: false, group_ref: null, asset_ref: null, repeat_zone: null, params: [], inputs: inPorts, outputs: [demoPort('out', '输出', 'audio_stereo')] },
+        { id: 'out', type_id: 'group.output', label: '组输出', category: 'group', bypassed: false, group_ref: null, asset_ref: null, repeat_zone: null, params: [], inputs: [outPort], outputs: [] },
+      ],
+      connections: [
+        { from_node: 'in', from_port: 'audio', to_node: 'delay', to_port: 'audio', muted: false },
+        { from_node: 'in', from_port: 'time_ms', to_node: 'delay', to_port: 'time_ms', muted: false },
+        { from_node: 'in', from_port: 'feedback', to_node: 'delay', to_port: 'feedback', muted: false },
+        { from_node: 'in', from_port: 'mix', to_node: 'delay', to_port: 'mix', muted: false },
+        { from_node: 'delay', from_port: 'out', to_node: 'out', to_port: 'audio', muted: false },
+      ],
+    };
+  }
+
+  const notePort = demoPort('note', '音符输入', 'note');
+  const cutoffPort = demoPort('cutoff', '截止频率', 'control', { def: 4200, min: 80, max: 16000, unit: 'Hz' });
+  const outAudio = demoPort('audio', '立体声输出', 'audio_stereo');
+  return {
+    id: groupId,
+    name: preset?.name ?? '演示节点组',
+    is_instrument: preset ? preset.category === 'instrument' : true,
+    is_builtin: Boolean(preset),
+    usage_count: 1,
+    inputs: [
+      { id: 'note', name: '音符输入', socket_type: 'note', default_value: null, min: null, max: null, unit: '' },
+      { id: 'cutoff', name: '截止频率', socket_type: 'control', default_value: 4200, min: 80, max: 16000, unit: 'Hz' },
+    ],
+    outputs: [{ id: 'audio', name: '立体声输出', socket_type: 'audio_stereo', default_value: null, min: null, max: null, unit: '' }],
+    nodes: [
+      { id: 'in', type_id: 'group.input', label: '组输入', category: 'group', bypassed: false, group_ref: null, asset_ref: null, repeat_zone: null, params: [], inputs: [], outputs: [notePort, cutoffPort] },
+      { id: 'sep', type_id: 'note.separate', label: '音符拆解', category: 'input', bypassed: false, group_ref: null, asset_ref: null, repeat_zone: null, params: [], inputs: [notePort], outputs: [demoPort('freq', '频率', 'control'), demoPort('gate', '门控', 'control')] },
+      { id: 'osc', type_id: 'osc.saw', label: '锯齿波振荡器', category: 'oscillator', bypassed: false, group_ref: null, asset_ref: null, repeat_zone: null, params: [], inputs: [demoPort('freq', '频率', 'control', { def: 440, min: 20, max: 20000, unit: 'Hz' })], outputs: [demoPort('out', '输出', 'audio_mono')] },
+      { id: 'flt', type_id: 'filter.biquad.lowpass', label: '二阶低通滤波器', category: 'filter', bypassed: false, group_ref: null, asset_ref: null, repeat_zone: null, params: [], inputs: [demoPort('audio', '单声道输入', 'audio_mono'), cutoffPort], outputs: [demoPort('out', '输出', 'audio_mono')] },
+      { id: 'env', type_id: 'env.adsr', label: 'ADSR 包络', category: 'envelope', bypassed: false, group_ref: null, asset_ref: null, repeat_zone: null, params: [{ key: 'release', value: 0.45 }], inputs: [demoPort('gate', '门控', 'control'), demoPort('release', '释音', 'control', { def: 0.35, min: 0.01, max: 5, unit: 's' })], outputs: [demoPort('out', '输出', 'control')] },
+      { id: 'amp', type_id: 'math.mul', label: '乘法', category: 'math', bypassed: false, group_ref: null, asset_ref: null, repeat_zone: null, params: [], inputs: [demoPort('a', 'A', 'audio_mono'), demoPort('b', 'B', 'control')], outputs: [demoPort('out', '输出', 'audio_mono')] },
+      { id: 'pan', type_id: 'stereo.pan', label: '立体声声像', category: 'routing', bypassed: false, group_ref: null, asset_ref: null, repeat_zone: null, params: [], inputs: [demoPort('audio', '单声道输入', 'audio_mono'), demoPort('pan', '声像', 'control', { def: 0, min: -1, max: 1 })], outputs: [demoPort('out', '输出', 'audio_stereo')] },
+      { id: 'out', type_id: 'group.output', label: '组输出', category: 'group', bypassed: false, group_ref: null, asset_ref: null, repeat_zone: null, params: [], inputs: [outAudio], outputs: [] },
+    ],
+    connections: [
+      { from_node: 'in', from_port: 'note', to_node: 'sep', to_port: 'note', muted: false },
+      { from_node: 'sep', from_port: 'freq', to_node: 'osc', to_port: 'freq', muted: false },
+      { from_node: 'osc', from_port: 'out', to_node: 'flt', to_port: 'audio', muted: false },
+      { from_node: 'in', from_port: 'cutoff', to_node: 'flt', to_port: 'cutoff', muted: false },
+      { from_node: 'sep', from_port: 'gate', to_node: 'env', to_port: 'gate', muted: false },
+      { from_node: 'flt', from_port: 'out', to_node: 'amp', to_port: 'a', muted: false },
+      { from_node: 'env', from_port: 'out', to_node: 'amp', to_port: 'b', muted: false },
+      { from_node: 'amp', from_port: 'out', to_node: 'pan', to_port: 'audio', muted: false },
+      { from_node: 'pan', from_port: 'out', to_node: 'out', to_port: 'audio', muted: false },
+    ],
+  };
 }

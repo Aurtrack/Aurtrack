@@ -34,6 +34,9 @@ export function attachGlobalShortcuts(host: ShortcutHost): () => void {
   });
 
   const onKeyDown = (event: KeyboardEvent): void => {
+    if (event.defaultPrevented) {
+      return;
+    }
     if (isEditableElement(event.target)) {
       return;
     }

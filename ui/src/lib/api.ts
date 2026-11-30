@@ -6,6 +6,8 @@ import {
   type AudioDeviceDto,
   type DesktopBootstrapDto,
   type DeviceParamDto,
+  type NodeGroupDetailDto,
+  type NodeTypeInfoDto,
   type PluginScanResultDto,
   type ProjectChangedEvent,
   type Result,
@@ -16,6 +18,8 @@ import {
 import {
   createDemoBootstrap,
   createDemoDevices,
+  createDemoGroupGraph,
+  createDemoNodeCatalog,
   createDemoParams,
   createDemoPluginScan,
   createDemoWaveformTile,
@@ -181,6 +185,32 @@ export const dawApi = {
       return createDemoWaveformTile(assetId, levelIndex, startBin, count);
     }
     return unwrapResult(await commands.getWaveformTile(assetId, levelIndex, startBin, count));
+  },
+
+  async getNodeCatalog(): Promise<NodeTypeInfoDto[]> {
+    if (!isTauriRuntime()) {
+      return createDemoNodeCatalog();
+    }
+    return unwrapResult(await commands.getNodeCatalog());
+  },
+
+  async getGroupGraph(groupId: string): Promise<NodeGroupDetailDto> {
+    if (!isTauriRuntime()) {
+      return createDemoGroupGraph(groupId);
+    }
+    return unwrapResult(await commands.getGroupGraph(groupId));
+  },
+
+  async loadUiLayout(): Promise<string | null> {
+    if (!isTauriRuntime()) {
+      return null;
+    }
+    return unwrapResult(await commands.loadUiLayout());
+  },
+
+  async saveUiLayout(layoutJson: string): Promise<void> {
+    if (!isTauriRuntime()) return;
+    unwrapResult(await commands.saveUiLayout(layoutJson));
   },
 
   async listAudioDevices(): Promise<AudioDeviceDto[]> {

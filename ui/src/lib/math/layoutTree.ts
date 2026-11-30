@@ -11,12 +11,13 @@ export const PANEL_KINDS = [
   'transport',
   'piano',
   'log',
+  'nodes',
 ] as const;
 
 export type PanelKind = (typeof PANEL_KINDS)[number];
 export type SplitDirection = 'row' | 'column';
 
-export const WORKSPACE_IDS = ['layout', 'edit', 'mix', 'devices'] as const;
+export const WORKSPACE_IDS = ['layout', 'edit', 'mix', 'devices', 'nodes'] as const;
 export type WorkspaceId = (typeof WORKSPACE_IDS)[number];
 
 export const WORKSPACES: readonly { id: WorkspaceId; labelKey: I18nKey }[] = [
@@ -24,6 +25,7 @@ export const WORKSPACES: readonly { id: WorkspaceId; labelKey: I18nKey }[] = [
   { id: 'edit', labelKey: 'workspace.edit' },
   { id: 'mix', labelKey: 'workspace.mix' },
   { id: 'devices', labelKey: 'workspace.devices' },
+  { id: 'nodes', labelKey: 'workspace.nodes' },
 ];
 
 export const PANEL_LABEL_KEYS: Record<PanelKind, I18nKey> = {
@@ -35,6 +37,7 @@ export const PANEL_LABEL_KEYS: Record<PanelKind, I18nKey> = {
   transport: 'panel.transport',
   piano: 'panel.piano',
   log: 'panel.log',
+  nodes: 'panel.nodes',
 };
 
 export interface PaneNode {
@@ -96,7 +99,7 @@ export function makeSplit(
   };
 }
 
-/** 构造 4 套内置工作区预设的默认递归二分树。 */
+/** 构造 5 套内置工作区预设的默认递归二分树。 */
 export function createDefaultWorkspace(id: WorkspaceId): LayoutNode {
   if (id === 'edit') {
     const left = makeSplit('column', 0.42, makeLeaf('timeline'), makeLeaf('piano'));
@@ -116,6 +119,13 @@ export function createDefaultWorkspace(id: WorkspaceId): LayoutNode {
     return makeSplit('column', 0.36, makeLeaf('timeline'), bottom);
   }
 
+  if (id === 'nodes') {
+    // 「节点」工作区：左 24%（轨道 46% / 设备链 54%）；右 76%（时间线 24% / 节点图 76%）。
+    const left = makeSplit('column', 0.46, makeLeaf('tracks'), makeLeaf('devices'));
+    const right = makeSplit('column', 0.24, makeLeaf('timeline'), makeLeaf('nodes'));
+    return makeSplit('row', 0.24, left, right);
+  }
+
   // 默认「布局」工作区：左 64%（时间线 44% / 钢琴卷帘 56%）；右 36%（轨道 33% / 设备链 39% / 走带 28%）。
   const left = makeSplit('column', 0.44, makeLeaf('timeline'), makeLeaf('piano'));
   const rightLower = makeSplit('column', 39 / 67, makeLeaf('devices'), makeLeaf('transport'));
@@ -129,12 +139,19 @@ export function createDefaultWorkspaceRoots(): Record<WorkspaceId, LayoutNode> {
     edit: createDefaultWorkspace('edit'),
     mix: createDefaultWorkspace('mix'),
     devices: createDefaultWorkspace('devices'),
+    nodes: createDefaultWorkspace('nodes'),
   };
 }
 
 export function countLeaves(node: LayoutNode): number {
   if (node.kind === 'pane') return 1;
   return countLeaves(node.first) + countLeaves(node.second);
+}
+
+/** 递归检测布局树中是否已包含指定类型的面板。 */
+export function hasPanel(node: LayoutNode, panel: PanelKind): boolean {
+  if (node.kind === 'pane') return node.panel === panel;
+  return hasPanel(node.first, panel) || hasPanel(node.second, panel);
 }
 
 function mapLeaf(

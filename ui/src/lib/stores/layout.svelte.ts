@@ -21,6 +21,7 @@ export {
   PANEL_LABEL_KEYS,
   WORKSPACE_IDS,
   WORKSPACES,
+  hasPanel,
   type LayoutNode,
   type PaneNode,
   type PanelKind,
