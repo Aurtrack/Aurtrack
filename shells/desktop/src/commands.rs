@@ -24,7 +24,7 @@ use crate::snapshot::{
 };
 use crate::state::{DEFAULT_PROJECT_ID, DesktopState};
 
-async fn run_blocking<T, F>(task: F) -> Result<T, String>
+pub(crate) async fn run_blocking<T, F>(task: F) -> Result<T, String>
 where
     T: Send + 'static,
     F: FnOnce() -> Result<T, String> + Send + 'static,
@@ -34,7 +34,7 @@ where
         .map_err(|err| format!("桌面后台命令任务异常中断：{err}"))?
 }
 
-fn lock_session<T>(
+pub(crate) fn lock_session<T>(
     session: &Arc<Mutex<RuntimeSession>>,
     action: impl FnOnce(&mut RuntimeSession) -> Result<T, String>,
 ) -> Result<T, String> {

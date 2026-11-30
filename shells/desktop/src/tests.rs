@@ -38,7 +38,7 @@ fn headless_startup_seeds_playable_piano_starter_project() {
 
     assert_eq!(bootstrap.project.name, "未命名工程");
     assert_eq!(bootstrap.project.tracks.len(), 1);
-    assert_eq!(bootstrap.built_in_presets.len(), 6);
+    assert_eq!(bootstrap.built_in_presets.len(), 9);
     assert!(!bootstrap.audio_output_active);
     assert!(bootstrap.ipc_session_file.is_none());
 
@@ -229,6 +229,10 @@ fn specta_bindings_export_is_valid_typescript() {
         "auditionNote",
         "getDeviceParameters",
         "getWaveformTile",
+        "getNodeCatalog",
+        "getGroupGraph",
+        "loadUiLayout",
+        "saveUiLayout",
         "listAudioDevices",
         "selectAudioDevice",
         "scanPlugins",
@@ -268,6 +272,15 @@ fn specta_bindings_export_is_valid_typescript() {
         "WaveformTileDto",
         "AudioDeviceDto",
         "PluginScanResultDto",
+        "PortSpecDto",
+        "NodeTypeInfoDto",
+        "GroupSocketDto",
+        "RepeatCarrySlotDto",
+        "RepeatZoneSpecDto",
+        "NodeParamEntryDto",
+        "GraphNodeDto",
+        "GraphConnectionDto",
+        "NodeGroupDetailDto",
     ];
     for dto_name in required_types {
         assert!(

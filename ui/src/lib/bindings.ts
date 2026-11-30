@@ -24,6 +24,14 @@ export const commands = {
 	getDeviceParameters: (nodeId: string, options?: InvokeOptions) => typedError<DeviceParamDto[], string>(__TAURI_INVOKE("get_device_parameters", { nodeId }, options)),
 	/**  按缩放层级与桶切片区间查询音频素材的立体声波形峰值瓦片。 */
 	getWaveformTile: (assetId: string, levelIndex: number, startBin: number, count: number, options?: InvokeOptions) => typedError<WaveformTileDto, string>(__TAURI_INVOKE("get_waveform_tile", { assetId, levelIndex, startBin, count }, options)),
+	/**  拉取统一节点类型目录的全部静态原语与端口元数据（供节点编辑器添加菜单与类型校验使用）。 */
+	getNodeCatalog: (options?: InvokeOptions) => typedError<NodeTypeInfoDto[], string>(__TAURI_INVOKE("get_node_catalog", undefined, options)),
+	/**  查询当前工程节点组库中指定节点组的完整内部图、动态解析端口与复用引用计数。 */
+	getGroupGraph: (groupId: string, options?: InvokeOptions) => typedError<NodeGroupDetailDto, string>(__TAURI_INVOKE("get_group_graph", { groupId }, options)),
+	/**  读取当前已保存工程目录下的 `ui_layout.json` 界面布局边车文件；未保存工程返回 `Ok(None)`。 */
+	loadUiLayout: (options?: InvokeOptions) => typedError<string | null, string>(__TAURI_INVOKE("load_ui_layout", undefined, options)),
+	/**  将前端界面布局 JSON 原子写入当前工程目录的 `ui_layout.json`；未保存工程静默跳过（前端回退 localStorage）。 */
+	saveUiLayout: (layoutJson: string, options?: InvokeOptions) => typedError<null, string>(__TAURI_INVOKE("save_ui_layout", { layoutJson }, options)),
 	/**  枚举本机可用的立体声音频输出设备列表（在后台阻塞线程池执行，绝不卡死主窗口）。 */
 	listAudioDevices: (options?: InvokeOptions) => typedError<AudioDeviceDto[], string>(__TAURI_INVOKE("list_audio_devices", undefined, options)),
 	/**  切换或启用系统实时音频输出设备，`None` 表示使用系统默认输出设备。 */
@@ -143,6 +151,43 @@ export type DeviceSlotDto = {
 	params: DeviceParamOverrideDto[],
 };
 
+/**  节点图中单条有向信号连线快照。 */
+export type GraphConnectionDto = {
+	from_node: string,
+	from_port: string,
+	to_node: string,
+	to_port: string,
+	muted: boolean,
+};
+
+/**  节点图中的单个节点快照（包含动态解析后的完整输入/输出端口列表）。 */
+export type GraphNodeDto = {
+	id: string,
+	type_id: string,
+	label: string,
+	/**  节点分类（snake_case，与前端 `NodeCategory` 对齐）。 */
+	category: string,
+	bypassed: boolean,
+	group_ref: string | null,
+	asset_ref: string | null,
+	repeat_zone: RepeatZoneSpecDto | null,
+	params: NodeParamEntryDto[],
+	inputs: PortSpecDto[],
+	outputs: PortSpecDto[],
+};
+
+/**  节点组对外公开的单个接口端口快照。 */
+export type GroupSocketDto = {
+	id: string,
+	name: string,
+	/**  端口信号类型：`"audio_stereo"` | `"audio_mono"` | `"control"` | `"int"` | `"note"`。 */
+	socket_type: string,
+	default_value: number | null,
+	min: number | null,
+	max: number | null,
+	unit: string,
+};
+
 /**  工程节点组库中的节点组摘要。 */
 export type GroupSummaryDto = {
 	id: string,
@@ -168,6 +213,39 @@ export type MixerDto = {
 	pan: number,
 	muted: boolean,
 	solo: boolean,
+};
+
+/**  工程节点组库中单个节点组的完整内部图详情快照。 */
+export type NodeGroupDetailDto = {
+	id: string,
+	name: string,
+	is_instrument: boolean,
+	is_builtin: boolean,
+	/**  该节点组在当前工程中的总引用计数（全部轨道/总线设备槽引用 + 嵌套 `node.group` 实例引用）。 */
+	usage_count: number,
+	inputs: GroupSocketDto[],
+	outputs: GroupSocketDto[],
+	nodes: GraphNodeDto[],
+	connections: GraphConnectionDto[],
+};
+
+/**  节点上单条静态参数覆盖键值条目。 */
+export type NodeParamEntryDto = {
+	key: string,
+	value: number,
+};
+
+/**  统一节点类型目录中的单个节点原语条目快照。 */
+export type NodeTypeInfoDto = {
+	id: string,
+	name: string,
+	/**
+	 *  节点分类：`"input"` | `"output"` | `"oscillator"` | `"math"` | `"envelope"` |
+	 *  `"filter"` | `"delay"` | `"sampler"` | `"routing"` | `"group"` | `"zone"`。
+	 */
+	category: string,
+	inputs: PortSpecDto[],
+	outputs: PortSpecDto[],
 };
 
 /**  MIDI 片段中的单条音符快照（时间单位为 960 PPQ 相对刻）。 */
@@ -196,6 +274,19 @@ export type PluginSummaryDto = {
 	latency_frames: number,
 	has_state: boolean,
 	parameter_count: number,
+};
+
+/**  节点输入或输出端口的元数据描述符快照。 */
+export type PortSpecDto = {
+	id: string,
+	name: string,
+	/**  端口信号类型：`"audio_stereo"` | `"audio_mono"` | `"control"` | `"int"` | `"note"`。 */
+	socket_type: string,
+	default_value: number | null,
+	min: number | null,
+	max: number | null,
+	unit: string,
+	multi_input: boolean,
 };
 
 /**  内置透明乐器与效果器预设目录项。 */
@@ -231,6 +322,22 @@ export type ProjectSnapshotDto = {
 	tracks: TrackDto[],
 	assets: AssetDto[],
 	groups: GroupSummaryDto[],
+};
+
+/**  重复区跨迭代携带槽快照。 */
+export type RepeatCarrySlotDto = {
+	id: string,
+	name: string,
+	/**  携带槽信号类型：`"audio_stereo"` | `"audio_mono"` | `"control"` | `"int"` | `"note"`。 */
+	socket_type: string,
+	default_value: number | null,
+};
+
+/**  重复区（`zone.repeat.input` / `zone.repeat.output`）配对规范快照。 */
+export type RepeatZoneSpecDto = {
+	zone_id: string,
+	iterations: number,
+	carry_slots: RepeatCarrySlotDto[],
 };
 
 /**  高频（最高 60Hz）走带与立体声峰值电平遥测推送事件。 */

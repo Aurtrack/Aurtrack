@@ -12,14 +12,19 @@
 #![forbid(unsafe_code)]
 
 pub mod commands;
+pub mod commands_nodes;
 pub mod dialogs;
 pub mod dto;
+pub mod dto_nodes;
 mod events;
 pub mod snapshot;
+pub mod snapshot_nodes;
 pub mod state;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_nodes;
 
 use std::path::Path;
 
@@ -32,6 +37,7 @@ use crate::commands::{
     list_audio_devices, preview_bus_mixer, preview_device_param, preview_master_mixer,
     preview_track_mixer, scan_plugins, select_audio_device,
 };
+use crate::commands_nodes::{get_group_graph, get_node_catalog, load_ui_layout, save_ui_layout};
 use crate::dialogs::{
     pick_archive_path, pick_audio_file, pick_plugin_folder, pick_project_folder, pick_save_wav_path,
 };
@@ -56,6 +62,10 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             audition_note,
             get_device_parameters,
             get_waveform_tile,
+            get_node_catalog,
+            get_group_graph,
+            load_ui_layout,
+            save_ui_layout,
             list_audio_devices,
             select_audio_device,
             scan_plugins,

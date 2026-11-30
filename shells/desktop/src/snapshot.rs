@@ -7,8 +7,9 @@ use aurtrack_doc::{
     Project, Track, TrackKind,
 };
 use aurtrack_graph::{
-    NodeGroup, PRESET_FX_DELAY, PRESET_FX_GAIN, PRESET_FX_LOWPASS, PRESET_PIANO_TRANSPARENT,
-    PRESET_SAMPLER_BASIC, PRESET_SYNTH_BASIC, SocketType, builtin_groups,
+    NodeGroup, PRESET_FX_CHORUS, PRESET_FX_DELAY, PRESET_FX_GAIN, PRESET_FX_LOWPASS,
+    PRESET_FX_REVERB, PRESET_PIANO_TRANSPARENT, PRESET_SAMPLER_BASIC, PRESET_SYNTH_BASIC,
+    PRESET_SYNTH_FM, SocketType, builtin_groups,
 };
 use aurtrack_host::PluginKind;
 use aurtrack_io::OutputDeviceInfo;
@@ -72,9 +73,12 @@ pub fn built_in_preset_summaries() -> Vec<PresetSummaryDto> {
     let ordered_ids = [
         PRESET_PIANO_TRANSPARENT,
         PRESET_SYNTH_BASIC,
+        PRESET_SYNTH_FM,
         PRESET_SAMPLER_BASIC,
         PRESET_FX_LOWPASS,
         PRESET_FX_DELAY,
+        PRESET_FX_REVERB,
+        PRESET_FX_CHORUS,
         PRESET_FX_GAIN,
     ];
 
@@ -396,9 +400,12 @@ fn is_builtin_preset_id(id: &str) -> bool {
         id,
         PRESET_PIANO_TRANSPARENT
             | PRESET_SYNTH_BASIC
+            | PRESET_SYNTH_FM
             | PRESET_SAMPLER_BASIC
             | PRESET_FX_LOWPASS
             | PRESET_FX_DELAY
+            | PRESET_FX_REVERB
+            | PRESET_FX_CHORUS
             | PRESET_FX_GAIN
     )
 }
@@ -407,9 +414,14 @@ fn describe_group(group: &NodeGroup) -> String {
     match group.id.as_str() {
         PRESET_PIANO_TRANSPARENT => "8 阶非谐性泛音重复区钢琴，公开节点原语直出立体声".to_owned(),
         PRESET_SYNTH_BASIC => "锯齿波与失谐副正弦减法合成器，内置低通滤波与 ADSR 包络".to_owned(),
+        PRESET_SYNTH_FM => "透明双算子 FM 合成器，包络与力度联动调制指数并驱动载波正弦".to_owned(),
         PRESET_SAMPLER_BASIC => "立体声音频采样回放乐器，支持根频映射与包络调制".to_owned(),
         PRESET_FX_LOWPASS => "双声道独立二阶低通滤波器，可调截止频率与共振 Q 值".to_owned(),
         PRESET_FX_DELAY => "立体声反馈延迟效果器，支持延迟时间、反馈量与干湿比".to_owned(),
+        PRESET_FX_REVERB => "6 阶重复区错峰反馈梳状延迟混响，内置高频低通阻尼与干湿比".to_owned(),
+        PRESET_FX_CHORUS => {
+            "反相双正弦 LFO 调制双路短延迟合唱效果器，支持速率深度与干湿比".to_owned()
+        },
         PRESET_FX_GAIN => "透明立体声线性增益级，零染色调整轨道与总线电平".to_owned(),
         _ => {
             let role = if group.is_instrument {
