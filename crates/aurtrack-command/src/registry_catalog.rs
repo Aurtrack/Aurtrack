@@ -1,11 +1,11 @@
+use std::sync::LazyLock;
+
 use schemars::schema::RootSchema;
 use schemars::{JsonSchema, schema_for};
 
 use crate::args::{
     BusCreateArgs, BusDeleteArgs, BusUpdateArgs, ClipCreateArgs, ClipDeleteArgs, ClipUpdateArgs,
-    DeviceAddClapArgs, DeviceAddGroupArgs, DeviceRemoveArgs, DeviceSetBypassArgs,
-    DeviceSetParamArgs, DeviceSetPolyphonyArgs, EmptyArgs, GroupDuplicateArgs, GroupSetGraphArgs,
-    MediaImportArgs, NoteAddArgs, NoteDeleteArgs, NoteUpdateArgs, PluginInspectArgs,
+    EmptyArgs, MediaImportArgs, NoteAddArgs, NoteDeleteArgs, NoteUpdateArgs, PluginInspectArgs,
     PluginScanArgs, ProjectCreateArgs, ProjectExportArchiveArgs, ProjectImportArchiveArgs,
     ProjectOpenArgs, ProjectQueryArgs, ProjectSaveArgs, ProjectUpdateArgs, RenderWavArgs,
     SystemDescribeArgs, SystemNodeTypesArgs, TrackCreateArgs, TrackDeleteArgs, TrackSendSetArgs,
@@ -14,6 +14,7 @@ use crate::args::{
 };
 use crate::protocol::{CommandRoute as Route, CommandSpec, UndoPolicy as Undo};
 use crate::registry::cmd_ids;
+use crate::registry_catalog_group::DEVICE_AND_GROUP_COMMANDS;
 
 fn schema_of<T: JsonSchema>() -> RootSchema {
     schema_for!(T)
@@ -32,8 +33,7 @@ macro_rules! entry {
     };
 }
 
-/// Aurtrack v1 统一静态命令目录（CLI、桌面端 IPC 与 MCP 的单一真相源）。
-pub(crate) const COMMAND_REGISTRY: &[CommandSpec] = &[
+const CORE_HEAD_COMMANDS: &[CommandSpec] = &[
     entry!(
         cmd_ids::SYSTEM_DESCRIBE,
         "aurtrack_system_describe",
@@ -178,70 +178,9 @@ pub(crate) const COMMAND_REGISTRY: &[CommandSpec] = &[
         BusUpdateArgs,
         "更新混音总线或主总线的名称与混音参数（支持手势合并撤销）"
     ),
-    entry!(
-        cmd_ids::DEVICE_ADD_GROUP,
-        "aurtrack_device_add_group",
-        Route::Document,
-        Undo::Snapshot,
-        DeviceAddGroupArgs,
-        "在轨道或总线设备链上挂载透明节点组设备槽"
-    ),
-    entry!(
-        cmd_ids::DEVICE_ADD_CLAP,
-        "aurtrack_device_add_clap",
-        Route::Document,
-        Undo::Snapshot,
-        DeviceAddClapArgs,
-        "在轨道或总线设备链上挂载第三方 CLAP 插件槽位"
-    ),
-    entry!(
-        cmd_ids::DEVICE_REMOVE,
-        "aurtrack_device_remove",
-        Route::Document,
-        Undo::Snapshot,
-        DeviceRemoveArgs,
-        "按全局设备槽 ID 移除指定设备"
-    ),
-    entry!(
-        cmd_ids::DEVICE_SET_PARAM,
-        "aurtrack_device_set_param",
-        Route::Document,
-        Undo::CoalesceByGesture,
-        DeviceSetParamArgs,
-        "调整设备槽参数覆盖值（支持手势合并撤销）"
-    ),
-    entry!(
-        cmd_ids::DEVICE_SET_BYPASS,
-        "aurtrack_device_set_bypass",
-        Route::Document,
-        Undo::Snapshot,
-        DeviceSetBypassArgs,
-        "切换设备槽旁通状态"
-    ),
-    entry!(
-        cmd_ids::DEVICE_SET_POLYPHONY,
-        "aurtrack_device_set_polyphony",
-        Route::Document,
-        Undo::Snapshot,
-        DeviceSetPolyphonyArgs,
-        "调整透明节点组设备槽的复音上限"
-    ),
-    entry!(
-        cmd_ids::GROUP_DUPLICATE,
-        "aurtrack_group_duplicate",
-        Route::Document,
-        Undo::Snapshot,
-        GroupDuplicateArgs,
-        "克隆已有节点组（含内置预设）生成可独立修改的新节点组"
-    ),
-    entry!(
-        cmd_ids::GROUP_SET_GRAPH,
-        "aurtrack_group_set_graph",
-        Route::Document,
-        Undo::Snapshot,
-        GroupSetGraphArgs,
-        "替换或新建节点组的内部有向图并执行完整静态图校验"
-    ),
+];
+
+const CORE_TAIL_COMMANDS: &[CommandSpec] = &[
     entry!(
         cmd_ids::CLIP_CREATE,
         "aurtrack_clip_create",
@@ -395,3 +334,14 @@ pub(crate) const COMMAND_REGISTRY: &[CommandSpec] = &[
         "隔离探测指定 CLAP 插件的端口与参数目录（运行时路由）"
     ),
 ];
+
+/// Aurtrack v1 统一静态命令目录（CLI、桌面端 IPC 与 MCP 的单一真相源）。
+pub(crate) static COMMAND_REGISTRY: LazyLock<Vec<CommandSpec>> = LazyLock::new(|| {
+    let mut all = Vec::with_capacity(
+        CORE_HEAD_COMMANDS.len() + DEVICE_AND_GROUP_COMMANDS.len() + CORE_TAIL_COMMANDS.len(),
+    );
+    all.extend_from_slice(CORE_HEAD_COMMANDS);
+    all.extend_from_slice(DEVICE_AND_GROUP_COMMANDS);
+    all.extend_from_slice(CORE_TAIL_COMMANDS);
+    all
+});

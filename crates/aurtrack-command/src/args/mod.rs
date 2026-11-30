@@ -1,5 +1,6 @@
 pub mod clip;
 pub mod device;
+pub mod group;
 pub mod project;
 pub mod runtime;
 pub mod track;
@@ -15,8 +16,14 @@ pub use self::clip::{
     NoteUpdateArgs,
 };
 pub use self::device::{
-    DeviceAddClapArgs, DeviceAddGroupArgs, DeviceRemoveArgs, DeviceSetBypassArgs,
-    DeviceSetParamArgs, DeviceSetPolyphonyArgs, GroupDuplicateArgs, GroupSetGraphArgs,
+    DeviceAddClapArgs, DeviceAddGroupArgs, DeviceRebindGroupArgs, DeviceRemoveArgs,
+    DeviceReorderArgs, DeviceSetBypassArgs, DeviceSetParamArgs, DeviceSetPolyphonyArgs,
+};
+pub use self::group::{
+    GroupAddNodeArgs, GroupAddRepeatZoneArgs, GroupConnectArgs, GroupDisconnectArgs,
+    GroupDuplicateArgs, GroupDuplicateNodesArgs, GroupRemoveNodesArgs, GroupResetBuiltinArgs,
+    GroupSetConnectionMutedArgs, GroupSetGraphArgs, GroupSetInterfaceArgs, GroupSetNodeBypassArgs,
+    GroupSetNodeParamArgs, GroupUnwrapNodeArgs, GroupWrapSelectionArgs,
 };
 pub use self::project::{
     ProjectCreateArgs, ProjectExportArchiveArgs, ProjectImportArchiveArgs, ProjectOpenArgs,

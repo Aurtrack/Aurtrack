@@ -31,9 +31,24 @@ pub mod cmd_ids {
     pub const DEVICE_SET_PARAM: &str = "device.set_param";
     pub const DEVICE_SET_BYPASS: &str = "device.set_bypass";
     pub const DEVICE_SET_POLYPHONY: &str = "device.set_polyphony";
+    pub const DEVICE_REBIND_GROUP: &str = "device.rebind_group";
+    pub const DEVICE_REORDER: &str = "device.reorder";
 
     pub const GROUP_DUPLICATE: &str = "group.duplicate";
     pub const GROUP_SET_GRAPH: &str = "group.set_graph";
+    pub const GROUP_ADD_NODE: &str = "group.add_node";
+    pub const GROUP_ADD_REPEAT_ZONE: &str = "group.add_repeat_zone";
+    pub const GROUP_REMOVE_NODES: &str = "group.remove_nodes";
+    pub const GROUP_DUPLICATE_NODES: &str = "group.duplicate_nodes";
+    pub const GROUP_SET_NODE_PARAM: &str = "group.set_node_param";
+    pub const GROUP_SET_NODE_BYPASS: &str = "group.set_node_bypass";
+    pub const GROUP_CONNECT: &str = "group.connect";
+    pub const GROUP_DISCONNECT: &str = "group.disconnect";
+    pub const GROUP_SET_CONNECTION_MUTED: &str = "group.set_connection_muted";
+    pub const GROUP_SET_INTERFACE: &str = "group.set_interface";
+    pub const GROUP_WRAP_SELECTION: &str = "group.wrap_selection";
+    pub const GROUP_UNWRAP_NODE: &str = "group.unwrap_node";
+    pub const GROUP_RESET_BUILTIN: &str = "group.reset_builtin";
 
     pub const CLIP_CREATE: &str = "clip.create";
     pub const CLIP_DELETE: &str = "clip.delete";
@@ -62,7 +77,7 @@ pub mod cmd_ids {
 
 /// 返回全量静态命令注册表切片。
 pub fn registry() -> &'static [CommandSpec] {
-    COMMAND_REGISTRY
+    COMMAND_REGISTRY.as_slice()
 }
 
 /// 按精确稳定命令 ID 查找命令规范（如 `"device.add_group"`）。

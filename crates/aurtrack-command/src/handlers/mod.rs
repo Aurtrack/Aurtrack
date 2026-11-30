@@ -1,7 +1,13 @@
 pub(crate) mod batch;
 pub(crate) mod clip;
 pub(crate) mod device;
+pub(crate) mod device_manage;
 pub(crate) mod group;
+pub(crate) mod group_nodes;
+pub(crate) mod group_params;
+pub(crate) mod group_unwrap;
+pub(crate) mod group_wires;
+pub(crate) mod group_wrap;
 pub(crate) mod project;
 pub(crate) mod query;
 pub(crate) mod summary;
@@ -100,8 +106,23 @@ pub(crate) fn is_project_mutation(cmd: &str) -> bool {
             | cmd_ids::DEVICE_SET_PARAM
             | cmd_ids::DEVICE_SET_BYPASS
             | cmd_ids::DEVICE_SET_POLYPHONY
+            | cmd_ids::DEVICE_REBIND_GROUP
+            | cmd_ids::DEVICE_REORDER
             | cmd_ids::GROUP_DUPLICATE
             | cmd_ids::GROUP_SET_GRAPH
+            | cmd_ids::GROUP_ADD_NODE
+            | cmd_ids::GROUP_ADD_REPEAT_ZONE
+            | cmd_ids::GROUP_REMOVE_NODES
+            | cmd_ids::GROUP_DUPLICATE_NODES
+            | cmd_ids::GROUP_SET_NODE_PARAM
+            | cmd_ids::GROUP_SET_NODE_BYPASS
+            | cmd_ids::GROUP_CONNECT
+            | cmd_ids::GROUP_DISCONNECT
+            | cmd_ids::GROUP_SET_CONNECTION_MUTED
+            | cmd_ids::GROUP_SET_INTERFACE
+            | cmd_ids::GROUP_WRAP_SELECTION
+            | cmd_ids::GROUP_UNWRAP_NODE
+            | cmd_ids::GROUP_RESET_BUILTIN
             | cmd_ids::CLIP_CREATE
             | cmd_ids::CLIP_DELETE
             | cmd_ids::CLIP_UPDATE
@@ -132,8 +153,25 @@ pub(crate) fn execute_project_mutation(
         cmd_ids::DEVICE_SET_PARAM => device::handle_device_set_param(project, args),
         cmd_ids::DEVICE_SET_BYPASS => device::handle_device_set_bypass(project, args),
         cmd_ids::DEVICE_SET_POLYPHONY => device::handle_device_set_polyphony(project, args),
+        cmd_ids::DEVICE_REBIND_GROUP => device_manage::handle_device_rebind_group(project, args),
+        cmd_ids::DEVICE_REORDER => device_manage::handle_device_reorder(project, args),
         cmd_ids::GROUP_DUPLICATE => group::handle_group_duplicate(project, args),
         cmd_ids::GROUP_SET_GRAPH => group::handle_group_set_graph(project, args),
+        cmd_ids::GROUP_ADD_NODE => group_nodes::handle_group_add_node(project, args),
+        cmd_ids::GROUP_ADD_REPEAT_ZONE => group_nodes::handle_group_add_repeat_zone(project, args),
+        cmd_ids::GROUP_REMOVE_NODES => group_nodes::handle_group_remove_nodes(project, args),
+        cmd_ids::GROUP_DUPLICATE_NODES => group_nodes::handle_group_duplicate_nodes(project, args),
+        cmd_ids::GROUP_SET_NODE_PARAM => group_params::handle_group_set_node_param(project, args),
+        cmd_ids::GROUP_SET_NODE_BYPASS => group_params::handle_group_set_node_bypass(project, args),
+        cmd_ids::GROUP_CONNECT => group_wires::handle_group_connect(project, args),
+        cmd_ids::GROUP_DISCONNECT => group_wires::handle_group_disconnect(project, args),
+        cmd_ids::GROUP_SET_CONNECTION_MUTED => {
+            group_wires::handle_group_set_connection_muted(project, args)
+        },
+        cmd_ids::GROUP_SET_INTERFACE => group_wires::handle_group_set_interface(project, args),
+        cmd_ids::GROUP_WRAP_SELECTION => group_wrap::handle_group_wrap_selection(project, args),
+        cmd_ids::GROUP_UNWRAP_NODE => group_unwrap::handle_group_unwrap_node(project, args),
+        cmd_ids::GROUP_RESET_BUILTIN => group::handle_group_reset_builtin(project, args),
         cmd_ids::CLIP_CREATE => clip::handle_clip_create(project, args),
         cmd_ids::CLIP_DELETE => clip::handle_clip_delete(project, args),
         cmd_ids::CLIP_UPDATE => clip::handle_clip_update(project, args),

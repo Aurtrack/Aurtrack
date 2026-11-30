@@ -49,7 +49,7 @@ fn system_describe_compact_by_default_and_expands_schema_on_demand() {
     let Some(list) = compact.data["commands"].as_array() else {
         panic!("commands 应为数组");
     };
-    assert_eq!(list.len(), 6);
+    assert_eq!(list.len(), 8);
     for item in list {
         assert!(item.get("args_schema").is_none(), "默认摘要不应附带 Schema");
     }

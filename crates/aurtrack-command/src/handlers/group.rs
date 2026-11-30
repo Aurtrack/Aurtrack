@@ -1,9 +1,11 @@
-use aurtrack_core::GroupId;
+use std::collections::{BTreeMap, BTreeSet};
+
+use aurtrack_core::{GroupId, NodeId};
 use aurtrack_doc::Project;
-use aurtrack_graph::NodeGroup;
+use aurtrack_graph::{Node, NodeGraph, NodeGroup, builtin_groups, node_types};
 use serde_json::{Value, json};
 
-use crate::args::{GroupDuplicateArgs, GroupSetGraphArgs};
+use crate::args::{GroupDuplicateArgs, GroupResetBuiltinArgs, GroupSetGraphArgs};
 use crate::error::CommandError;
 
 use super::{ensure_non_empty_name, parse_args};
@@ -119,4 +121,107 @@ pub(crate) fn handle_group_set_graph(
         "node_count": node_count,
         "connection_count": conn_count,
     }))
+}
+
+/// 处理 `group.reset_builtin`：将内置预设节点组恢复为出厂默认定义。
+pub(crate) fn handle_group_reset_builtin(
+    project: &mut Project,
+    raw: Value,
+) -> Result<Value, CommandError> {
+    let args: GroupResetBuiltinArgs = parse_args(raw)?;
+    let mut builtins = builtin_groups();
+    let Some(factory) = builtins.remove(&args.group_id) else {
+        return Err(CommandError::ValidationFailed(format!(
+            "仅内置预设节点组支持恢复默认，节点组 `{}` 不是内置预设",
+            args.group_id
+        )));
+    };
+    let name = factory.name.clone();
+    let node_count = factory.graph.nodes.len();
+    project.groups.insert(args.group_id.clone(), factory);
+
+    Ok(json!({
+        "group_id": args.group_id,
+        "name": name,
+        "node_count": node_count,
+    }))
+}
+
+/// 判断节点类型是否为重复区端点节点（`zone.repeat.input` / `zone.repeat.output`）。
+pub(super) fn is_repeat_node(type_id: &str) -> bool {
+    matches!(
+        type_id,
+        node_types::ZONE_REPEAT_INPUT | node_types::ZONE_REPEAT_OUTPUT
+    )
+}
+
+/// 判断节点类型是否为节点组边界节点（`group.input` / `group.output`）。
+pub(super) fn is_group_boundary(type_id: &str) -> bool {
+    matches!(type_id, node_types::GROUP_INPUT | node_types::GROUP_OUTPUT)
+}
+
+/// 生成在工程节点组库中全局唯一的新 `GroupId`。
+pub(super) fn next_unique_group_id(groups: &BTreeMap<GroupId, NodeGroup>) -> GroupId {
+    loop {
+        let candidate = GroupId::generate();
+        if !groups.contains_key(&candidate) {
+            return candidate;
+        }
+    }
+}
+
+/// 生成不与当前节点图及临时保留集合冲突的新 `NodeId`。
+pub(super) fn next_unique_node_id(
+    nodes: &BTreeMap<NodeId, Node>,
+    reserved: &mut BTreeSet<NodeId>,
+) -> NodeId {
+    loop {
+        let candidate = NodeId::generate();
+        if !nodes.contains_key(&candidate) && reserved.insert(candidate.clone()) {
+            return candidate;
+        }
+    }
+}
+
+/// 收集节点图中全部已占用的重复区 `zone_id`。
+pub(super) fn existing_zone_ids(graph: &NodeGraph) -> BTreeSet<String> {
+    graph
+        .nodes
+        .values()
+        .filter(|node| is_repeat_node(&node.type_id))
+        .filter_map(|node| node.repeat_zone.as_ref().map(|spec| spec.zone_id.clone()))
+        .collect()
+}
+
+/// 基于给定前缀生成一个不与 `used` 冲突的新重复区 `zone_id`（形如 `{prefix}_1`、`{prefix}_2`）。
+pub(super) fn next_unique_zone_id(used: &mut BTreeSet<String>, prefix: &str) -> String {
+    let base = if prefix.trim().is_empty() {
+        "zone"
+    } else {
+        prefix
+    };
+    let mut seq = 1_u32;
+    loop {
+        let candidate = format!("{base}_{seq}");
+        if used.insert(candidate.clone()) {
+            return candidate;
+        }
+        seq = seq.saturating_add(1);
+    }
+}
+
+/// 返回节点图中属于指定 `zone_id` 的全部重复区节点 ID。
+pub(super) fn repeat_zone_nodes(graph: &NodeGraph, zone_id: &str) -> Vec<NodeId> {
+    graph
+        .nodes
+        .iter()
+        .filter(|(_, node)| {
+            is_repeat_node(&node.type_id)
+                && node
+                    .repeat_zone
+                    .as_ref()
+                    .is_some_and(|spec| spec.zone_id == zone_id)
+        })
+        .map(|(id, _)| id.clone())
+        .collect()
 }

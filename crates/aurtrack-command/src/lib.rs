@@ -19,6 +19,7 @@ pub mod session;
 
 mod handlers;
 mod registry_catalog;
+mod registry_catalog_group;
 mod session_history;
 
 pub use error::{CommandError, ErrorBody};

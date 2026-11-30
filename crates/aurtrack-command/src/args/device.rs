@@ -1,9 +1,10 @@
 use std::collections::BTreeMap;
 
 use aurtrack_core::{AssetId, BusId, GroupId, NodeId, TrackId};
-use aurtrack_graph::{NodeGraph, NodeGroupInterface};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+
+pub use super::group::{GroupDuplicateArgs, GroupSetGraphArgs};
 
 /// `device.add_group` 参数：在轨道或总线设备链上挂载一个透明节点组设备槽。
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -98,36 +99,31 @@ pub struct DeviceSetPolyphonyArgs {
     pub polyphony: u16,
 }
 
-/// `group.duplicate` 参数：复制工程内已有节点组（如将内置预设克隆为可定制副本）。
+/// `device.rebind_group` 参数：将节点组设备槽重新绑定到其他节点组，或克隆当前组生成独立单用户副本。
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct GroupDuplicateArgs {
-    pub source_group_id: GroupId,
-    /// 可选新节点组 ID；缺省时自动生成 ULID。
+pub struct DeviceRebindGroupArgs {
+    /// 目标节点组设备槽 ID。
+    pub node_id: NodeId,
+    /// 目标节点组 ID（`make_single_user = false` 时必填；为 `true` 时可选用作新副本显式 ID）。
     #[serde(default)]
-    pub new_group_id: Option<GroupId>,
-    /// 可选新节点组名称；缺省为原名称加 `" (副本)"`。
+    pub group_id: Option<GroupId>,
+    /// 是否先将当前绑定的节点组克隆为独立单用户副本再绑定；默认 `false`。
     #[serde(default)]
-    pub name: Option<String>,
+    pub make_single_user: bool,
+    /// 配合 `make_single_user = true` 使用的新副本名称；缺省为 `"{原名称} (独立副本)"`。
+    #[serde(default)]
+    pub new_name: Option<String>,
 }
 
-/// `group.set_graph` 参数：替换或新建节点组的内部有向图与接口，并执行完整图校验。
+/// `device.reorder` 参数：调整指定轨道或总线设备链中某个设备槽的排列顺序。
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct GroupSetGraphArgs {
-    pub group_id: GroupId,
-    /// 可选同时更新节点组名称（新建时必填）。
-    #[serde(default)]
-    pub name: Option<String>,
-    /// 可选同时更新是否为乐器节点组（新建时默认 `false`）。
-    #[serde(default)]
-    pub is_instrument: Option<bool>,
-    /// 可选同时更新节点组对外接口（新建时必填）。
-    #[serde(default)]
-    pub interface: Option<NodeGroupInterface>,
-    /// 新的内部纯数据节点图。
-    pub graph: NodeGraph,
-    /// 当 `group_id` 不存在时是否允许直接创建新节点组；默认 `false`。
-    #[serde(default)]
-    pub create_if_missing: bool,
+pub struct DeviceReorderArgs {
+    /// 目标轨道 ID 或混音总线 ID。
+    pub target_id: String,
+    /// 待移动的设备槽 ID。
+    pub node_id: NodeId,
+    /// 移动后的目标下标（须满足 `new_index < devices.len()`）。
+    pub new_index: usize,
 }

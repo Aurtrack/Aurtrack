@@ -314,7 +314,7 @@ fn insert_device(
     }
 }
 
-fn find_device<'a>(project: &'a Project, device_id: &NodeId) -> Option<&'a DeviceSlot> {
+pub(super) fn find_device<'a>(project: &'a Project, device_id: &NodeId) -> Option<&'a DeviceSlot> {
     for track in &project.tracks {
         if let Some(slot) = track.devices.iter().find(|slot| slot.id() == device_id) {
             return Some(slot);
@@ -328,7 +328,10 @@ fn find_device<'a>(project: &'a Project, device_id: &NodeId) -> Option<&'a Devic
     None
 }
 
-fn find_device_mut<'a>(project: &'a mut Project, device_id: &NodeId) -> Option<&'a mut DeviceSlot> {
+pub(super) fn find_device_mut<'a>(
+    project: &'a mut Project,
+    device_id: &NodeId,
+) -> Option<&'a mut DeviceSlot> {
     for track in &mut project.tracks {
         if let Some(slot) = track.devices.iter_mut().find(|slot| slot.id() == device_id) {
             return Some(slot);
