@@ -251,12 +251,18 @@ mod tests {
                 "试听 NoteOn 应产生有效信号，实测 {onset_peak}"
             );
 
-            // 等待定时 NoteOff 投递并走完合成器释音包络，确认最终归于静音。
-            std::thread::sleep(Duration::from_millis(60));
-            let mut tail_peak = 0.0_f32;
-            for _ in 0..400 {
-                renderer.process_block(block.as_slice_mut());
-                tail_peak = block.peak().0.max(block.peak().1);
+            // 轮询等待定时 NoteOff 投递并走完合成器释音包络（兼容高负载 CI 调度抖动），确认最终归于静音。
+            let deadline = Instant::now() + Duration::from_secs(2);
+            let mut tail_peak = f32::MAX;
+            while Instant::now() < deadline {
+                for _ in 0..32 {
+                    renderer.process_block(block.as_slice_mut());
+                    tail_peak = block.peak().0.max(block.peak().1);
+                }
+                if tail_peak < 1.0e-3 {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(10));
             }
             assert!(
                 tail_peak < 1.0e-3,
