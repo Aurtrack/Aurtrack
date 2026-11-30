@@ -1,25 +1,28 @@
 use std::fs::{self, File};
-use std::io;
+use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
 
+use zip::read::ZipFile;
 use zip::write::SimpleFileOptions;
 use zip::{ZipArchive, ZipWriter};
 
 use crate::error::DocError;
 use crate::model::Project;
 use crate::store::{
-    CACHE_DIR_NAME, MEDIA_DIR_NAME, PROJECT_FILE_NAME, load_folder, sanitize_relative_path,
-    unique_temp_path, verify_media_files,
+    CACHE_DIR_NAME, MAX_UI_LAYOUT_BYTES, MEDIA_DIR_NAME, PROJECT_FILE_NAME, UI_LAYOUT_FILE_NAME,
+    load_folder, load_ui_layout, sanitize_relative_path, unique_temp_path, validate_ui_layout_json,
+    verify_media_files,
 };
 
 /// POSIX 符号链接模式掩码（`S_IFMT` 与 `S_IFLNK`），用于识别 ZIP 条目中的符号链接。
 const UNIX_FILE_TYPE_MASK: u32 = 0o170_000;
 const UNIX_SYMLINK_TYPE: u32 = 0o120_000;
 
-/// 将工程文件夹打包为单文件 ZIP 归档：仅包含 `project.json` 与 `media/`，显式跳过可重建的 `cache/`。
+/// 将工程文件夹打包为单文件 ZIP 归档：包含 `project.json`、可选的 `ui_layout.json` 与 `media/`，显式跳过可重建的 `cache/`。
 pub fn export_archive(project_dir: &Path, archive_path: &Path) -> Result<(), DocError> {
     let project = load_folder(project_dir)?;
     verify_media_files(&project, project_dir)?;
+    let ui_layout_json = load_ui_layout(project_dir)?;
 
     if let Some(parent) = archive_path.parent()
         && !parent.as_os_str().is_empty()
@@ -43,6 +46,13 @@ pub fn export_archive(project_dir: &Path, archive_path: &Path) -> Result<(), Doc
 
         let project_json = project_dir.join(PROJECT_FILE_NAME);
         write_archive_entry(&mut writer, PROJECT_FILE_NAME, &project_json, options)?;
+
+        if let Some(layout_json) = &ui_layout_json {
+            writer.start_file(UI_LAYOUT_FILE_NAME, options)?;
+            writer
+                .write_all(layout_json.as_bytes())
+                .map_err(|err| DocError::io(&tmp_path, err))?;
+        }
 
         for (entry_name, disk_path) in &media_files {
             write_archive_entry(&mut writer, entry_name, disk_path, options)?;
@@ -164,20 +174,52 @@ fn validate_archive_entries(archive: &mut ZipArchive<File>) -> Result<bool, DocE
     for idx in 0..archive.len() {
         let entry = archive.by_index(idx)?;
         let raw_name = entry.name()?.into_owned();
-        let is_symlink = entry
-            .unix_mode()
-            .is_some_and(|mode| (mode & UNIX_FILE_TYPE_MASK) == UNIX_SYMLINK_TYPE);
+        let is_symlink = entry.is_symlink()
+            || entry
+                .unix_mode()
+                .is_some_and(|mode| (mode & UNIX_FILE_TYPE_MASK) == UNIX_SYMLINK_TYPE);
         if is_symlink || entry.enclosed_name().is_none() {
             return Err(DocError::PathTraversal(raw_name));
         }
-        if let Some(rel) = sanitize_archive_entry(&raw_name, entry.is_dir())?
-            && !entry.is_dir()
-            && rel == Path::new(PROJECT_FILE_NAME)
-        {
-            has_project_json = true;
+        if let Some(rel) = sanitize_archive_entry(&raw_name, entry.is_dir())? {
+            if !entry.is_dir() && rel == Path::new(PROJECT_FILE_NAME) {
+                has_project_json = true;
+            } else if rel == Path::new(UI_LAYOUT_FILE_NAME) {
+                validate_archive_ui_layout_entry(entry)?;
+            }
         }
     }
     Ok(has_project_json)
+}
+
+fn validate_archive_ui_layout_entry(entry: ZipFile<'_, File>) -> Result<(), DocError> {
+    if entry.is_dir() {
+        return Err(DocError::Validation(format!(
+            "归档中的 {UI_LAYOUT_FILE_NAME} 必须是普通文件"
+        )));
+    }
+    if entry.size() > MAX_UI_LAYOUT_BYTES as u64 {
+        return Err(DocError::Validation(format!(
+            "归档中的 {UI_LAYOUT_FILE_NAME} 体积（{} 字节）超过安全上限（{MAX_UI_LAYOUT_BYTES} 字节）",
+            entry.size()
+        )));
+    }
+    let mut bytes = Vec::with_capacity(usize::try_from(entry.size()).unwrap_or(0));
+    entry
+        .take(MAX_UI_LAYOUT_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|err| DocError::io(UI_LAYOUT_FILE_NAME, err))?;
+    if bytes.len() > MAX_UI_LAYOUT_BYTES {
+        return Err(DocError::Validation(format!(
+            "归档中的 {UI_LAYOUT_FILE_NAME} 实际解压体积超过安全上限（{MAX_UI_LAYOUT_BYTES} 字节）"
+        )));
+    }
+    let text = String::from_utf8(bytes).map_err(|err| {
+        DocError::Validation(format!(
+            "归档中的 {UI_LAYOUT_FILE_NAME} 不是合法 UTF-8：{err}"
+        ))
+    })?;
+    validate_ui_layout_json(&text)
 }
 
 /// 清洗并审查 ZIP 条目路径：拦截任何路径穿越，自动跳过可重建的 `cache/` 目录及其内容。

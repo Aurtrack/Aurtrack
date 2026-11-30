@@ -1,4 +1,5 @@
 mod store_tests;
+mod ui_layout_tests;
 mod validate_tests;
 
 use std::fs;

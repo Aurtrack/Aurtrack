@@ -2,7 +2,7 @@ mod archive;
 
 use std::ffi::OsStr;
 use std::fs::{self, File};
-use std::io::Write;
+use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -17,6 +17,12 @@ pub use self::archive::{export_archive, import_archive};
 
 /// 工程主文档文件名。
 pub const PROJECT_FILE_NAME: &str = "project.json";
+
+/// 工程界面布局边车文件名（独立于纯数据 `project.json`，可按需存在）。
+pub const UI_LAYOUT_FILE_NAME: &str = "ui_layout.json";
+
+/// `ui_layout.json` 边车文件的最大允许字节数（4 MiB 安全上限）。
+pub const MAX_UI_LAYOUT_BYTES: usize = 4 * 1024 * 1024;
 
 /// 工程媒体素材子目录名（按 `blake3` 哈希去重存放）。
 pub const MEDIA_DIR_NAME: &str = "media";
@@ -48,6 +54,86 @@ pub fn load_folder(dir: &Path) -> Result<Project, DocError> {
     let project: Project = serde_json::from_slice(&bytes)?;
     validate_project(&project)?;
     Ok(project)
+}
+
+/// 从工程文件夹读取可选的 `ui_layout.json` 边车文件并校验其安全性与 JSON 合法性。
+///
+/// 若文件不存在返回 `Ok(None)`；若目标为符号链接则按路径越界拒绝；
+/// 若非普通文件、超出 `MAX_UI_LAYOUT_BYTES` 或 JSON 非法则返回对应错误。
+pub fn load_ui_layout(project_dir: &Path) -> Result<Option<String>, DocError> {
+    let layout_path = project_dir.join(UI_LAYOUT_FILE_NAME);
+    let metadata = match fs::symlink_metadata(&layout_path) {
+        Ok(meta) => meta,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(DocError::io(&layout_path, err)),
+    };
+
+    let file_type = metadata.file_type();
+    if file_type.is_symlink() {
+        return Err(DocError::PathTraversal(layout_path.display().to_string()));
+    }
+    if !file_type.is_file() {
+        return Err(DocError::Validation(format!(
+            "{UI_LAYOUT_FILE_NAME} 必须是普通文件"
+        )));
+    }
+    if metadata.len() > MAX_UI_LAYOUT_BYTES as u64 {
+        return Err(DocError::Validation(format!(
+            "{UI_LAYOUT_FILE_NAME} 体积（{} 字节）超过安全上限（{MAX_UI_LAYOUT_BYTES} 字节）",
+            metadata.len()
+        )));
+    }
+
+    let file = match File::open(&layout_path) {
+        Ok(file) => file,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(DocError::io(&layout_path, err)),
+    };
+    let mut bytes = Vec::with_capacity(usize::try_from(metadata.len()).unwrap_or(0));
+    file.take(MAX_UI_LAYOUT_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|err| DocError::io(&layout_path, err))?;
+
+    if bytes.len() > MAX_UI_LAYOUT_BYTES {
+        return Err(DocError::Validation(format!(
+            "{UI_LAYOUT_FILE_NAME} 体积超过安全上限（{MAX_UI_LAYOUT_BYTES} 字节）"
+        )));
+    }
+
+    let text = String::from_utf8(bytes).map_err(|err| {
+        DocError::io(
+            &layout_path,
+            io::Error::new(io::ErrorKind::InvalidData, err),
+        )
+    })?;
+    validate_ui_layout_json(&text)?;
+    Ok(Some(text))
+}
+
+/// 将界面布局 JSON 原子写入工程文件夹下的 `ui_layout.json` 边车文件。
+///
+/// 写入前拒绝空内容、超出 `MAX_UI_LAYOUT_BYTES` 的载荷与非法 JSON。
+pub fn save_ui_layout(project_dir: &Path, raw_json: &str) -> Result<(), DocError> {
+    validate_ui_layout_json(raw_json)?;
+    fs::create_dir_all(project_dir).map_err(|err| DocError::io(project_dir, err))?;
+    let layout_path = project_dir.join(UI_LAYOUT_FILE_NAME);
+    atomic_write_bytes(&layout_path, raw_json.as_bytes())
+}
+
+fn validate_ui_layout_json(raw_json: &str) -> Result<(), DocError> {
+    if raw_json.trim().is_empty() {
+        return Err(DocError::Validation(format!(
+            "{UI_LAYOUT_FILE_NAME} 内容不能为空"
+        )));
+    }
+    if raw_json.len() > MAX_UI_LAYOUT_BYTES {
+        return Err(DocError::Validation(format!(
+            "{UI_LAYOUT_FILE_NAME} 体积（{} 字节）超过安全上限（{MAX_UI_LAYOUT_BYTES} 字节）",
+            raw_json.len()
+        )));
+    }
+    let _: serde_json::Value = serde_json::from_str(raw_json)?;
+    Ok(())
 }
 
 /// 将原始音频字节按 `blake3` 内容哈希去重写入 `media/<hash>.<ext>`，并在工程中登记 `MediaAsset`。
