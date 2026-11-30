@@ -1,0 +1,194 @@
+use aurtrack_core::ParameterUnit;
+
+use super::{TestResult, gid};
+use crate::{
+    Node, NodeGroup, PRESET_FX_CHORUS, PRESET_FX_DELAY, PRESET_FX_GAIN, PRESET_FX_LOWPASS,
+    PRESET_FX_REVERB, PRESET_PIANO_TRANSPARENT, PRESET_SAMPLER_BASIC, PRESET_SYNTH_BASIC,
+    PRESET_SYNTH_FM, SocketType, builtin_groups, find_node_type, node_types, validate_group,
+    validate_group_library,
+};
+
+fn assert_control_socket(
+    group: &NodeGroup,
+    id: &str,
+    default: f64,
+    min: f64,
+    max: f64,
+    unit: ParameterUnit,
+) {
+    let Some(sock) = group.interface.inputs.iter().find(|s| s.id == id) else {
+        panic!("预设 `{}` 缺少输入端口 `{id}`", group.id);
+    };
+    assert_eq!(sock.socket_type, SocketType::Control);
+    assert_eq!(sock.default_value, Some(default));
+    assert_eq!(sock.min, Some(min));
+    assert_eq!(sock.max, Some(max));
+    assert_eq!(sock.unit, unit);
+}
+
+#[test]
+fn all_builtin_groups_validate_and_json_round_trip() -> TestResult {
+    let groups = builtin_groups();
+    let expected_ids = [
+        PRESET_SYNTH_BASIC,
+        PRESET_SYNTH_FM,
+        PRESET_PIANO_TRANSPARENT,
+        PRESET_SAMPLER_BASIC,
+        PRESET_FX_LOWPASS,
+        PRESET_FX_DELAY,
+        PRESET_FX_GAIN,
+        PRESET_FX_REVERB,
+        PRESET_FX_CHORUS,
+    ];
+    assert_eq!(groups.len(), expected_ids.len());
+
+    validate_group_library(&groups)?;
+
+    for raw_id in expected_ids {
+        let group_id = gid(raw_id)?;
+        let Some(group) = groups.get(&group_id) else {
+            panic!("缺少内置预设：{raw_id}");
+        };
+
+        // 全部节点都必须存在于公开原语目录中，确保无黑箱节点。
+        for node in group.graph.nodes.values() {
+            assert!(
+                find_node_type(&node.type_id).is_some(),
+                "预设 {raw_id} 使用了未注册节点类型：{}",
+                node.type_id
+            );
+        }
+
+        // 所有内置预设不应包含悬空死节点。
+        let reachable = group.graph.reachable_from_output();
+        assert_eq!(
+            reachable.len(),
+            group.graph.nodes.len(),
+            "预设 {raw_id} 存在不可达节点"
+        );
+
+        // JSON 序列化与反序列化往返完全一致。
+        let json = serde_json::to_string(group)?;
+        let decoded: NodeGroup = serde_json::from_str(&json)?;
+        assert_eq!(*group, decoded);
+        validate_group(&decoded, &groups)?;
+    }
+
+    // 额外校验透明多泛音钢琴包含 8 阶泛音重复区。
+    let Some(piano) = groups.get(&gid(PRESET_PIANO_TRANSPARENT)?) else {
+        panic!("缺少透明钢琴预设");
+    };
+    assert!(piano.is_instrument);
+    let repeat_nodes: Vec<&Node> = piano
+        .graph
+        .nodes
+        .values()
+        .filter(|node| node.type_id == node_types::ZONE_REPEAT_INPUT)
+        .collect();
+    assert_eq!(repeat_nodes.len(), 1);
+    assert_eq!(
+        repeat_nodes[0].repeat_zone.as_ref().map(|z| z.iterations),
+        Some(8)
+    );
+    Ok(())
+}
+
+#[test]
+fn new_m2_presets_have_expected_interfaces_and_transparent_topology() -> TestResult {
+    let groups = builtin_groups();
+
+    // 1. 透明多抽头立体声混响：6 阶 RepeatZone + AudioStereo 携带槽 `accum`。
+    let Some(reverb) = groups.get(&gid(PRESET_FX_REVERB)?) else {
+        panic!("缺少混响预设");
+    };
+    assert!(!reverb.is_instrument);
+    assert_eq!(reverb.interface.inputs.len(), 5);
+    assert_eq!(reverb.interface.outputs.len(), 1);
+    assert_control_socket(
+        reverb,
+        "room_ms",
+        42.0,
+        15.0,
+        120.0,
+        ParameterUnit::Milliseconds,
+    );
+    assert_control_socket(reverb, "decay", 0.58, 0.1, 0.88, ParameterUnit::Generic);
+    assert_control_socket(
+        reverb,
+        "damping",
+        4500.0,
+        600.0,
+        16_000.0,
+        ParameterUnit::Hertz,
+    );
+    assert_control_socket(reverb, "mix", 0.35, 0.0, 1.0, ParameterUnit::Generic);
+
+    let rep_inputs: Vec<&Node> = reverb
+        .graph
+        .nodes
+        .values()
+        .filter(|node| node.type_id == node_types::ZONE_REPEAT_INPUT)
+        .collect();
+    assert_eq!(rep_inputs.len(), 1);
+    let Some(spec) = &rep_inputs[0].repeat_zone else {
+        panic!("混响重复区入口缺少 repeat_zone 配置");
+    };
+    assert_eq!(spec.iterations, 6);
+    assert_eq!(spec.carry_slots.len(), 1);
+    assert_eq!(spec.carry_slots[0].id, "accum");
+    assert_eq!(spec.carry_slots[0].socket_type, SocketType::AudioStereo);
+
+    // 2. 透明立体声合唱：反相双正弦 LFO + 双立体声延迟抽头。
+    let Some(chorus) = groups.get(&gid(PRESET_FX_CHORUS)?) else {
+        panic!("缺少合唱预设");
+    };
+    assert!(!chorus.is_instrument);
+    assert_eq!(chorus.interface.inputs.len(), 4);
+    assert_control_socket(chorus, "rate", 0.8, 0.1, 6.0, ParameterUnit::Hertz);
+    assert_control_socket(
+        chorus,
+        "depth_ms",
+        3.5,
+        0.5,
+        8.0,
+        ParameterUnit::Milliseconds,
+    );
+    assert_control_socket(chorus, "mix", 0.45, 0.0, 1.0, ParameterUnit::Generic);
+    let lfo_count = chorus
+        .graph
+        .nodes
+        .values()
+        .filter(|n| n.type_id == node_types::OSC_SINE)
+        .count();
+    let delay_count = chorus
+        .graph
+        .nodes
+        .values()
+        .filter(|n| n.type_id == node_types::DELAY_STEREO)
+        .count();
+    assert_eq!(lfo_count, 2);
+    assert_eq!(delay_count, 2);
+
+    // 3. 透明双算子 FM 合成器：乐器标记 + 调制比/调制深度/ADSR 接口 + 双正弦算子。
+    let Some(fm) = groups.get(&gid(PRESET_SYNTH_FM)?) else {
+        panic!("缺少 FM 合成器预设");
+    };
+    assert!(fm.is_instrument);
+    assert_eq!(fm.interface.inputs.len(), 7);
+    assert_eq!(fm.interface.inputs[0].id, "note");
+    assert_eq!(fm.interface.inputs[0].socket_type, SocketType::Note);
+    assert_control_socket(fm, "mod_ratio", 2.0, 0.5, 8.0, ParameterUnit::Generic);
+    assert_control_socket(fm, "mod_index", 180.0, 0.0, 800.0, ParameterUnit::Hertz);
+    assert_control_socket(fm, "attack", 0.008, 0.001, 5.0, ParameterUnit::Seconds);
+    assert_control_socket(fm, "decay", 0.28, 0.001, 5.0, ParameterUnit::Seconds);
+    assert_control_socket(fm, "sustain", 0.45, 0.0, 1.0, ParameterUnit::Generic);
+    assert_control_socket(fm, "release", 0.3, 0.001, 5.0, ParameterUnit::Seconds);
+    let osc_count = fm
+        .graph
+        .nodes
+        .values()
+        .filter(|n| n.type_id == node_types::OSC_SINE)
+        .count();
+    assert_eq!(osc_count, 2);
+    Ok(())
+}

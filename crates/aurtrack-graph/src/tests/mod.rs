@@ -1,3 +1,5 @@
+mod presets;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use aurtrack_core::{GroupId, NodeId};
@@ -5,25 +7,23 @@ use schemars::schema_for;
 
 use crate::{
     Connection, GraphError, GroupSocket, MAX_REPEAT_ITERATIONS, Node, NodeGraph, NodeGroup,
-    NodeGroupInterface, NodeTypeInfo, PRESET_FX_DELAY, PRESET_FX_GAIN, PRESET_FX_LOWPASS,
-    PRESET_PIANO_TRANSPARENT, PRESET_SAMPLER_BASIC, PRESET_SYNTH_BASIC, PortRef, RepeatCarrySlot,
-    RepeatZoneSpec, SocketType, all_node_type_infos, all_node_types, builtin_groups,
-    find_node_type, is_socket_compatible, node_types, validate_graph, validate_group,
-    validate_group_library,
+    NodeGroupInterface, NodeTypeInfo, PRESET_FX_GAIN, PortRef, RepeatCarrySlot, RepeatZoneSpec,
+    SocketType, all_node_type_infos, all_node_types, builtin_groups, find_node_type,
+    is_socket_compatible, node_types, validate_graph, validate_group, validate_group_library,
 };
 
-type BoxError = Box<dyn std::error::Error>;
-type TestResult = Result<(), BoxError>;
+pub(super) type BoxError = Box<dyn std::error::Error>;
+pub(super) type TestResult = Result<(), BoxError>;
 
-fn nid(value: &str) -> Result<NodeId, BoxError> {
+pub(super) fn nid(value: &str) -> Result<NodeId, BoxError> {
     Ok(NodeId::new(value)?)
 }
 
-fn gid(value: &str) -> Result<GroupId, BoxError> {
+pub(super) fn gid(value: &str) -> Result<GroupId, BoxError> {
     Ok(GroupId::new(value)?)
 }
 
-fn conn(
+pub(super) fn conn(
     from_node: &str,
     from_port: &str,
     to_node: &str,
@@ -406,69 +406,5 @@ fn repeat_zone_validation_enforces_pairing_bounds_and_causality() -> TestResult 
         validate_graph(&bad_slot, &BTreeMap::new()),
         Err(GraphError::InvalidRepeatZone { .. })
     ));
-    Ok(())
-}
-
-#[test]
-fn all_builtin_groups_validate_and_json_round_trip() -> TestResult {
-    let groups = builtin_groups();
-    let expected_ids = [
-        PRESET_SYNTH_BASIC,
-        PRESET_PIANO_TRANSPARENT,
-        PRESET_SAMPLER_BASIC,
-        PRESET_FX_LOWPASS,
-        PRESET_FX_DELAY,
-        PRESET_FX_GAIN,
-    ];
-    assert_eq!(groups.len(), expected_ids.len());
-
-    validate_group_library(&groups)?;
-
-    for raw_id in expected_ids {
-        let group_id = gid(raw_id)?;
-        let Some(group) = groups.get(&group_id) else {
-            panic!("缺少内置预设：{raw_id}");
-        };
-
-        // 全部节点都必须存在于公开原语目录中，确保无黑箱节点。
-        for node in group.graph.nodes.values() {
-            assert!(
-                find_node_type(&node.type_id).is_some(),
-                "预设 {raw_id} 使用了未注册节点类型：{}",
-                node.type_id
-            );
-        }
-
-        // 所有内置预设不应包含悬空死节点。
-        let reachable = group.graph.reachable_from_output();
-        assert_eq!(
-            reachable.len(),
-            group.graph.nodes.len(),
-            "预设 {raw_id} 存在不可达节点"
-        );
-
-        // JSON 序列化与反序列化往返完全一致。
-        let json = serde_json::to_string(group)?;
-        let decoded: NodeGroup = serde_json::from_str(&json)?;
-        assert_eq!(*group, decoded);
-        validate_group(&decoded, &groups)?;
-    }
-
-    // 额外校验透明多泛音钢琴包含 8 阶泛音重复区。
-    let Some(piano) = groups.get(&gid(PRESET_PIANO_TRANSPARENT)?) else {
-        panic!("缺少透明钢琴预设");
-    };
-    assert!(piano.is_instrument);
-    let repeat_nodes: Vec<&Node> = piano
-        .graph
-        .nodes
-        .values()
-        .filter(|node| node.type_id == node_types::ZONE_REPEAT_INPUT)
-        .collect();
-    assert_eq!(repeat_nodes.len(), 1);
-    assert_eq!(
-        repeat_nodes[0].repeat_zone.as_ref().map(|z| z.iterations),
-        Some(8)
-    );
     Ok(())
 }

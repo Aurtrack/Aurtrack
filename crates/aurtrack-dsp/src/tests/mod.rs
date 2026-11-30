@@ -1,4 +1,5 @@
 mod edge_cases;
+mod presets_extended;
 
 use std::collections::BTreeMap;
 use std::f32::consts::TAU;
