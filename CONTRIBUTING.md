@@ -1,6 +1,6 @@
 # 参与 Aurtrack 开发
 
-感谢关注与贡献。Aurtrack 处于积极架构搭建阶段，接口仍会演进。
+感谢关注与贡献。Aurtrack 处于积极演进阶段，欢迎提交 Bug 报告、功能建议与代码 PR。
 
 ## 许可证
 
@@ -8,8 +8,9 @@
 
 ## 开发环境
 
-- Rust 1.88 或更新（edition 2024）
+- Rust 1.89 或更新（edition 2024）
 - Node.js 24 或更新，pnpm 11 或更新
+- Linux 额外系统依赖：`libasound2-dev`、`libwebkit2gtk-4.1-dev`、`libayatana-appindicator3-dev`、`librsvg2-dev`、`patchelf`
 - 本地初始化：
 
 ```sh
@@ -25,7 +26,12 @@ git config --local commit.template .gitmessage
 ```sh
 node scripts/check-guardrails.mjs
 cargo fmt --all -- --check
+pnpm --dir ui check
+pnpm --dir ui test
+pnpm --dir ui build
 cargo clippy --workspace --all-targets -- -D warnings
+cargo build -p aurtrack-clap-fixture
+cargo build -p aurtrack-host --bin aurtrack-plugin-scanner
 cargo test --workspace
 ```
 
