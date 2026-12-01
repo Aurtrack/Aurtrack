@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 阅读项目文档与架构说明
+    url: https://github.com/Aurtrack/Aurtrack#readme
+    about: 查看核心特性、构建步骤、CLI/MCP 与路线图
+  - name: 贡献指南与提交规范
+    url: https://github.com/Aurtrack/Aurtrack/blob/main/CONTRIBUTING.md
+    about: 了解开发环境、门禁检查与 Conventional Commits 规则

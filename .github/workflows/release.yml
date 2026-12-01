@@ -1,0 +1,171 @@
+name: 跨平台发行打包
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      release_label:
+        description: '手动构建包的版本标识（仅产出构架工件，不创建 Release）'
+        required: false
+        default: 'dev-preview'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: 构建发行包 (${{ matrix.label }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: windows-x86_64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            archive_ext: zip
+          - label: macos-aarch64
+            os: macos-latest
+            target: aarch64-apple-darwin
+            archive_ext: tar.gz
+          - label: macos-x86_64
+            os: macos-latest
+            target: x86_64-apple-darwin
+            archive_ext: tar.gz
+          - label: linux-x86_64
+            os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            archive_ext: tar.gz
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 确定版本标识
+        id: version
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            echo "tag=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=${{ inputs.release_label || 'dev-preview' }}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: 安装 Linux 音频与桌面依赖
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: 构建 Svelte 5 生产前端（内嵌至桌面壳）
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --dir ui build
+
+      - name: 安装 Rust 工具链与目标平台
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.target }}
+
+      - name: 构建桌面端、CLAP 扫描器、CLI 与 MCP（Release）
+        run: |
+          cargo build --release --target ${{ matrix.target }} -p aurtrack-desktop -p aurtrack-cli -p aurtrack-mcp
+          cargo build --release --target ${{ matrix.target }} -p aurtrack-host --bin aurtrack-plugin-scanner
+
+      - name: 打包 Windows 便携归档
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $tag = "${{ steps.version.outputs.tag }}"
+          $target = "${{ matrix.target }}"
+          $bundleName = "aurtrack-$tag-$target"
+          $stage = Join-Path "release-stage" $bundleName
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          $binDir = "target/$target/release"
+          foreach ($bin in @("aurtrack-desktop.exe", "aurtrack-plugin-scanner.exe", "aurtrack.exe", "aurtrack-mcp.exe")) {
+            Copy-Item (Join-Path $binDir $bin) $stage
+          }
+          Copy-Item "LICENSE" $stage
+          Copy-Item "README.md" $stage
+          New-Item -ItemType Directory -Force -Path "release-artifacts" | Out-Null
+          Compress-Archive -Path $stage -DestinationPath "release-artifacts/$bundleName.zip" -Force
+
+      - name: 打包 Unix 便携归档
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          TAG="${{ steps.version.outputs.tag }}"
+          TARGET="${{ matrix.target }}"
+          BUNDLE_NAME="aurtrack-${TAG}-${TARGET}"
+          STAGE="release-stage/${BUNDLE_NAME}"
+          mkdir -p "${STAGE}" release-artifacts
+          BIN_DIR="target/${TARGET}/release"
+          for BIN in aurtrack-desktop aurtrack-plugin-scanner aurtrack aurtrack-mcp; do
+            cp "${BIN_DIR}/${BIN}" "${STAGE}/"
+            chmod +x "${STAGE}/${BIN}"
+          done
+          cp LICENSE README.md "${STAGE}/"
+          tar -C release-stage -czf "release-artifacts/${BUNDLE_NAME}.tar.gz" "${BUNDLE_NAME}"
+
+      - name: 上传平台发行工件
+        uses: actions/upload-artifact@v4
+        with:
+          name: aurtrack-${{ matrix.label }}
+          path: release-artifacts/*
+          if-no-files-found: error
+
+  publish:
+    name: 汇总校验并创建草稿 Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 下载全部平台发行工件
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: 生成 SHA256SUMS 校验清单
+        working-directory: dist
+        run: |
+          sha256sum aurtrack-* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: 创建或更新 GitHub Draft Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${GITHUB_REF#refs/tags/}"
+          PRERELEASE_FLAG=""
+          if [[ "${TAG}" == *-* ]]; then
+            PRERELEASE_FLAG="--prerelease"
+          fi
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" dist/* --clobber
+          else
+            gh release create "${TAG}" dist/* \
+              --draft \
+              ${PRERELEASE_FLAG} \
+              --title "Aurtrack ${TAG}" \
+              --generate-notes
+          fi

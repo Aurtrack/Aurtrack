@@ -1,0 +1,28 @@
+name: 功能建议 (Feature Request)
+description: 提出新节点原语、DAW 编曲功能、插件兼容性或 CLI/MCP 增强建议
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: motivation
+    attributes:
+      label: 使用场景与痛点
+      description: 描述你在编曲、声音设计或自动化工作流中遇到的问题
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 建议方案
+      description: 描述你期望的交互方式、节点结构或命令接口
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: parity
+    attributes:
+      label: 涉及交互平面
+      options:
+        - label: 桌面可视化界面（Tauri + Svelte）
+        - label: 统一命令总线 / CLI / MCP
+        - label: 节点图原语或透明内置预设
