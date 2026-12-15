@@ -15,7 +15,7 @@ use aurtrack_engine::{
     EngineControl, EngineError, EngineRenderer, LoadedMediaBank, PluginFactory, TelemetryFrame,
     create_engine_pair,
 };
-use aurtrack_host::{PluginCapabilities, PluginInfo};
+use aurtrack_host::{ClapGuiRegistry, PluginCapabilities, PluginInfo};
 use aurtrack_io::AudioOutputHandle;
 use aurtrack_media::WaveformPeaks;
 use serde_json::{Value, json};
@@ -25,6 +25,7 @@ use crate::audition::AuditionScheduler;
 use crate::config::{EventBus, RuntimeConfig, RuntimeEvent};
 use crate::engine_sync::{build_output_config, compile_empty_session};
 use crate::plugin::ClapPluginFactory;
+use crate::plugin_feedback::ParamFeedbackTracker;
 use crate::recording_io::RecordingController;
 
 /// Aurtrack v1 统一运行时会话：将纯数据文档、音频引擎、媒体仓库、CLAP 宿主与实时硬件输出装配为一体。
@@ -38,6 +39,8 @@ pub struct RuntimeSession {
     pub(crate) media_bank: LoadedMediaBank,
     pub(crate) waveform_cache: BTreeMap<AssetId, WaveformPeaks>,
     pub(crate) pending_media_bytes: BTreeMap<String, Vec<u8>>,
+    pub(crate) gui_registry: ClapGuiRegistry,
+    pub(crate) param_feedback: ParamFeedbackTracker,
     pub(crate) plugin_factory: Box<dyn PluginFactory>,
     pub(crate) plugin_catalog: BTreeMap<(String, String), PluginInfo>,
     pub(crate) clap_capabilities_cache: BTreeMap<(String, String), PluginCapabilities>,
@@ -76,7 +79,11 @@ impl RuntimeSession {
     /// 若 `config.audio_output_enabled = true` 但无头环境或硬件设备打开失败，
     /// 会记录 `audio_error` 并优雅回退到无头 `EngineRenderer`，保证会话仍可正常启动。
     pub fn new(config: RuntimeConfig) -> Result<Self, RuntimeError> {
-        let plugin_factory: Box<dyn PluginFactory> = Box::new(ClapPluginFactory);
+        let gui_registry = ClapGuiRegistry::new();
+        let plugin_factory: Box<dyn PluginFactory> = Box::new(ClapPluginFactory::new(
+            gui_registry.clone(),
+            config.main_thread_dispatcher.clone(),
+        ));
         let initial_sr = config.default_sample_rate;
         let doc = DocumentSession::new().with_max_history(config.max_history);
         let media_bank = LoadedMediaBank::new(initial_sr);
@@ -123,6 +130,8 @@ impl RuntimeSession {
             media_bank,
             waveform_cache: BTreeMap::new(),
             pending_media_bytes: BTreeMap::new(),
+            gui_registry,
+            param_feedback: ParamFeedbackTracker::default(),
             plugin_factory,
             plugin_catalog: BTreeMap::new(),
             clap_capabilities_cache: BTreeMap::new(),
@@ -209,6 +218,7 @@ impl RuntimeSession {
             self.cached_telemetry.is_playing = self.cached_is_playing;
         }
         self.tick_recording();
+        let _ = self.poll_plugin_param_feedback();
         self.cached_telemetry
     }
 
@@ -391,5 +401,11 @@ impl RuntimeSession {
             .map_err(|_| RuntimeError::InvalidState("引擎控制句柄互斥锁异常中断".to_owned()))?;
         action(&mut guard)?;
         Ok(())
+    }
+}
+
+impl Drop for RuntimeSession {
+    fn drop(&mut self) {
+        self.gui_registry.close_all();
     }
 }

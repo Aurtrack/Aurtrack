@@ -3,6 +3,7 @@
 //!   `aurtrack-doc`（纯数据工程文档）、`aurtrack-media`（编解码与波形缓存）、`aurtrack-io`（硬件输出）与
 //!   `aurtrack-command`（统一命令协议）装配为完整可运行的 `RuntimeSession`
 //! - 统一分发全部文档路由与运行时路由命令，提供桌面实时交互平面（混音预览、实时参数、试听、遥测、波形瓦片）
+//! - 托管活跃 CLAP 插件原生 GUI 注册表、可选 OS 主线程派发器注入与双向参数反馈回流
 //! - 持久化前自动捕获 CLAP 插件规范状态且不污染撤销历史栈
 //!
 //! 禁止：
@@ -18,6 +19,7 @@ mod engine_sync;
 pub mod error;
 mod media;
 pub mod plugin;
+mod plugin_feedback;
 mod realtime;
 mod recording;
 mod recording_commit;
@@ -25,12 +27,15 @@ mod recording_io;
 pub mod session;
 
 #[cfg(test)]
+mod plugin_feedback_tests;
+#[cfg(test)]
 mod recording_capture_tests;
 #[cfg(test)]
 mod recording_tests;
 #[cfg(test)]
 mod tests;
 
+pub use aurtrack_host::{ClapGuiHandle, ClapGuiRegistry, GuiEvent, GuiInfo, MainThreadDispatcher};
 pub use aurtrack_io::{InputDeviceInfo, MidiInputPortInfo};
 pub use config::{RuntimeConfig, RuntimeEvent, WaveformTile};
 pub use error::RuntimeError;

@@ -6,7 +6,9 @@ use aurtrack_core::{
 };
 use aurtrack_doc::{DeviceSlot, MASTER_BUS_ID, Project, TrackKind};
 use aurtrack_engine::create_engine_pair;
-use aurtrack_host::{inspect_plugin_in_process, scan_plugin_isolated_with_config};
+use aurtrack_host::{
+    ClapGuiHandle, ClapGuiRegistry, inspect_plugin_in_process, scan_plugin_isolated_with_config,
+};
 use aurtrack_io::{OutputDeviceInfo, list_output_devices};
 
 use crate::engine_sync::build_output_config;
@@ -74,6 +76,38 @@ impl RuntimeSession {
             return Err(RuntimeError::NotFound(format!("设备槽 `{node_id}` 不存在")));
         }
         self.with_engine_control(|control| control.set_device_param(node_id, param_id, value))
+    }
+
+    /// 返回运行时会话关联的活跃 CLAP 插件 GUI 句柄注册表。
+    pub fn clap_gui_registry(&self) -> ClapGuiRegistry {
+        self.gui_registry.clone()
+    }
+
+    /// 按设备槽位 ID 在当前工程的轨道与总线中查找 `DeviceSlot::ClapPlugin` 并解析其活跃 GUI 句柄。
+    pub fn resolve_clap_gui(&self, slot_id: &NodeId) -> Option<ClapGuiHandle> {
+        let project = self.doc.project()?;
+        let DeviceSlot::ClapPlugin {
+            plugin_path,
+            plugin_id,
+            ..
+        } = find_device_slot(project, slot_id)?
+        else {
+            return None;
+        };
+        self.gui_registry.resolve(slot_id, plugin_path, plugin_id)
+    }
+
+    /// 查询指定 CLAP 设备槽位的 `(has_gui, is_open)` 状态；槽位不存在或尚未加载时返回 `(false, false)`。
+    pub fn clap_slot_gui_state(&self, slot_id: &NodeId) -> (bool, bool) {
+        self.resolve_clap_gui(slot_id)
+            .map_or((false, false), |handle| {
+                (handle.has_gui(), handle.is_open())
+            })
+    }
+
+    /// 幂等关闭注册表中全部仍存活且已打开的 CLAP 插件原生 GUI（供桌面端 `RunEvent::Exit` 于主线程调用）。
+    pub fn close_all_plugin_guis(&self) {
+        self.gui_registry.close_all();
     }
 
     /// 桌面实时交互：钢琴窗点按或键盘弹奏时即时触发/释放单个试听音符。
@@ -255,7 +289,10 @@ fn predict_device_sample_rate(device_name: Option<&str>, fallback: SampleRate) -
         .unwrap_or(fallback)
 }
 
-fn find_device_slot<'a>(project: &'a Project, node_id: &NodeId) -> Option<&'a DeviceSlot> {
+pub(crate) fn find_device_slot<'a>(
+    project: &'a Project,
+    node_id: &NodeId,
+) -> Option<&'a DeviceSlot> {
     project
         .tracks
         .iter()

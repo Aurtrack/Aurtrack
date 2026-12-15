@@ -1,8 +1,8 @@
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 
 use aurtrack_command::DEFAULT_MAX_HISTORY;
 use aurtrack_core::{AssetId, Frame, SampleRate, Tick};
-use aurtrack_host::ScannerConfig;
+use aurtrack_host::{MainThreadDispatcher, ScannerConfig};
 use serde::Serialize;
 
 /// 运行时会话启动配置。
@@ -19,6 +19,8 @@ pub struct RuntimeConfig {
     pub max_history: usize,
     /// CLAP 插件隔离扫描子进程配置。
     pub scanner_config: ScannerConfig,
+    /// 可选宿主 OS UI 主线程派发器；`Some` 时将 CLAP 插件主线程调用与原生 GUI 绑定至该线程。
+    pub main_thread_dispatcher: Option<Arc<dyn MainThreadDispatcher>>,
 }
 
 impl Default for RuntimeConfig {
@@ -29,6 +31,7 @@ impl Default for RuntimeConfig {
             default_sample_rate: SampleRate::DEFAULT,
             max_history: DEFAULT_MAX_HISTORY,
             scanner_config: ScannerConfig::default(),
+            main_thread_dispatcher: None,
         }
     }
 }
@@ -66,6 +69,15 @@ impl RuntimeConfig {
     #[must_use]
     pub fn with_scanner_config(mut self, scanner_config: ScannerConfig) -> Self {
         self.scanner_config = scanner_config;
+        self
+    }
+
+    #[must_use]
+    pub fn with_main_thread_dispatcher(
+        mut self,
+        dispatcher: Arc<dyn MainThreadDispatcher>,
+    ) -> Self {
+        self.main_thread_dispatcher = Some(dispatcher);
         self
     }
 }

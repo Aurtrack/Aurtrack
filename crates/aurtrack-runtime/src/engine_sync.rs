@@ -233,6 +233,8 @@ impl RuntimeSession {
     }
 
     fn reset_transport_to_origin(&mut self) {
+        self.gui_registry.close_all();
+        self.param_feedback.clear();
         self.cancel_recording_and_disarm();
         self.audition_scheduler.cancel_all();
         let mut before_frame = 0_i64;

@@ -1,13 +1,16 @@
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use aurtrack_core::{
-    BlockProcessor, CoreError, DEFAULT_BLOCK_SIZE, EventBuffer, Frame, ParamEvent,
+    BlockProcessor, CoreError, DEFAULT_BLOCK_SIZE, EventBuffer, Frame, NodeId, ParamEvent,
     ParameterDescriptor, ProcessContext, SampleRate, StereoBlock, Tempo, safe_clamp_f64,
 };
 use aurtrack_doc::{DeviceSlot, Project};
 use aurtrack_engine::PluginFactory;
 use aurtrack_graph::{NodeGroup, SocketType};
-use aurtrack_host::{ClapPluginConfig, ClapPluginProcessor, decode_state};
+use aurtrack_host::{
+    ClapGuiRegistry, ClapPluginConfig, ClapPluginProcessor, MainThreadDispatcher, decode_state,
+};
 
 use crate::RuntimeError;
 
@@ -15,8 +18,53 @@ use crate::RuntimeError;
 const STATE_CAPTURE_PARAM_CHUNK: usize = 256;
 
 /// 将 `aurtrack-host` 注入 `aurtrack-engine` 的真实 CLAP 插件工厂（组合根）。
-#[derive(Debug, Default, Clone, Copy)]
-pub struct ClapPluginFactory;
+#[derive(Debug, Default, Clone)]
+pub struct ClapPluginFactory {
+    gui_registry: ClapGuiRegistry,
+    dispatcher: Option<Arc<dyn MainThreadDispatcher>>,
+}
+
+impl ClapPluginFactory {
+    /// 使用指定的活跃 GUI 注册表与可选宿主 OS 主线程派发器构造 CLAP 插件工厂。
+    pub fn new(
+        gui_registry: ClapGuiRegistry,
+        dispatcher: Option<Arc<dyn MainThreadDispatcher>>,
+    ) -> Self {
+        Self {
+            gui_registry,
+            dispatcher,
+        }
+    }
+
+    /// 返回工厂关联的活跃 CLAP 插件 GUI 注册表。
+    pub fn gui_registry(&self) -> ClapGuiRegistry {
+        self.gui_registry.clone()
+    }
+
+    fn load_processor(
+        &self,
+        path: &str,
+        plugin_id: &str,
+        state_base64: Option<&str>,
+        sample_rate: SampleRate,
+        max_block_frames: usize,
+    ) -> Result<ClapPluginProcessor, CoreError> {
+        let mut config = ClapPluginConfig::new(path, plugin_id)
+            .with_sample_rate(sample_rate)
+            .with_max_block_frames(max_block_frames);
+        if let Some(dispatcher) = self.dispatcher.as_ref() {
+            config = config.with_main_thread_dispatcher(Arc::clone(dispatcher));
+        }
+        if let Some(encoded) = state_base64
+            && !encoded.trim().is_empty()
+        {
+            let initial_bytes = decode_state(encoded).map_err(CoreError::from)?;
+            config = config.with_initial_state(initial_bytes);
+        }
+
+        ClapPluginProcessor::load(config).map_err(CoreError::from)
+    }
+}
 
 impl PluginFactory for ClapPluginFactory {
     fn load_clap(
@@ -27,17 +75,24 @@ impl PluginFactory for ClapPluginFactory {
         sample_rate: SampleRate,
         max_block_frames: usize,
     ) -> Result<Box<dyn BlockProcessor>, CoreError> {
-        let mut config = ClapPluginConfig::new(path, plugin_id)
-            .with_sample_rate(sample_rate)
-            .with_max_block_frames(max_block_frames);
-        if let Some(encoded) = state_base64
-            && !encoded.trim().is_empty()
-        {
-            let initial_bytes = decode_state(encoded).map_err(CoreError::from)?;
-            config = config.with_initial_state(initial_bytes);
-        }
+        let processor =
+            self.load_processor(path, plugin_id, state_base64, sample_rate, max_block_frames)?;
+        Ok(Box::new(processor))
+    }
 
-        let processor = ClapPluginProcessor::load(config).map_err(CoreError::from)?;
+    fn load_clap_for_slot(
+        &self,
+        slot_id: &NodeId,
+        path: &str,
+        plugin_id: &str,
+        state_base64: Option<&str>,
+        sample_rate: SampleRate,
+        max_block_frames: usize,
+    ) -> Result<Box<dyn BlockProcessor>, CoreError> {
+        let processor =
+            self.load_processor(path, plugin_id, state_base64, sample_rate, max_block_frames)?;
+        self.gui_registry
+            .register(slot_id.clone(), path, plugin_id, &processor.gui_handle());
         Ok(Box::new(processor))
     }
 }
