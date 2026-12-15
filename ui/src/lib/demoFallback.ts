@@ -5,11 +5,14 @@ import type {
   AudioDeviceDto,
   DesktopBootstrapDto,
   DeviceParamDto,
+  InputDeviceDto,
+  MidiInputPortDto,
   NodeGroupDetailDto,
   NodeTypeInfoDto,
   PluginScanResultDto,
   PortSpecDto,
   PresetSummaryDto,
+  RecordingStatusDto,
   WaveformTileDto,
 } from './bindings';
 
@@ -269,6 +272,51 @@ export function createDemoWaveformTile(
 
 export function createDemoDevices(): AudioDeviceDto[] {
   return [{ name: 'Browser Preview (Silent)', is_default: true, channels: 2, sample_rate: 48_000 }];
+}
+
+export function createDemoInputDevices(): InputDeviceDto[] {
+  return [
+    {
+      name: 'Browser Preview Mic (Silent)',
+      is_default: true,
+      default_sample_rate: 48_000,
+      default_channels: 2,
+    },
+  ];
+}
+
+export function createDemoMidiInputs(): MidiInputPortDto[] {
+  return [];
+}
+
+/** 构造默认的空闲录音状态快照（节拍器关闭，默认增益 0.35）。 */
+export function createDefaultRecordingStatus(): RecordingStatusDto {
+  return {
+    phase: 'idle',
+    track_id: null,
+    count_in_remaining_beats: 0,
+    elapsed_frames: 0,
+    metronome_enabled: false,
+    metronome_gain: 0.35,
+    selected_input_device: null,
+    selected_midi_port: null,
+    armed_track_id: null,
+    input_peak_left: 0,
+    input_peak_right: 0,
+  };
+}
+
+let demoRecordingStatus: RecordingStatusDto = createDefaultRecordingStatus();
+
+export function getDemoRecordingStatus(): RecordingStatusDto {
+  return { ...demoRecordingStatus };
+}
+
+export function patchDemoRecordingStatus(
+  patch: Partial<RecordingStatusDto>,
+): RecordingStatusDto {
+  demoRecordingStatus = { ...demoRecordingStatus, ...patch };
+  return { ...demoRecordingStatus };
 }
 
 export function createDemoPluginScan(): PluginScanResultDto {

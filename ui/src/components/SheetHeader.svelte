@@ -4,11 +4,13 @@
   import { formatCompactBbt } from '../lib/math/timelineMath';
   import { daw } from '../lib/stores/daw.svelte';
   import { layout, WORKSPACES } from '../lib/stores/layout.svelte';
+  import { recording } from '../lib/stores/recording.svelte';
   import { telemetry } from '../lib/stores/telemetry.svelte';
   import MenuBar from './MenuBar.svelte';
 
   const project = $derived(daw.project);
   const history = $derived(daw.bootstrap?.history ?? null);
+  const recPhase = $derived(recording.phase);
   const bbtText = $derived(
     formatCompactBbt(
       telemetry.transportTick,
@@ -43,18 +45,30 @@
         type="button"
         class="icon-btn"
         title={daw.t('transport.rewind')}
-        onclick={() => void daw.stop(true)}
+        onclick={() => void daw.stop(true).finally(() => void recording.refreshStatus())}
       >
         ⏮
       </button>
       <button
         type="button"
         class="icon-btn"
-        class:primary={telemetry.isPlaying}
-        title={telemetry.isPlaying ? daw.t('transport.stop') : daw.t('transport.play')}
-        onclick={() => void daw.togglePlayback()}
+        class:primary={telemetry.isPlaying || recording.isActive}
+        title={telemetry.isPlaying || recording.isActive ? daw.t('transport.stop') : daw.t('transport.play')}
+        onclick={() => void (recording.isActive ? recording.toggleRecord() : daw.togglePlayback())}
       >
-        {telemetry.isPlaying ? '■' : '▶'}
+        {telemetry.isPlaying || recording.isActive ? '■' : '▶'}
+      </button>
+      <button
+        type="button"
+        class="mini-pill rec-pill"
+        class:is-recording={recPhase === 'recording'}
+        class:is-countin={recPhase === 'counting_in'}
+        disabled={recording.busy}
+        aria-pressed={recording.isActive}
+        title={recording.isActive ? daw.t('recording.stop') : daw.t('recording.start')}
+        onclick={() => void recording.toggleRecord()}
+      >
+        {recPhase === 'counting_in' ? `● ${Math.max(1, recording.countInBeats)}` : '● REC'}
       </button>
       <span class="bbt-readout mono" title={project?.name ?? ''}>{bbtText}</span>
       <button
@@ -65,6 +79,16 @@
         onclick={() => void daw.toggleLoop()}
       >
         LOOP
+      </button>
+      <button
+        type="button"
+        class="mini-pill"
+        class:active={recording.status.metronome_enabled}
+        aria-pressed={recording.status.metronome_enabled}
+        title={daw.t('metronome.label')}
+        onclick={() => void recording.setMetronome(!recording.status.metronome_enabled)}
+      >
+        {daw.t('metronome.short')}
       </button>
     </div>
 
@@ -154,6 +178,38 @@
     padding: 0 6px;
     font-size: 9px;
     letter-spacing: 0.05em;
+  }
+
+  .rec-pill {
+    color: var(--danger);
+    border-color: rgba(220, 38, 38, 0.55);
+    background: var(--danger-tint);
+    font-weight: 700;
+  }
+
+  .rec-pill:hover:not(:disabled) {
+    background: rgba(220, 38, 38, 0.2);
+    border-color: var(--danger);
+    color: #b91c1c;
+  }
+
+  .rec-pill.is-countin {
+    background: var(--solo-tint);
+    border-color: var(--solo);
+    color: #b45309;
+    animation: header-rec-pulse 0.7s ease-in-out infinite;
+  }
+
+  .rec-pill.is-recording {
+    background: var(--danger);
+    border-color: #b91c1c;
+    color: #ffffff;
+    animation: header-rec-pulse 0.9s ease-in-out infinite;
+  }
+
+  @keyframes header-rec-pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.65; }
   }
 
   .bbt-readout {

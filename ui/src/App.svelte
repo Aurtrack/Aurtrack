@@ -9,6 +9,24 @@
   import { attachGlobalShortcuts } from './lib/shortcuts';
   import { daw } from './lib/stores/daw.svelte';
   import { layout } from './lib/stores/layout.svelte';
+  import { recording } from './lib/stores/recording.svelte';
+  import { telemetry, type RecordingPhase } from './lib/stores/telemetry.svelte';
+
+  let prevRecordingPhase: RecordingPhase = 'idle';
+
+  $effect(() => {
+    if (daw.bootstrap) {
+      void recording.refreshStatus();
+    }
+  });
+
+  $effect(() => {
+    const phase = telemetry.recordingPhase;
+    if (prevRecordingPhase !== 'idle' && phase === 'idle') {
+      recording.handleTelemetryIdle();
+    }
+    prevRecordingPhase = phase;
+  });
 
   onMount(() => {
     let unlistenEvents: (() => void) | null = null;
@@ -20,7 +38,7 @@
       isKeyboardPianoEnabled: () => daw.keyboardPianoEnabled,
       getPianoOctave: () => daw.pianoOctave,
       setPianoOctave: (oct) => daw.setPianoOctave(oct),
-      togglePlayback: () => daw.togglePlayback(),
+      togglePlayback: () => (recording.isActive ? recording.toggleRecord() : daw.togglePlayback()),
       undo: () => daw.undo(),
       redo: () => daw.redo(),
       saveProject: () => daw.saveProject(false),

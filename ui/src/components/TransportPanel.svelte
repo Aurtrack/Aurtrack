@@ -1,6 +1,7 @@
 <script lang="ts">
   // [06] 走带面板：大号播放/停止/复位按钮、全宽可拖拽进度条、Blender 风格数值参数网格、音频设备与 WAV 导出。
 
+  import { onMount } from 'svelte';
   import {
     formatCompactBbt,
     formatTimecode,
@@ -8,9 +9,15 @@
     ticksPerBar,
   } from '../lib/math/timelineMath';
   import { daw } from '../lib/stores/daw.svelte';
+  import { recording } from '../lib/stores/recording.svelte';
   import { telemetry } from '../lib/stores/telemetry.svelte';
   import NumberField from './NumberField.svelte';
   import ProgressScrubber from './ProgressScrubber.svelte';
+  import RecordingControls from './RecordingControls.svelte';
+
+  onMount(() => {
+    void recording.refreshStatus();
+  });
 
   const project = $derived(daw.project);
   const barTicks = $derived(
@@ -107,15 +114,15 @@
       <button
         type="button"
         class="stop-btn"
-        class:primary={telemetry.isPlaying}
-        onclick={() => void daw.stop(false)}
+        class:primary={telemetry.isPlaying || recording.isActive}
+        onclick={() => void (recording.isActive ? recording.toggleRecord() : daw.stop(false))}
       >
         ■ {daw.t('transport.stop')}
       </button>
       <button
         type="button"
         title={daw.t('transport.rewind')}
-        onclick={() => void daw.stop(true)}
+        onclick={() => void daw.stop(true).finally(() => void recording.refreshStatus())}
       >
         ⏮
       </button>
@@ -128,6 +135,8 @@
         <span class="clock">{currentClock} / {endClock}</span>
       </div>
     </div>
+
+    <RecordingControls />
 
     <div class="param-grid">
       <div class="field">

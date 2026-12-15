@@ -2,6 +2,14 @@
 
 import type { TelemetryEvent, TransportChangedEvent } from '../bindings';
 
+export type RecordingPhase = 'idle' | 'counting_in' | 'recording';
+
+/** 将后端推送的录音阶段字符串归一化为受支持的联合类型。 */
+export function normalizeRecordingPhase(phase: string): RecordingPhase {
+  if (phase === 'counting_in' || phase === 'recording') return phase;
+  return 'idle';
+}
+
 export interface StereoPeakHold {
   left: number;
   right: number;
@@ -48,6 +56,10 @@ class TelemetryStore {
   });
   trackPeaks = $state<[number, number][]>([]);
   trackHolds = $state<StereoPeakHold[]>([]);
+  recordingPhase = $state<RecordingPhase>('idle');
+  countInRemainingBeats = $state(0);
+  inputPeakLeft = $state(0);
+  inputPeakRight = $state(0);
 
   // 防止旧的 60Hz 遥测帧在拖拽定位刚下发时把播放头拉回旧位置。
   private scrubGuardUntil = 0;
@@ -92,6 +104,13 @@ class TelemetryStore {
     }
     this.trackPeaks = nextPeaks;
     this.trackHolds = nextHolds;
+
+    this.recordingPhase = normalizeRecordingPhase(event.recording_phase);
+    this.countInRemainingBeats = Number.isFinite(event.count_in_remaining_beats)
+      ? Math.max(0, Math.round(event.count_in_remaining_beats))
+      : 0;
+    this.inputPeakLeft = sanitizeLevel(event.input_peak_left);
+    this.inputPeakRight = sanitizeLevel(event.input_peak_right);
   }
 
   /** 消费来自后端的走带状态变化事件（播放、停止、定位）。 */
@@ -111,11 +130,16 @@ class TelemetryStore {
 
   /** 将线性峰值转换为 0..100 的对数表头显示百分比（-60 dB .. +0 dB）。 */
   static meterPercent(linear: number): number {
-    if (!Number.isFinite(linear) || linear <= 0.001) return 0;
-    const db = 20 * Math.log10(linear);
-    const normalized = (db + 60) / 60;
-    return Math.max(0, Math.min(1, normalized)) * 100;
+    return meterPercent(linear);
   }
+}
+
+/** 将线性峰值转换为 0..100 的对数表头显示百分比（-60 dB .. +0 dB）。 */
+export function meterPercent(linear: number): number {
+  if (!Number.isFinite(linear) || linear <= 0.001) return 0;
+  const db = 20 * Math.log10(linear);
+  const normalized = (db + 60) / 60;
+  return Math.max(0, Math.min(1, normalized)) * 100;
 }
 
 export const telemetry = new TelemetryStore();

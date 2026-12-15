@@ -4,7 +4,8 @@
   import type { TrackDto } from '../lib/bindings';
   import { daw } from '../lib/stores/daw.svelte';
   import { isMidiTrack } from '../lib/stores/dawHelpers';
-  import { telemetry } from '../lib/stores/telemetry.svelte';
+  import { recording } from '../lib/stores/recording.svelte';
+  import { meterPercent, telemetry } from '../lib/stores/telemetry.svelte';
 
   let editingTrackId = $state<string | null>(null);
   let nameDraft = $state('');
@@ -25,10 +26,7 @@
   }
 
   function meterWidth(level: number): string {
-    if (!Number.isFinite(level) || level <= 0.001) return '0%';
-    const db = 20 * Math.log10(level);
-    const pct = Math.max(0, Math.min(100, ((db + 60) / 60) * 100));
-    return `${pct.toFixed(1)}%`;
+    return `${meterPercent(level).toFixed(1)}%`;
   }
 </script>
 
@@ -59,11 +57,14 @@
 
     {#each tracks as track, idx (track.id)}
       {@const selected = daw.selectedTrackId === track.id}
+      {@const armed = recording.status.armed_track_id === track.id}
+      {@const inputPeak = armed ? Math.max(telemetry.inputPeakLeft, telemetry.inputPeakRight) : 0}
       {@const midi = isMidiTrack(track)}
       {@const peak = telemetry.trackHolds[idx]}
       <div
         class="track-card"
         class:selected
+        class:armed
         class:midi-accent={midi}
         class:audio-accent={!midi}
         role="button"
@@ -146,6 +147,19 @@
             >
               S
             </button>
+            <button
+              type="button"
+              class="ms-btn"
+              class:is-arm={armed}
+              aria-pressed={armed}
+              title={armed ? daw.t('tracks.disarm') : daw.t('tracks.arm')}
+              onclick={(e) => {
+                e.stopPropagation();
+                void recording.toggleArmTrack(track.id);
+              }}
+            >
+              R
+            </button>
             <span class="meta mono">
               {daw.t('tracks.clipsCount', { count: track.clips.length })} ·
               {daw.t('tracks.devicesCount', { count: track.devices.length })}
@@ -169,6 +183,11 @@
             </div>
           </div>
         </div>
+        {#if armed && inputPeak > 0.002}
+          <div class="arm-input-hairline" aria-hidden="true">
+            <div class="arm-input-fill" style:width={meterWidth(inputPeak)}></div>
+          </div>
+        {/if}
       </div>
     {/each}
   </div>
@@ -216,6 +235,7 @@
   }
 
   .track-card {
+    position: relative;
     padding: 7px 10px;
     border-bottom: 1px solid var(--line);
     border-left: 3px solid transparent;
@@ -245,6 +265,10 @@
 
   .track-card.selected.audio-accent {
     border-left-color: var(--audio-accent);
+  }
+
+  .track-card.armed {
+    border-left-color: #dc2626;
   }
 
   .top-row,
@@ -321,6 +345,36 @@
     background: var(--solo-tint);
     border-color: var(--solo);
     color: var(--solo);
+  }
+
+  .ms-btn.is-arm {
+    background: #dc2626;
+    border-color: #b91c1c;
+    color: #ffffff;
+    box-shadow: 0 0 6px rgba(220, 38, 38, 0.48);
+  }
+
+  .ms-btn.is-arm:hover:not(:disabled) {
+    background: #b91c1c;
+    border-color: #991b1b;
+    color: #ffffff;
+  }
+
+  .arm-input-hairline {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 3px;
+    background: rgba(220, 38, 38, 0.14);
+    pointer-events: none;
+    overflow: hidden;
+  }
+
+  .arm-input-fill {
+    height: 100%;
+    background: #dc2626;
+    transition: width 30ms linear;
   }
 
   .meta {

@@ -6,10 +6,13 @@ import {
   type AudioDeviceDto,
   type DesktopBootstrapDto,
   type DeviceParamDto,
+  type InputDeviceDto,
+  type MidiInputPortDto,
   type NodeGroupDetailDto,
   type NodeTypeInfoDto,
   type PluginScanResultDto,
   type ProjectChangedEvent,
+  type RecordingStatusDto,
   type Result,
   type TelemetryEvent,
   type TransportChangedEvent,
@@ -19,10 +22,14 @@ import {
   createDemoBootstrap,
   createDemoDevices,
   createDemoGroupGraph,
+  createDemoInputDevices,
+  createDemoMidiInputs,
   createDemoNodeCatalog,
   createDemoParams,
   createDemoPluginScan,
   createDemoWaveformTile,
+  getDemoRecordingStatus,
+  patchDemoRecordingStatus,
 } from './demoFallback';
 
 /** 统一命令返回信封（与 aurtrack-command 的 CommandResponse / ErrorResponse 对齐）。 */
@@ -225,6 +232,48 @@ export const dawApi = {
       return deviceName ?? 'Browser Preview (Silent)';
     }
     return unwrapResult(await commands.selectAudioDevice(deviceName));
+  },
+
+  async listAudioInputDevices(): Promise<InputDeviceDto[]> {
+    if (!isTauriRuntime()) {
+      return createDemoInputDevices();
+    }
+    return unwrapResult(await commands.listAudioInputDevices());
+  },
+
+  async selectAudioInputDevice(deviceName: string | null): Promise<RecordingStatusDto> {
+    if (!isTauriRuntime()) {
+      return patchDemoRecordingStatus({ selected_input_device: deviceName });
+    }
+    return unwrapResult(await commands.selectAudioInputDevice(deviceName));
+  },
+
+  async listMidiInputs(): Promise<MidiInputPortDto[]> {
+    if (!isTauriRuntime()) {
+      return createDemoMidiInputs();
+    }
+    return unwrapResult(await commands.listMidiInputs());
+  },
+
+  async selectMidiInput(portName: string | null): Promise<RecordingStatusDto> {
+    if (!isTauriRuntime()) {
+      return patchDemoRecordingStatus({ selected_midi_port: portName });
+    }
+    return unwrapResult(await commands.selectMidiInput(portName));
+  },
+
+  async setArmedTrack(trackId: string | null): Promise<RecordingStatusDto> {
+    if (!isTauriRuntime()) {
+      return patchDemoRecordingStatus({ armed_track_id: trackId });
+    }
+    return unwrapResult(await commands.setArmedTrack(trackId));
+  },
+
+  async getRecordingStatus(): Promise<RecordingStatusDto> {
+    if (!isTauriRuntime()) {
+      return getDemoRecordingStatus();
+    }
+    return unwrapResult(await commands.getRecordingStatus());
   },
 
   async scanPlugins(searchPaths: string[]): Promise<PluginScanResultDto> {
