@@ -49,6 +49,33 @@ pub struct TransportAuditionArgs {
     pub duration_ticks: Option<Tick>,
 }
 
+/// `transport.metronome_set` 参数（运行时路由）：局部更新节拍器开关状态与输出增益。
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TransportMetronomeSetArgs {
+    /// 可选是否启用节拍器；缺省保持当前开关状态不变。
+    #[serde(default)]
+    pub enabled: Option<bool>,
+    /// 可选节拍器输出增益；缺省保持当前增益不变。
+    #[serde(default)]
+    pub gain: Option<f32>,
+}
+
+/// `record.start` 参数（运行时路由）：在指定轨道启动录音并可选配置预备拍与输入设备。
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RecordStartArgs {
+    /// 目标录音轨道 ID。
+    pub track_id: TrackId,
+    /// 可选预备拍小节数（`0..=4`）；缺省为 `0`（不播放预备拍）。
+    #[serde(default)]
+    #[schemars(range(min = 0, max = 4))]
+    pub count_in_bars: Option<u32>,
+    /// 可选输入设备名称或标识；缺省使用系统默认输入设备。
+    #[serde(default)]
+    pub input_device: Option<String>,
+}
+
 /// `render.wav` 参数（运行时路由）：离线渲染立体声 WAV 并可选附带客观音频分析报告。
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]

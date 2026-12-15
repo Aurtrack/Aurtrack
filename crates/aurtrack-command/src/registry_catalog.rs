@@ -7,10 +7,11 @@ use crate::args::{
     BusCreateArgs, BusDeleteArgs, BusUpdateArgs, ClipCreateArgs, ClipDeleteArgs, ClipUpdateArgs,
     EmptyArgs, MediaImportArgs, NoteAddArgs, NoteDeleteArgs, NoteUpdateArgs, PluginInspectArgs,
     PluginScanArgs, ProjectCreateArgs, ProjectExportArchiveArgs, ProjectImportArchiveArgs,
-    ProjectOpenArgs, ProjectQueryArgs, ProjectSaveArgs, ProjectUpdateArgs, RenderWavArgs,
-    SystemDescribeArgs, SystemNodeTypesArgs, TrackCreateArgs, TrackDeleteArgs, TrackSendSetArgs,
-    TrackUpdateArgs, TransactionBatchArgs, TransportAuditionArgs, TransportPlayArgs,
-    TransportSeekArgs, TransportStateArgs, TransportStopArgs,
+    ProjectOpenArgs, ProjectQueryArgs, ProjectSaveArgs, ProjectUpdateArgs, RecordStartArgs,
+    RenderWavArgs, SystemDescribeArgs, SystemNodeTypesArgs, TrackCreateArgs, TrackDeleteArgs,
+    TrackSendSetArgs, TrackUpdateArgs, TransactionBatchArgs, TransportAuditionArgs,
+    TransportMetronomeSetArgs, TransportPlayArgs, TransportSeekArgs, TransportStateArgs,
+    TransportStopArgs,
 };
 use crate::protocol::{CommandRoute as Route, CommandSpec, UndoPolicy as Undo};
 use crate::registry::cmd_ids;
@@ -301,6 +302,38 @@ const CORE_TAIL_COMMANDS: &[CommandSpec] = &[
         Undo::None,
         TransportAuditionArgs,
         "在指定 MIDI 轨道上即时试听单个音符（运行时路由）"
+    ),
+    entry!(
+        cmd_ids::TRANSPORT_METRONOME_SET,
+        "aurtrack_transport_metronome_set",
+        Route::Runtime,
+        Undo::None,
+        TransportMetronomeSetArgs,
+        "设置实时节拍器开关状态或输出增益（运行时路由）"
+    ),
+    entry!(
+        cmd_ids::RECORD_START,
+        "aurtrack_record_start",
+        Route::Runtime,
+        Undo::None,
+        RecordStartArgs,
+        "在指定轨道启动录音并可选设置预备拍与输入设备（运行时路由）"
+    ),
+    entry!(
+        cmd_ids::RECORD_STOP,
+        "aurtrack_record_stop",
+        Route::Runtime,
+        Undo::None,
+        EmptyArgs,
+        "停止当前实时录音（运行时路由）"
+    ),
+    entry!(
+        cmd_ids::RECORD_STATE,
+        "aurtrack_record_state",
+        Route::Runtime,
+        Undo::None,
+        EmptyArgs,
+        "读取当前录音状态与目标轨道信息（运行时路由）"
     ),
     entry!(
         cmd_ids::RENDER_WAV,

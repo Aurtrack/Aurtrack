@@ -75,6 +75,11 @@ pub mod cmd_ids {
     pub const TRANSPORT_SEEK: &str = "transport.seek";
     pub const TRANSPORT_STATE: &str = "transport.state";
     pub const TRANSPORT_AUDITION: &str = "transport.audition";
+    pub const TRANSPORT_METRONOME_SET: &str = "transport.metronome_set";
+
+    pub const RECORD_START: &str = "record.start";
+    pub const RECORD_STOP: &str = "record.stop";
+    pub const RECORD_STATE: &str = "record.state";
 
     pub const RENDER_WAV: &str = "render.wav";
     pub const MEDIA_IMPORT: &str = "media.import";

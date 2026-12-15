@@ -1,9 +1,10 @@
 use std::collections::BTreeSet;
 use std::fmt::Debug;
 
+use aurtrack_command::args::{EmptyArgs, RecordStartArgs, TransportMetronomeSetArgs};
 use aurtrack_command::{
-    CommandError, CommandRequest, CommandResponse, CommandRoute, DocumentSession, cmd_ids,
-    find_by_mcp_name, find_command, registry,
+    CommandError, CommandRequest, CommandResponse, CommandRoute, DocumentSession, UndoPolicy,
+    cmd_ids, find_by_mcp_name, find_command, registry,
 };
 use aurtrack_core::{GroupId, NodeId, TrackId};
 use aurtrack_doc::DeviceSlot;
@@ -95,7 +96,7 @@ fn registry_ids_and_mcp_names_are_unique_bijection_with_object_schemas() {
         );
     }
 
-    assert!(doc_count >= 30 && runtime_count >= 9);
+    assert!(doc_count >= 30 && runtime_count >= 13);
 
     // 显式校验带下划线命令的精确双向查表，拒绝脆弱的 replace('_', ".") 猜想。
     for (id, mcp) in [
@@ -117,6 +118,98 @@ fn registry_ids_and_mcp_names_are_unique_bijection_with_object_schemas() {
     assert!(find_command("device.add.group").is_none());
     assert!(find_command("project.export.archive").is_none());
     assert!(find_by_mcp_name("device_add_group").is_none());
+}
+
+#[test]
+fn metronome_and_record_commands_registered_as_runtime_with_object_schemas() {
+    let expected = [
+        (
+            cmd_ids::TRANSPORT_METRONOME_SET,
+            "transport.metronome_set",
+            "aurtrack_transport_metronome_set",
+        ),
+        (
+            cmd_ids::RECORD_START,
+            "record.start",
+            "aurtrack_record_start",
+        ),
+        (cmd_ids::RECORD_STOP, "record.stop", "aurtrack_record_stop"),
+        (
+            cmd_ids::RECORD_STATE,
+            "record.state",
+            "aurtrack_record_state",
+        ),
+    ];
+    let mut session = new_project_session();
+
+    for (const_id, raw_id, mcp) in expected {
+        assert_eq!(const_id, raw_id);
+        let Some(spec) = find_command(raw_id) else {
+            panic!("缺少运行时命令：{raw_id}");
+        };
+        assert_eq!(spec.mcp_name, mcp);
+        assert_eq!(spec.route, CommandRoute::Runtime);
+        assert_eq!(spec.undo, UndoPolicy::None);
+        assert_ne!(spec.summary, "");
+        assert_eq!(find_by_mcp_name(mcp).map(|item| item.id), Some(raw_id));
+
+        let schema = must_ok(serde_json::to_value(spec.args_schema()));
+        assert_eq!(schema.get("type").and_then(Value::as_str), Some("object"));
+        assert_eq!(
+            schema.get("additionalProperties"),
+            Some(&Value::Bool(false))
+        );
+        assert_eq!(
+            exec_err(&mut session, raw_id, json!({})).code(),
+            "validation_failed"
+        );
+    }
+
+    assert!(find_command("transport.metronome.set").is_none());
+    assert!(find_by_mcp_name("transport_metronome_set").is_none());
+
+    let metro: TransportMetronomeSetArgs = must_ok(serde_json::from_value(json!({})));
+    assert_eq!(metro.enabled, None);
+    assert_eq!(metro.gain, None);
+    let _ = must_err(serde_json::from_value::<TransportMetronomeSetArgs>(json!({
+        "unknown": true
+    })));
+
+    let rec: RecordStartArgs = must_ok(serde_json::from_value(json!({ "track_id": "trk-1" })));
+    assert_eq!(rec.track_id.as_str(), "trk-1");
+    assert_eq!(rec.count_in_bars, None);
+    assert_eq!(rec.input_device, None);
+    let _ = must_err(serde_json::from_value::<RecordStartArgs>(json!({
+        "track_id": "trk-1",
+        "extra": 1
+    })));
+    let _ = must_ok(serde_json::from_value::<EmptyArgs>(json!({})));
+    let _ = must_err(serde_json::from_value::<EmptyArgs>(json!({ "extra": 1 })));
+
+    let Some(metro_spec) = find_command(cmd_ids::TRANSPORT_METRONOME_SET) else {
+        panic!("缺少 transport.metronome_set");
+    };
+    let metro_schema = must_ok(serde_json::to_value(metro_spec.args_schema()));
+    assert!(metro_schema["properties"]["enabled"].is_object());
+    assert!(metro_schema["properties"]["gain"].is_object());
+
+    let Some(rec_spec) = find_command(cmd_ids::RECORD_START) else {
+        panic!("缺少 record.start");
+    };
+    let rec_schema = must_ok(serde_json::to_value(rec_spec.args_schema()));
+    assert_eq!(rec_schema["required"], json!(["track_id"]));
+    assert_eq!(rec_schema["properties"]["count_in_bars"]["minimum"], 0.0);
+    assert_eq!(rec_schema["properties"]["count_in_bars"]["maximum"], 4.0);
+    assert!(rec_schema["properties"]["track_id"].is_object());
+    assert!(rec_schema["properties"]["input_device"].is_object());
+
+    for id in [cmd_ids::RECORD_STOP, cmd_ids::RECORD_STATE] {
+        let Some(spec) = find_command(id) else {
+            panic!("缺少 {id}");
+        };
+        let schema = must_ok(serde_json::to_value(spec.args_schema()));
+        assert_eq!(schema["title"], "EmptyArgs");
+    }
 }
 
 #[test]

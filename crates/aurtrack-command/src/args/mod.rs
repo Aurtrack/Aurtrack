@@ -36,8 +36,9 @@ pub use self::project::{
     ProjectQueryArgs, ProjectSaveArgs, ProjectUpdateArgs,
 };
 pub use self::runtime::{
-    MediaImportArgs, PluginInspectArgs, PluginScanArgs, RenderWavArgs, TransportAuditionArgs,
-    TransportPlayArgs, TransportSeekArgs, TransportStateArgs, TransportStopArgs,
+    MediaImportArgs, PluginInspectArgs, PluginScanArgs, RecordStartArgs, RenderWavArgs,
+    TransportAuditionArgs, TransportMetronomeSetArgs, TransportPlayArgs, TransportSeekArgs,
+    TransportStateArgs, TransportStopArgs,
 };
 pub use self::track::{
     BusCreateArgs, BusDeleteArgs, BusUpdateArgs, TrackCreateArgs, TrackDeleteArgs,
