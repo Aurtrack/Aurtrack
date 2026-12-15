@@ -203,6 +203,7 @@ export function createDemoBootstrap(): DesktopBootstrapDto {
         node_count: preset.node_count,
         is_builtin: true,
       })),
+      automation: [],
     },
   };
 }

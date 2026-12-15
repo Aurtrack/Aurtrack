@@ -1,14 +1,15 @@
 // 时间线 DPR 感知蓝图 Canvas 绘制器：小节标尺、可拖循环边界、内联轨道标签、片段编排与播放头。
 
-import type { ProjectSnapshotDto, TrackDto, WaveformTileDto } from '../bindings';
-import {
-  tickToX,
-  ticksPerBar,
-  ticksPerBeat,
-  visibleTickRange,
-  visibleTrackRange,
-} from '../math/timelineMath';
+import type { AutomationLaneDto, ProjectSnapshotDto, TrackDto, WaveformTileDto } from '../bindings';
+import { visibleRows, type TimelineRowLayout } from '../math/timelineLayout';
+import { tickToX, ticksPerBar, ticksPerBeat, visibleTickRange } from '../math/timelineMath';
 import { isMidiTrack } from '../stores/dawHelpers';
+import {
+  drawAutomationLane,
+  type AutomationLaneTone,
+  type AutomationPointOverride,
+  type AutomationPointRef,
+} from './drawAutomation';
 import { drawTimelineClip } from './drawTimelineClips';
 
 export interface TimelineDragPreview {
@@ -31,15 +32,21 @@ export interface TimelineRenderParams {
   pxPerTick: number;
   scrollX: number;
   scrollY: number;
-  rowHeight: number;
   rulerHeight: number;
+  rows: readonly TimelineRowLayout[];
+  laneById: ReadonlyMap<string, AutomationLaneDto>;
   playheadTick: number;
   scrubbing: boolean;
   selectedTrackId: string | null;
   selectedClipId: string | null;
   dragPreview: TimelineDragPreview | null;
   loopPreview: TimelineLoopPreview | null;
+  hoveredPoint: AutomationPointRef | null;
+  draggedPoint: AutomationPointRef | null;
+  livePointOverride: AutomationPointOverride | null;
+  hoveredLaneId: string | null;
   emptyText: string;
+  autoEmptyText: string;
   requestTile: (assetId: string, level: number, startBin: number, count: number) => WaveformTileDto | null;
 }
 
@@ -50,23 +57,9 @@ const SANS_FONT = '"Bahnschrift", "Segoe UI", "Microsoft YaHei", sans-serif';
 /** 绘制完整瑞士制图蓝图风格时间线视口（背景网格 + 轨道片段 + 循环区 + 标尺 + 播放头）。 */
 export function drawTimelineCanvas(params: TimelineRenderParams): void {
   const {
-    ctx,
-    width,
-    height,
-    project,
-    pxPerTick,
-    scrollX,
-    scrollY,
-    rowHeight,
-    rulerHeight,
-    playheadTick,
-    scrubbing,
-    selectedTrackId,
-    selectedClipId,
-    dragPreview,
-    loopPreview,
-    emptyText,
-    requestTile,
+    ctx, width, height, project, pxPerTick, scrollX, scrollY, rulerHeight, rows, laneById,
+    playheadTick, scrubbing, selectedTrackId, selectedClipId, dragPreview, loopPreview,
+    hoveredPoint, draggedPoint, livePointOverride, hoveredLaneId, emptyText, autoEmptyText, requestTile,
   } = params;
 
   ctx.clearRect(0, 0, width, height);
@@ -87,9 +80,12 @@ export function drawTimelineCanvas(params: TimelineRenderParams): void {
   const loopEnd = loopPreview ? loopPreview.endTick : project.loop_end_tick;
   const loopActive = project.loop_enabled || loopPreview !== null;
 
+  const visRows = visibleRows(rows, scrollY, Math.max(0, height - rulerHeight));
+  const trackById = new Map(project.tracks.map((track) => [track.id, track]));
+
   drawGridAndTrackRows(
-    ctx, width, height, project.tracks, selectedTrackId,
-    startTick, endTick, barTicks, beatTicks, pxPerTick, scrollX, scrollY, rowHeight, rulerHeight,
+    ctx, width, height, visRows, laneById, selectedTrackId,
+    startTick, endTick, barTicks, beatTicks, pxPerTick, scrollX, scrollY, rulerHeight,
   );
 
   ctx.save();
@@ -106,20 +102,30 @@ export function drawTimelineCanvas(params: TimelineRenderParams): void {
     }
   }
 
-  if (project.tracks.length === 0) {
+  if (project.tracks.length === 0 && rows.length === 0) {
     ctx.fillStyle = '#5f6878';
     ctx.font = `11px ${MONO_FONT}`;
     ctx.textBaseline = 'top';
     ctx.fillText(emptyText, 14, rulerHeight + 16);
   } else {
-    const { startIndex, endIndex } = visibleTrackRange(
-      scrollY, Math.max(0, height - rulerHeight), rowHeight, project.tracks.length,
-    );
-    for (let i = startIndex; i < endIndex; i += 1) {
-      const track = project.tracks[i];
-      const laneTop = rulerHeight + i * rowHeight - scrollY;
+    for (const row of visRows) {
+      const laneTop = rulerHeight + row.top - scrollY;
+      if (row.kind === 'automation') {
+        const lane = laneById.get(row.laneId);
+        if (!lane) continue;
+        const tone: AutomationLaneTone = row.trackId
+          ? (isMidiTrack(trackById.get(row.trackId)) ? 'midi' : 'audio')
+          : row.busId ? 'bus' : 'master';
+        drawAutomationLane({
+          ctx, width, laneTop, laneHeight: row.height, lane, tone, pxPerTick, scrollX,
+          hoveredPoint, draggedPoint, livePointOverride, hoveredLane: row.laneId === hoveredLaneId,
+          emptyLabel: autoEmptyText, fillBackground: false, drawInlineLabel: false,
+        });
+        continue;
+      }
+      const track = project.tracks[row.trackIndex];
+      if (!track) continue;
       drawInlineTrackHeader(ctx, width, laneTop, track, track.id === selectedTrackId);
-
       for (const clip of track.clips) {
         const activeDrag = dragPreview && dragPreview.clipId === clip.id ? dragPreview : null;
         const start = activeDrag ? activeDrag.startTick : clip.start_tick;
@@ -127,8 +133,7 @@ export function drawTimelineCanvas(params: TimelineRenderParams): void {
         if (start + duration < startTick || start > endTick) continue;
         drawTimelineClip({
           ctx, project, clip, startTick: start, durationTick: duration,
-          laneTop: laneTop + LANE_LABEL_H,
-          clipAreaHeight: Math.max(24, rowHeight - LANE_LABEL_H),
+          laneTop: laneTop + LANE_LABEL_H, clipAreaHeight: Math.max(24, row.height - LANE_LABEL_H),
           pxPerTick, scrollX, selected: clip.id === selectedClipId, requestTile,
         });
       }
@@ -151,7 +156,8 @@ function drawGridAndTrackRows(
   ctx: CanvasRenderingContext2D,
   width: number,
   height: number,
-  tracks: readonly TrackDto[],
+  visRows: readonly TimelineRowLayout[],
+  laneById: ReadonlyMap<string, AutomationLaneDto>,
   selectedTrackId: string | null,
   startTick: number,
   endTick: number,
@@ -160,23 +166,24 @@ function drawGridAndTrackRows(
   pxPerTick: number,
   scrollX: number,
   scrollY: number,
-  rowHeight: number,
   rulerHeight: number,
 ): void {
-  const { startIndex, endIndex } = visibleTrackRange(
-    scrollY, Math.max(0, height - rulerHeight), rowHeight, tracks.length,
-  );
-  for (let i = startIndex; i < endIndex; i += 1) {
-    const top = rulerHeight + i * rowHeight - scrollY;
-    const isSel = tracks[i].id === selectedTrackId;
-    ctx.fillStyle = isSel ? '#e4eaf6' : i % 2 === 0 ? '#ffffff' : '#f7f7f4';
-    ctx.fillRect(0, top, width, rowHeight);
+  for (const row of visRows) {
+    const top = rulerHeight + row.top - scrollY;
+    if (row.kind === 'automation') {
+      const lane = laneById.get(row.laneId);
+      ctx.fillStyle = lane?.enabled === false ? '#efefef' : '#f6f7f9';
+    } else {
+      const isSel = row.trackId === selectedTrackId;
+      ctx.fillStyle = isSel ? '#e4eaf6' : row.trackIndex % 2 === 0 ? '#ffffff' : '#f7f7f4';
+    }
+    ctx.fillRect(0, top, width, row.height);
 
     ctx.strokeStyle = '#b8c0cb';
     ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.moveTo(0, top + rowHeight - 0.5);
-    ctx.lineTo(width, top + rowHeight - 0.5);
+    ctx.moveTo(0, top + row.height - 0.5);
+    ctx.lineTo(width, top + row.height - 0.5);
     ctx.stroke();
   }
 
