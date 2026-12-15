@@ -1,5 +1,9 @@
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+
 use aurtrack_core::{StereoSlice, safe_clamp_f32};
 use cpal::{FromSample, SizedSample};
+use rtrb::Producer;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -27,6 +31,39 @@ impl OutputDeviceInfo {
             default_channels,
         }
     }
+}
+
+/// 供桌面端设置页与 AI 查询使用的音频输入设备描述。
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct InputDeviceInfo {
+    pub name: String,
+    pub is_default: bool,
+    pub default_sample_rate: u32,
+    pub default_channels: u16,
+}
+
+impl InputDeviceInfo {
+    pub fn new(
+        name: impl Into<String>,
+        is_default: bool,
+        default_sample_rate: u32,
+        default_channels: u16,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            is_default,
+            default_sample_rate,
+            default_channels,
+        }
+    }
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct InputMeters {
+    pub(crate) peak_left: Arc<AtomicU32>,
+    pub(crate) peak_right: Arc<AtomicU32>,
+    pub(crate) dropped_frames: Arc<AtomicU64>,
 }
 
 /// 将非交错立体声块零分配写入交错硬件缓冲。
@@ -75,6 +112,64 @@ where
         },
     }
     max_frames
+}
+
+/// 将任意声道数的交错输入样本零分配归一为交错立体声写入环形缓冲并更新原子峰值。
+pub(crate) fn push_interleaved_to_stereo<T>(
+    data: &[T],
+    channels: usize,
+    producer: &mut Producer<f32>,
+    meters: &InputMeters,
+) where
+    T: SizedSample,
+    f32: FromSample<T>,
+{
+    if channels == 0 {
+        return;
+    }
+    let frames = data.len() / channels;
+    let (mut max_left, mut max_right, mut dropped) = (0.0_f32, 0.0_f32, 0_u64);
+
+    for frame in 0..frames {
+        let base = frame * channels;
+        let left = sanitize_sample(data[base].to_sample::<f32>());
+        let right = if channels == 1 {
+            left
+        } else {
+            sanitize_sample(data[base + 1].to_sample::<f32>())
+        };
+        max_left = max_left.max(left.abs());
+        max_right = max_right.max(right.abs());
+
+        if producer.slots() >= 2 {
+            let _ = producer.push(left);
+            let _ = producer.push(right);
+        } else {
+            dropped += 1;
+        }
+    }
+
+    update_atomic_peak(&meters.peak_left, max_left);
+    update_atomic_peak(&meters.peak_right, max_right);
+    if dropped > 0 {
+        meters.dropped_frames.fetch_add(dropped, Ordering::Relaxed);
+    }
+}
+
+/// 用无锁 `fetch_max` 更新存储正有限 `f32` 位模式的峰值槽（IEEE-754 非负有限序与 `u32` 一致）。
+pub(crate) fn update_atomic_peak(slot: &AtomicU32, sample: f32) {
+    if !sample.is_finite() {
+        return;
+    }
+    let abs = sample.abs();
+    if abs > 0.0 {
+        slot.fetch_max(abs.to_bits(), Ordering::Relaxed);
+    }
+}
+
+#[inline]
+fn sanitize_sample(sample: f32) -> f32 {
+    if sample.is_finite() { sample } else { 0.0 }
 }
 
 #[cfg(test)]
