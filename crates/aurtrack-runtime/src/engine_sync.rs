@@ -130,7 +130,10 @@ impl RuntimeSession {
         &mut self,
         raw_args: &serde_json::Value,
     ) -> Result<bool, CommandError> {
-        let Some(node_id_str) = raw_args.get("node_id").and_then(serde_json::Value::as_str) else {
+        let Some(device_id_str) = raw_args
+            .get("device_id")
+            .and_then(serde_json::Value::as_str)
+        else {
             return Ok(false);
         };
         let Some(param_key) = raw_args.get("param").and_then(serde_json::Value::as_str) else {
@@ -139,13 +142,13 @@ impl RuntimeSession {
         let Some(value) = raw_args.get("value").and_then(serde_json::Value::as_f64) else {
             return Ok(false);
         };
-        let Ok(node_id) = aurtrack_core::NodeId::new(node_id_str) else {
+        let Ok(device_id) = aurtrack_core::NodeId::new(device_id_str) else {
             return Ok(false);
         };
         let param_id = if let Ok(numeric) = param_key.parse::<u32>() {
             Some(numeric)
         } else {
-            self.device_params_cache.get(&node_id).and_then(|list| {
+            self.device_params_cache.get(&device_id).and_then(|list| {
                 list.iter()
                     .find(|desc| desc.key == param_key)
                     .map(|desc| desc.id)
@@ -154,7 +157,7 @@ impl RuntimeSession {
         let Some(param_id) = param_id else {
             return Ok(false);
         };
-        self.with_engine_control(|control| control.set_device_param(&node_id, param_id, value))
+        self.with_engine_control(|control| control.set_device_param(&device_id, param_id, value))
             .map_err(RuntimeError::into_command_error)?;
         Ok(true)
     }
@@ -297,4 +300,82 @@ pub(crate) fn compile_empty_session(
         &empty_bank,
         plugins,
     )?)
+}
+
+#[cfg(test)]
+mod tests {
+    use aurtrack_command::{CommandRequest, cmd_ids};
+    use aurtrack_graph::PRESET_SYNTH_BASIC;
+    use serde_json::json;
+
+    use crate::{RuntimeConfig, RuntimeSession};
+
+    fn must_ok<T, E: std::fmt::Display>(result: Result<T, E>, ctx: &str) -> T {
+        match result {
+            Ok(value) => value,
+            Err(err) => panic!("{ctx}：{err}"),
+        }
+    }
+
+    #[test]
+    fn fast_sync_device_param_reads_device_id_key() {
+        let mut session = must_ok(
+            RuntimeSession::new(RuntimeConfig::headless()),
+            "创建无头会话失败",
+        );
+        let _ = must_ok(
+            session.execute(CommandRequest::new(
+                cmd_ids::PROJECT_CREATE,
+                json!({ "name": "FastSyncTest" }),
+            )),
+            "创建工程失败",
+        );
+        let _ = must_ok(
+            session.execute(CommandRequest::new(
+                cmd_ids::TRACK_CREATE,
+                json!({ "id": "trk-1", "name": "Synth", "kind": "midi" }),
+            )),
+            "创建轨道失败",
+        );
+        let _ = must_ok(
+            session.execute(CommandRequest::new(
+                cmd_ids::DEVICE_ADD_GROUP,
+                json!({
+                    "id": "dev-1",
+                    "track_id": "trk-1",
+                    "group_id": PRESET_SYNTH_BASIC
+                }),
+            )),
+            "挂载合成器失败",
+        );
+
+        let wrong_key = must_ok(
+            session.try_fast_sync_engine(
+                cmd_ids::DEVICE_SET_PARAM,
+                &json!({ "node_id": "dev-1", "param": "cutoff", "value": 1200.0 }),
+            ),
+            "错误键不应报错",
+        );
+        assert!(
+            !wrong_key,
+            "旧键名 node_id 不应命中 device.set_param 快速通道"
+        );
+
+        let right_key = must_ok(
+            session.try_fast_sync_engine(
+                cmd_ids::DEVICE_SET_PARAM,
+                &json!({ "device_id": "dev-1", "param": "cutoff", "value": 1200.0 }),
+            ),
+            "device_id 快速同步失败",
+        );
+        assert!(right_key, "device_id 应命中 device.set_param 无锁快速通道");
+
+        let _ = must_ok(
+            session.execute(CommandRequest::new(
+                cmd_ids::DEVICE_SET_PARAM,
+                json!({ "device_id": "dev-1", "param": "cutoff", "value": 1600.0 }),
+            )),
+            "执行 device.set_param 失败",
+        );
+    }
 }
