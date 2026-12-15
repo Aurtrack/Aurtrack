@@ -7,6 +7,7 @@ use clack_extensions::audio_ports::{
     AudioPortFlags, AudioPortInfo, AudioPortInfoWriter, AudioPortType, PluginAudioPorts,
     PluginAudioPortsImpl,
 };
+use clack_extensions::gui::PluginGui;
 use clack_extensions::latency::{PluginLatency, PluginLatencyImpl};
 use clack_extensions::params::{
     ParamDisplayWriter, ParamInfo, ParamInfoFlags, ParamInfoWriter, PluginAudioProcessorParams,
@@ -18,6 +19,8 @@ use clack_plugin::plugin::features;
 use clack_plugin::prelude::*;
 use clack_plugin::stream::{InputStream, OutputStream};
 use clack_plugin::utils::Cookie;
+
+use crate::gain_gui::GainGui;
 
 pub(crate) const GAIN_PLUGIN_ID: &str = "dev.aurtrack.fixture.gain";
 pub(crate) const GAIN_PARAM_ID: u32 = 0;
@@ -62,7 +65,8 @@ impl Plugin for GainPlugin {
             .register::<PluginAudioPorts>()
             .register::<PluginParams>()
             .register::<PluginState>()
-            .register::<PluginLatency>();
+            .register::<PluginLatency>()
+            .register::<PluginGui>();
     }
 }
 
@@ -102,11 +106,15 @@ impl PluginShared<'_> for GainShared {}
 
 pub(crate) struct GainMainThread<'a> {
     shared: &'a GainShared,
+    pub(crate) gui: GainGui,
 }
 
 impl<'a> GainMainThread<'a> {
     pub(crate) fn new(shared: &'a GainShared) -> Self {
-        Self { shared }
+        Self {
+            shared,
+            gui: GainGui::new(),
+        }
     }
 }
 

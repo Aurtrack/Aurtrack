@@ -15,7 +15,7 @@ crate-type = ["cdylib"]
 [dependencies]
 clack-plugin = "0.2"
 # 单独声明 clack-plugin 特性，避免把宿主侧 clack-host / libloading 编进测试插件动态库。
-clack-extensions = { version = "0.2", features = ["params", "state", "audio-ports", "note-ports", "latency", "clack-plugin"] }
+clack-extensions = { version = "0.2", features = ["params", "state", "audio-ports", "note-ports", "latency", "gui", "clack-plugin"] }
 
 [lints]
 workspace = true

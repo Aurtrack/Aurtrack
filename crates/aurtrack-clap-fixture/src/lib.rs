@@ -7,11 +7,13 @@
 //! - 在插件代码内手写 `unsafe`（仅放行 `clack_export_entry!` 宏展开的 C ABI 入口符号）
 
 // `clack_export_entry!` 宏展开包含 `#[allow(unsafe_code)]` 与 `#[unsafe(no_mangle)]` 导出 `clap_entry`，
-// 因此 crate 顶层使用 `deny` 并在两个子模块强制 `forbid(unsafe_code)`。
+// 因此 crate 顶层使用 `deny` 并在各子模块强制 `forbid(unsafe_code)`。
 #![deny(unsafe_code)]
 
 #[forbid(unsafe_code)]
 mod gain;
+#[forbid(unsafe_code)]
+mod gain_gui;
 #[forbid(unsafe_code)]
 mod synth;
 
