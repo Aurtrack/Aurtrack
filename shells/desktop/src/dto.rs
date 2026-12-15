@@ -310,7 +310,7 @@ pub struct TransportChangedEvent {
     pub tick: f64,
 }
 
-/// 高频（最高 60Hz）走带与立体声峰值电平遥测推送事件。
+/// 高频（最高 60Hz）走带、立体声峰值电平与录音状态遥测推送事件。
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type, Event)]
 pub struct TelemetryEvent {
@@ -319,4 +319,9 @@ pub struct TelemetryEvent {
     pub is_playing: bool,
     pub master_peak: [f32; 2],
     pub track_peaks: Vec<[f32; 2]>,
+    /// 录音状态机阶段：`"idle"` | `"counting_in"` | `"recording"`。
+    pub recording_phase: String,
+    pub count_in_remaining_beats: u32,
+    pub input_peak_left: f32,
+    pub input_peak_right: f32,
 }

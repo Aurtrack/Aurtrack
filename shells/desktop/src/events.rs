@@ -6,11 +6,12 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use aurtrack_core::{Frame, SampleRate, Tempo, Tick};
-use aurtrack_runtime::{RuntimeEvent, RuntimeSession};
+use aurtrack_runtime::{RecordingPhase, RuntimeEvent, RuntimeSession};
 use tauri::AppHandle;
 use tauri_specta::Event;
 
 use crate::dto::{ProjectChangedEvent, TelemetryEvent, TransportChangedEvent};
+use crate::dto_recording::recording_phase_to_str;
 
 /// 遥测线程采样周期（约 60Hz），平衡电平表流畅度与 CPU 占用。
 const TELEMETRY_INTERVAL: Duration = Duration::from_millis(16);
@@ -20,6 +21,14 @@ const EVENT_POLL_TIMEOUT: Duration = Duration::from_millis(50);
 
 /// 低于该阈值的残余峰值视为静音，避免停播空闲期因极小浮点噪声持续广播事件。
 pub(crate) const PEAK_SILENCE_EPSILON: f32 = 0.0001;
+
+/// 遥测事件组装所需的轻量录音状态与输入峰值切片。
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct RecordingTelemetry {
+    pub(crate) phase: RecordingPhase,
+    pub(crate) count_in_remaining_beats: u32,
+    pub(crate) input_peak: (f32, f32),
+}
 
 /// 派生专用事件转发线程：将 `RuntimeSession` 的文档与走带变更即时推送给前端 WebView。
 pub(crate) fn spawn_event_forwarder(
@@ -66,7 +75,7 @@ pub(crate) fn spawn_telemetry_loop(
         .map_err(|err| format!("启动桌面 60Hz 遥测线程失败：{err}"))
 }
 
-/// 将底层峰值和播放头帧组装为前端 `TelemetryEvent`，同时清洗次阈值浮点尾噪。
+/// 将底层峰值、播放头帧与录音状态组装为前端 `TelemetryEvent`，同时清洗次阈值浮点尾噪。
 pub(crate) fn build_telemetry_event(
     transport_frame: Frame,
     is_playing: bool,
@@ -74,6 +83,7 @@ pub(crate) fn build_telemetry_event(
     raw_track_peaks: &[(f32, f32)],
     tempo: Tempo,
     sample_rate: SampleRate,
+    recording: RecordingTelemetry,
 ) -> TelemetryEvent {
     let tick = Tick::from_frame(transport_frame, tempo, sample_rate);
     let clean_master = [sanitize_peak(master_peak.0), sanitize_peak(master_peak.1)];
@@ -88,15 +98,26 @@ pub(crate) fn build_telemetry_event(
         is_playing,
         master_peak: clean_master,
         track_peaks: clean_tracks,
+        recording_phase: recording_phase_to_str(recording.phase).to_owned(),
+        count_in_remaining_beats: recording.count_in_remaining_beats,
+        input_peak_left: sanitize_peak(recording.input_peak.0),
+        input_peak_right: sanitize_peak(recording.input_peak.1),
     }
 }
 
-/// 决定本帧遥测是否需要向前端发射，实现空闲静音期零 IPC 噪声。
+/// 决定本帧遥测是否需要向前端发射，在空闲静音期保持零 IPC 噪声，并在预备拍/录音/输入有信号时持续放行。
 pub(crate) fn should_emit_telemetry(
     current: &TelemetryEvent,
     last_emitted: Option<&TelemetryEvent>,
 ) -> bool {
-    if current.is_playing || has_audible_peak(current.master_peak, &current.track_peaks) {
+    if current.is_playing
+        || current.recording_phase != "idle"
+        || has_audible_peak(
+            current.master_peak,
+            &current.track_peaks,
+            [current.input_peak_left, current.input_peak_right],
+        )
+    {
         return true;
     }
     last_emitted != Some(current)
@@ -146,6 +167,12 @@ fn sample_telemetry_snapshot(
     // 使用 try_lock 避免慢速命令（如离线导出或素材导入）阻塞遥测周期的优雅退出检查。
     let mut guard = session.try_lock().ok()?;
     let frame = guard.poll_telemetry();
+    let rec_status = guard.recording_status();
+    let recording = RecordingTelemetry {
+        phase: rec_status.phase,
+        count_in_remaining_beats: rec_status.count_in_remaining_beats,
+        input_peak: (rec_status.input_peak_left, rec_status.input_peak_right),
+    };
     let tempo = guard
         .project()
         .map_or(Tempo::DEFAULT, |project| project.tempo);
@@ -166,6 +193,7 @@ fn sample_telemetry_snapshot(
         &raw_tracks,
         tempo,
         sample_rate,
+        recording,
     ))
 }
 
@@ -177,9 +205,11 @@ fn sanitize_peak(value: f32) -> f32 {
     }
 }
 
-fn has_audible_peak(master: [f32; 2], tracks: &[[f32; 2]]) -> bool {
+fn has_audible_peak(master: [f32; 2], tracks: &[[f32; 2]], input: [f32; 2]) -> bool {
     master[0] > PEAK_SILENCE_EPSILON
         || master[1] > PEAK_SILENCE_EPSILON
+        || input[0] > PEAK_SILENCE_EPSILON
+        || input[1] > PEAK_SILENCE_EPSILON
         || tracks
             .iter()
             .any(|pair| pair[0] > PEAK_SILENCE_EPSILON || pair[1] > PEAK_SILENCE_EPSILON)

@@ -13,9 +13,11 @@
 
 pub mod commands;
 pub mod commands_nodes;
+pub mod commands_recording;
 pub mod dialogs;
 pub mod dto;
 pub mod dto_nodes;
+pub mod dto_recording;
 mod events;
 pub mod snapshot;
 pub mod snapshot_automation;
@@ -41,6 +43,10 @@ use crate::commands::{
     preview_track_mixer, scan_plugins, select_audio_device,
 };
 use crate::commands_nodes::{get_group_graph, get_node_catalog, load_ui_layout, save_ui_layout};
+use crate::commands_recording::{
+    get_recording_status, list_audio_input_devices, list_midi_inputs, select_audio_input_device,
+    select_midi_input, set_armed_track,
+};
 use crate::dialogs::{
     pick_archive_path, pick_audio_file, pick_plugin_folder, pick_project_folder, pick_save_wav_path,
 };
@@ -71,6 +77,12 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             save_ui_layout,
             list_audio_devices,
             select_audio_device,
+            list_audio_input_devices,
+            select_audio_input_device,
+            list_midi_inputs,
+            select_midi_input,
+            set_armed_track,
+            get_recording_status,
             scan_plugins,
             pick_project_folder,
             pick_audio_file,

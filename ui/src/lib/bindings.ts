@@ -36,6 +36,18 @@ export const commands = {
 	listAudioDevices: (options?: InvokeOptions) => typedError<AudioDeviceDto[], string>(__TAURI_INVOKE("list_audio_devices", undefined, options)),
 	/**  切换或启用系统实时音频输出设备，`None` 表示使用系统默认输出设备。 */
 	selectAudioDevice: (deviceName: string | null, options?: InvokeOptions) => typedError<string, string>(__TAURI_INVOKE("select_audio_device", { deviceName }, options)),
+	/**  枚举本机可用音频输入设备列表（不打开设备，不提前申请麦克风权限）。 */
+	listAudioInputDevices: (options?: InvokeOptions) => typedError<InputDeviceDto[], string>(__TAURI_INVOKE("list_audio_input_devices", undefined, options)),
+	/**  选择或清除音频输入设备偏好（`None` 表示回退系统默认输入设备），返回最新录音状态快照。 */
+	selectAudioInputDevice: (deviceName: string | null, options?: InvokeOptions) => typedError<RecordingStatusDto, string>(__TAURI_INVOKE("select_audio_input_device", { deviceName }, options)),
+	/**  枚举本机可用外部 MIDI 输入端口列表；无头或后端不可用时返回可读错误字符串而非 panic。 */
+	listMidiInputs: (options?: InvokeOptions) => typedError<MidiInputPortDto[], string>(__TAURI_INVOKE("list_midi_inputs", undefined, options)),
+	/**  连接或断开外部 MIDI 输入端口（`None` 表示断开当前连接），返回最新录音状态快照。 */
+	selectMidiInput: (portName: string | null, options?: InvokeOptions) => typedError<RecordingStatusDto, string>(__TAURI_INVOKE("select_midi_input", { portName }, options)),
+	/**  设置或取消当前预备录音/实时 MIDI 试听目标轨道（`None` 表示取消预备），返回最新录音状态快照。 */
+	setArmedTrack: (trackId: string | null, options?: InvokeOptions) => typedError<RecordingStatusDto, string>(__TAURI_INVOKE("set_armed_track", { trackId }, options)),
+	/**  读取当前实时录音状态机、节拍器、输入设备选择与输入峰值快照。 */
+	getRecordingStatus: (options?: InvokeOptions) => typedError<RecordingStatusDto, string>(__TAURI_INVOKE("get_recording_status", undefined, options)),
 	/**  在后台阻塞线程池中执行隔离 CLAP 插件扫描，绝不阻塞 UI 主线程与音频会话锁。 */
 	scanPlugins: (searchPaths: string[], options?: InvokeOptions) => typedError<PluginScanResultDto, string>(__TAURI_INVOKE("scan_plugins", { searchPaths }, options)),
 	/**  选择保存或打开 Aurtrack 工程的文件夹路径。 */
@@ -244,6 +256,20 @@ export type HistoryStatusDto = {
 	last_redo_label: string | null,
 };
 
+/**  本机可用音频输入设备摘要。 */
+export type InputDeviceDto = {
+	name: string,
+	is_default: boolean,
+	default_sample_rate: number,
+	default_channels: number,
+};
+
+/**  本机可用外部 MIDI 输入端口摘要。 */
+export type MidiInputPortDto = {
+	name: string,
+	index: number,
+};
+
 /**  轨道、总线或主输出的混音通道快照。 */
 export type MixerDto = {
 	gain: number,
@@ -362,6 +388,22 @@ export type ProjectSnapshotDto = {
 	automation: AutomationLaneDto[],
 };
 
+/**  实时录音状态机、节拍器、输入设备选择与输入峰值快照。 */
+export type RecordingStatusDto = {
+	/**  录音阶段：`"idle"` | `"counting_in"` | `"recording"`。 */
+	phase: string,
+	track_id: string | null,
+	count_in_remaining_beats: number,
+	elapsed_frames: number,
+	metronome_enabled: boolean,
+	metronome_gain: number,
+	selected_input_device: string | null,
+	selected_midi_port: string | null,
+	armed_track_id: string | null,
+	input_peak_left: number,
+	input_peak_right: number,
+};
+
 /**  重复区跨迭代携带槽快照。 */
 export type RepeatCarrySlotDto = {
 	id: string,
@@ -378,13 +420,18 @@ export type RepeatZoneSpecDto = {
 	carry_slots: RepeatCarrySlotDto[],
 };
 
-/**  高频（最高 60Hz）走带与立体声峰值电平遥测推送事件。 */
+/**  高频（最高 60Hz）走带、立体声峰值电平与录音状态遥测推送事件。 */
 export type TelemetryEvent = {
 	transport_frame: number,
 	transport_tick: number,
 	is_playing: boolean,
 	master_peak: [number, number],
 	track_peaks: ([number, number])[],
+	/**  录音状态机阶段：`"idle"` | `"counting_in"` | `"recording"`。 */
+	recording_phase: string,
+	count_in_remaining_beats: number,
+	input_peak_left: number,
+	input_peak_right: number,
 };
 
 /**  音轨快照。 */

@@ -3,9 +3,16 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use aurtrack_core::{Frame, MidiPitch, NodeId, SampleRate, Tempo, TrackId, Velocity};
 use aurtrack_graph::PRESET_PIANO_TRANSPARENT;
+use aurtrack_io::{InputDeviceInfo, MidiInputPortInfo};
+use aurtrack_runtime::{RecordingPhase, RecordingStatus};
 use serde_json::{Value, json};
 
-use crate::events::{PEAK_SILENCE_EPSILON, build_telemetry_event, should_emit_telemetry};
+use crate::dto_recording::{
+    input_device_to_dto, midi_input_port_to_dto, recording_phase_to_str, recording_status_to_dto,
+};
+use crate::events::{
+    PEAK_SILENCE_EPSILON, RecordingTelemetry, build_telemetry_event, should_emit_telemetry,
+};
 use crate::export_typescript_bindings;
 use crate::snapshot::device_params_to_dto;
 use crate::state::DesktopState;
@@ -173,37 +180,91 @@ fn execute_command_roundtrip_updates_snapshot_and_history() {
 
 #[test]
 fn telemetry_gate_suppresses_idle_noise_and_emits_decay_tail() {
-    let tempo = Tempo::DEFAULT;
-    let sr = SampleRate::DEFAULT;
+    use RecordingPhase as P;
+    let eps = PEAK_SILENCE_EPSILON;
+    let idle = (P::Idle, 0, (0.0, 0.0));
+    let mk = |playing, master, tracks: &[(f32, f32)], (phase, beats, input_peak)| {
+        let rec = RecordingTelemetry {
+            phase,
+            count_in_remaining_beats: beats,
+            input_peak,
+        };
+        build_telemetry_event(
+            Frame(24_000),
+            playing,
+            master,
+            tracks,
+            Tempo::DEFAULT,
+            SampleRate::DEFAULT,
+            rec,
+        )
+    };
 
     // 1. 播放中始终放行。
-    let playing = build_telemetry_event(Frame(24_000), true, (0.0, 0.0), &[(0.0, 0.0)], tempo, sr);
+    let playing = mk(true, (0.0, 0.0), &[(0.0, 0.0)], idle);
     assert_eq!(playing.transport_tick, 960.0);
+    assert_eq!(playing.recording_phase, "idle");
     assert!(should_emit_telemetry(&playing, Some(&playing)));
 
     // 2. 停播但存在试听余音峰值（> 0.0001）时持续放行。
-    let tail = build_telemetry_event(
-        Frame(24_000),
-        false,
-        (PEAK_SILENCE_EPSILON * 10.0, 0.0),
-        &[(0.02, 0.01)],
-        tempo,
-        sr,
-    );
+    let tail = mk(false, (eps * 10.0, 0.0), &[(0.02, 0.01)], idle);
     assert!(should_emit_telemetry(&tail, Some(&tail)));
 
-    // 3. 峰值落回静音阈值以下时，次阈值残噪被归零，放行一次归零帧，随后完全静默不发事件。
-    let silent = build_telemetry_event(
-        Frame(24_000),
-        false,
-        (PEAK_SILENCE_EPSILON * 0.5, 0.0),
-        &[(0.0, 0.0)],
-        tempo,
-        sr,
-    );
+    // 3. 停播且主/轨静音时，预备拍、录音中与有效输入峰值仍持续放行。
+    let count_in = mk(false, (0.0, 0.0), &[], (P::CountingIn, 3, (0.0, 0.0)));
+    assert_eq!(count_in.recording_phase, "counting_in");
+    assert_eq!(count_in.count_in_remaining_beats, 3);
+    assert!(should_emit_telemetry(&count_in, Some(&count_in)));
+
+    let rec = mk(false, (0.0, 0.0), &[], (P::Recording, 0, (0.0, 0.0)));
+    assert!(should_emit_telemetry(&rec, Some(&rec)));
+
+    let hot = mk(false, (0.0, 0.0), &[], (P::Idle, 0, (0.0, eps * 5.0)));
+    assert!(should_emit_telemetry(&hot, Some(&hot)));
+
+    // 4. 峰值落回静音阈值以下（含非有限输入尾噪）时归零，放行一次归零帧，随后完全静默。
+    let quiet = (P::Idle, 0, (eps * 0.5, f32::NAN));
+    let silent = mk(false, (eps * 0.5, 0.0), &[(0.0, 0.0)], quiet);
     assert_eq!(silent.master_peak, [0.0, 0.0]);
-    assert!(should_emit_telemetry(&silent, Some(&tail)));
+    assert_eq!(silent.input_peak_left, 0.0);
+    assert_eq!(silent.input_peak_right, 0.0);
+    assert!(should_emit_telemetry(&silent, Some(&hot)));
     assert!(!should_emit_telemetry(&silent, Some(&silent)));
+}
+
+#[test]
+fn recording_status_to_dto_maps_all_fields_without_bigint() {
+    let raw = json!({
+        "phase": "counting_in", "track_id": "trk-1", "count_in_remaining_beats": 4,
+        "elapsed_frames": 96_000, "metronome_enabled": true, "metronome_gain": 0.75,
+        "selected_input_device": "USB Mic", "selected_midi_port": "Keystep 37",
+        "armed_track_id": "trk-1", "input_peak_left": 0.25, "input_peak_right": 0.5
+    });
+    let status: RecordingStatus = match serde_json::from_value(raw) {
+        Ok(val) => val,
+        Err(err) => panic!("构造 RecordingStatus 测试样本失败：{err}"),
+    };
+    let dto = recording_status_to_dto(&status);
+    assert_eq!(dto.phase, "counting_in");
+    assert_eq!(dto.track_id.as_deref(), Some("trk-1"));
+    assert_eq!(dto.count_in_remaining_beats, 4);
+    assert_eq!(dto.elapsed_frames, 96_000.0);
+    assert!(dto.metronome_enabled);
+    assert_eq!(dto.metronome_gain, 0.75);
+    assert_eq!(dto.selected_input_device.as_deref(), Some("USB Mic"));
+    assert_eq!(dto.selected_midi_port.as_deref(), Some("Keystep 37"));
+    assert_eq!(dto.armed_track_id.as_deref(), Some("trk-1"));
+    assert_eq!((dto.input_peak_left, dto.input_peak_right), (0.25, 0.5));
+    assert_eq!(recording_phase_to_str(RecordingPhase::Idle), "idle");
+    let rec_phase = recording_phase_to_str(RecordingPhase::Recording);
+    assert_eq!(rec_phase, "recording");
+
+    let dev = input_device_to_dto(&InputDeviceInfo::new("Line In", true, 48_000, 2));
+    assert_eq!((dev.name.as_str(), dev.is_default), ("Line In", true));
+    assert_eq!((dev.default_sample_rate, dev.default_channels), (48_000, 2));
+
+    let port = midi_input_port_to_dto(&MidiInputPortInfo::new("Keystep 37", 1));
+    assert_eq!((port.name.as_str(), port.index), ("Keystep 37", 1));
 }
 
 #[test]
@@ -235,6 +296,12 @@ fn specta_bindings_export_is_valid_typescript() {
         "saveUiLayout",
         "listAudioDevices",
         "selectAudioDevice",
+        "listAudioInputDevices",
+        "selectAudioInputDevice",
+        "listMidiInputs",
+        "selectMidiInput",
+        "setArmedTrack",
+        "getRecordingStatus",
         "scanPlugins",
         "pickProjectFolder",
         "pickAudioFile",
@@ -274,6 +341,9 @@ fn specta_bindings_export_is_valid_typescript() {
         "DeviceParamDto",
         "WaveformTileDto",
         "AudioDeviceDto",
+        "InputDeviceDto",
+        "MidiInputPortDto",
+        "RecordingStatusDto",
         "PluginScanResultDto",
         "PortSpecDto",
         "NodeTypeInfoDto",
