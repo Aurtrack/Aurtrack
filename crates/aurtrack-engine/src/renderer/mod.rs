@@ -4,11 +4,14 @@ mod scheduler;
 mod swap;
 
 use std::fmt;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, Ordering};
 
 use aurtrack_core::{DEFAULT_BLOCK_SIZE, Frame, Latency, SampleRate, StereoSliceMut};
 
 use self::process::{ScratchBuffers, SegmentPeaks, SegmentSpec, render_segment};
 use crate::control::{EngineControl, RendererChannels, TelemetryFrame, create_channel_pair};
+use crate::metronome::MetronomeState;
 use crate::{EngineError, PreparedSession};
 
 /// 音频线程独占持有的多轨立体声实时渲染器（`Send + !Sync`，禁止跨线程共享写）。
@@ -18,6 +21,8 @@ pub struct EngineRenderer {
     session: Box<PreparedSession>,
     channels: RendererChannels,
     scratch: ScratchBuffers,
+    metronome: MetronomeState,
+    transport_frame_atomic: Arc<AtomicI64>,
     sample_rate: SampleRate,
     transport_frame: Frame,
     is_playing: bool,
@@ -47,7 +52,8 @@ pub fn create_engine_pair(
     sample_rate: SampleRate,
 ) -> (EngineControl, EngineRenderer) {
     session.reprepare_for_sample_rate(sample_rate);
-    let (control, channels) = create_channel_pair();
+    let transport_frame_atomic = Arc::new(AtomicI64::new(0));
+    let (control, channels) = create_channel_pair(Arc::clone(&transport_frame_atomic));
     let loop_enabled = session.loop_enabled;
     let loop_start = session.loop_start;
     let loop_end = session.loop_end;
@@ -55,6 +61,8 @@ pub fn create_engine_pair(
         session: Box::new(session),
         channels,
         scratch: ScratchBuffers::allocate(),
+        metronome: MetronomeState::new(sample_rate),
+        transport_frame_atomic,
         sample_rate,
         transport_frame: Frame::ZERO,
         is_playing: false,
@@ -72,6 +80,7 @@ impl EngineRenderer {
 
         let total_frames = output.frames();
         if total_frames == 0 {
+            self.sync_transport_frame_atomic();
             return;
         }
 
@@ -87,6 +96,7 @@ impl EngineRenderer {
             let spec = SegmentSpec {
                 sample_rate: self.sample_rate,
                 tempo: self.session.tempo,
+                time_signature: self.session.time_signature,
                 seg_start,
                 seg_len,
                 is_playing: self.is_playing,
@@ -96,6 +106,7 @@ impl EngineRenderer {
             render_segment(
                 &mut self.session,
                 &mut self.scratch,
+                &mut self.metronome,
                 spec,
                 &mut out_left[rendered..rendered + seg_len],
                 &mut out_right[rendered..rendered + seg_len],
@@ -105,6 +116,8 @@ impl EngineRenderer {
             if self.is_playing {
                 if wrapped {
                     self.transport_frame = self.loop_start;
+                    self.metronome.reset_cursor();
+                    self.sync_transport_frame_atomic();
                     // 循环回绕时向全部轨发出 `AllNotesOff`，保证紧随其后的循环起点音符不冲突、不挂死音。
                     self.schedule_all_notes_off();
                 } else {
@@ -116,6 +129,7 @@ impl EngineRenderer {
             rendered += seg_len;
         }
 
+        self.sync_transport_frame_atomic();
         self.publish_telemetry(&peaks);
     }
 
@@ -170,6 +184,8 @@ impl EngineRenderer {
 
         if self.transport_frame >= self.loop_end {
             self.transport_frame = self.loop_start;
+            self.metronome.reset_cursor();
+            self.sync_transport_frame_atomic();
             self.schedule_all_notes_off();
         }
 
@@ -179,6 +195,13 @@ impl EngineRenderer {
         } else {
             (max_chunk, false)
         }
+    }
+
+    /// 以 `Release` 内存序将当前走带帧同步到共享原子游标（无锁、零分配）。
+    #[inline]
+    pub(super) fn sync_transport_frame_atomic(&self) {
+        self.transport_frame_atomic
+            .store(self.transport_frame.as_i64(), Ordering::Release);
     }
 
     fn publish_telemetry(&mut self, peaks: &SegmentPeaks) {

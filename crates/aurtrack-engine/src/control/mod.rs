@@ -1,9 +1,11 @@
 mod command;
 
 use std::fmt;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, Ordering};
 
 use aurtrack_core::{
-    BlockProcessor, BusId, Frame, Gain, MidiPitch, NodeId, Pan, TrackId, Velocity,
+    BlockProcessor, BusId, Frame, Gain, MidiPitch, NodeId, Pan, TrackId, Velocity, safe_clamp_f32,
 };
 use rtrb::{Consumer, Producer, RingBuffer};
 
@@ -89,6 +91,7 @@ pub struct EngineControl {
     telemetry_rx: Consumer<TelemetryFrame>,
     retired_rx: Consumer<RetiredResource>,
     latest_telemetry: Option<TelemetryFrame>,
+    transport_frame_atomic: Arc<AtomicI64>,
 }
 
 impl fmt::Debug for EngineControl {
@@ -98,6 +101,7 @@ impl fmt::Debug for EngineControl {
             .field("command_slots_free", &self.command_tx.slots())
             .field("telemetry_pending", &self.telemetry_rx.slots())
             .field("retired_pending", &self.retired_rx.slots())
+            .field("transport_frame", &self.current_frame_relaxed())
             .finish_non_exhaustive()
     }
 }
@@ -223,6 +227,29 @@ impl EngineControl {
         })
     }
 
+    /// 配置内置节拍器开关与输出增益（增益自动钳位到 `0.0..=1.0`，非有限值归零）。
+    pub fn set_metronome(&mut self, enabled: bool, gain: f32) -> Result<(), EngineError> {
+        self.push_command(RealtimeCommand::SetMetronome {
+            enabled,
+            gain: safe_clamp_f32(gain, 0.0, 1.0),
+        })
+    }
+
+    /// 触发单次节拍器滴答音（不受启用开关与播放态限制，适用于录前预备拍）。
+    pub fn trigger_metronome_click(&mut self, accent: bool) -> Result<(), EngineError> {
+        self.push_command(RealtimeCommand::TriggerMetronomeClick { accent })
+    }
+
+    /// 返回与音频线程共享的原子走带帧游标（音频线程以 `Release` 写入）。
+    pub fn transport_frame_atomic(&self) -> Arc<AtomicI64> {
+        Arc::clone(&self.transport_frame_atomic)
+    }
+
+    /// 以 `Relaxed` 内存序快速读取音频线程最近公布的走带帧位置。
+    pub fn current_frame_relaxed(&self) -> Frame {
+        Frame(self.transport_frame_atomic.load(Ordering::Relaxed))
+    }
+
     /// 原子热替换播放会话，同时自动回收之前退回的旧会话资源。
     pub fn swap_session(&mut self, session: PreparedSession) -> Result<(), EngineError> {
         let _ = self.drain_retired();
@@ -271,8 +298,10 @@ pub(crate) struct RendererChannels {
     pub(crate) retired_tx: Producer<RetiredResource>,
 }
 
-/// 构造一对无锁 SPSC 控制/遥测/回收通道。
-pub(crate) fn create_channel_pair() -> (EngineControl, RendererChannels) {
+/// 构造一对无锁 SPSC 控制/遥测/回收通道，并绑定共享原子走带帧游标。
+pub(crate) fn create_channel_pair(
+    transport_frame_atomic: Arc<AtomicI64>,
+) -> (EngineControl, RendererChannels) {
     let (command_tx, command_rx) = RingBuffer::new(DEFAULT_CONTROL_QUEUE_CAPACITY);
     let (telemetry_tx, telemetry_rx) = RingBuffer::new(DEFAULT_TELEMETRY_QUEUE_CAPACITY);
     let (retired_tx, retired_rx) = RingBuffer::new(DEFAULT_RETIRED_QUEUE_CAPACITY);
@@ -282,6 +311,7 @@ pub(crate) fn create_channel_pair() -> (EngineControl, RendererChannels) {
         telemetry_rx,
         retired_rx,
         latest_telemetry: None,
+        transport_frame_atomic,
     };
     let renderer = RendererChannels {
         command_rx,

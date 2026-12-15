@@ -203,14 +203,19 @@ fn realtime_zero_alloc_multitrack_loop_200_blocks() -> TestResult {
     let mut all_finite = true;
     let mut telemetry_count = 0_usize;
 
-    // 启动严格堆分配/释放计数：200 个 64 帧循环块叠加手势调参与遥测拉取必须 0 分配、0 释放。
+    // 启动严格堆分配/释放计数：200 个 64 帧循环块叠加节拍器、手势调参与遥测拉取必须 0 分配、0 释放。
     ALLOC_COUNT.store(0, Ordering::SeqCst);
     DEALLOC_COUNT.store(0, Ordering::SeqCst);
     COUNTING_ENABLED.store(true, Ordering::SeqCst);
 
+    let mut observed_frame = Frame::ZERO;
     for block_idx in 0..200_usize {
-        if block_idx == 40 {
+        if block_idx == 10 {
+            let _ = ctrl.set_metronome(true, 0.35);
+        } else if block_idx == 40 {
             let _ = ctrl.set_device_param(&delay_node_id, delay_mix_param, 0.45);
+        } else if block_idx == 75 {
+            let _ = ctrl.trigger_metronome_click(false);
         } else if block_idx == 100 {
             let _ = ctrl.set_track_mixer(
                 &piano_track_id,
@@ -219,6 +224,8 @@ fn realtime_zero_alloc_multitrack_loop_200_blocks() -> TestResult {
                 false,
                 false,
             );
+        } else if block_idx == 150 {
+            let _ = ctrl.set_metronome(false, 0.35);
         }
 
         if let Ok(slice) = StereoSliceMut::new(&mut out_left, &mut out_right) {
@@ -235,6 +242,7 @@ fn realtime_zero_alloc_multitrack_loop_200_blocks() -> TestResult {
         if ctrl.poll_telemetry().is_some() {
             telemetry_count += 1;
         }
+        observed_frame = ctrl.current_frame_relaxed();
     }
 
     COUNTING_ENABLED.store(false, Ordering::SeqCst);
@@ -247,6 +255,11 @@ fn realtime_zero_alloc_multitrack_loop_200_blocks() -> TestResult {
         "多轨钢琴+合成器+延迟循环工程应产生清晰信号，实测峰值 {max_peak}"
     );
     assert_eq!(telemetry_count, 200, "每块应产出一帧无锁遥测数据");
+    assert_eq!(
+        observed_frame,
+        renderer.transport_frame(),
+        "共享原子走带游标应与渲染器末帧严格一致"
+    );
     assert_eq!(
         allocs, 0,
         "音频线程 200 块循环渲染期间发生堆分配：{allocs} 次"

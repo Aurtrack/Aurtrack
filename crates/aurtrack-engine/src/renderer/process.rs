@@ -1,12 +1,13 @@
 use aurtrack_core::{
     DEFAULT_BLOCK_SIZE, EventBuffer, Frame, NoteEvent, ProcessContext, SampleRate, StereoBlock,
-    Tempo,
+    Tempo, TimeSignature,
 };
 use aurtrack_doc::TrackKind;
 
 use super::routing::{SendStage, accumulate_to_target, add_scaled_stereo, route_sends_for_stage};
 use super::scheduler::{collect_track_notes, mix_audio_clips, run_device_chain};
 use crate::control::MAX_TELEMETRY_TRACKS;
+use crate::metronome::MetronomeState;
 use crate::mixer::{ChannelAutomation, sanitize_sample};
 use crate::session::{CompiledBus, CompiledTrack, PreparedSession};
 
@@ -46,6 +47,7 @@ impl ScratchBuffers {
 pub(super) struct SegmentSpec {
     pub(super) sample_rate: SampleRate,
     pub(super) tempo: Tempo,
+    pub(super) time_signature: TimeSignature,
     pub(super) seg_start: Frame,
     pub(super) seg_len: usize,
     pub(super) is_playing: bool,
@@ -91,6 +93,7 @@ impl SegmentPeaks {
 pub(super) fn render_segment(
     session: &mut PreparedSession,
     scratch: &mut ScratchBuffers,
+    metronome: &mut MetronomeState,
     spec: SegmentSpec,
     out_left: &mut [f32],
     out_right: &mut [f32],
@@ -119,6 +122,16 @@ pub(super) fn render_segment(
     let master_peak =
         finalize_master_output(session, &mut scratch.master_buf, spec, out_left, out_right);
     peaks.merge_master(master_peak);
+    // 在总输出定型之后叠加节拍器，避免总推子衰减或静音影响监听点击，并保持输出钳位有限。
+    metronome.process_segment(
+        spec.seg_start.as_i64(),
+        spec.seg_len,
+        spec.is_playing,
+        spec.tempo,
+        spec.time_signature,
+        out_left,
+        out_right,
+    );
 }
 
 fn process_single_track(

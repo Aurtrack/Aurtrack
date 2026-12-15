@@ -9,7 +9,8 @@ use std::sync::Arc;
 
 use aurtrack_core::{
     BlockProcessor, BusId, DEFAULT_BLOCK_SIZE, Frame, Latency, MidiPitch, NodeId, NoteEvent,
-    ParamEvent, ParameterDescriptor, SampleRate, StereoBlock, Tempo, TrackId, Velocity,
+    ParamEvent, ParameterDescriptor, SampleRate, StereoBlock, Tempo, TimeSignature, TrackId,
+    Velocity,
 };
 use aurtrack_doc::{Project, TrackKind};
 use aurtrack_media::DecodedAudio;
@@ -194,6 +195,8 @@ pub(crate) struct CompiledBus {
 pub struct PreparedSession {
     pub(crate) sample_rate: SampleRate,
     pub(crate) tempo: Tempo,
+    /// 编译期捕获的工程拍号，供实时节拍器判定每拍帧长与小节强拍。
+    pub time_signature: TimeSignature,
     pub(crate) loop_enabled: bool,
     pub(crate) loop_start: Frame,
     pub(crate) loop_end: Frame,
@@ -222,6 +225,10 @@ impl PreparedSession {
 
     pub const fn tempo(&self) -> Tempo {
         self.tempo
+    }
+
+    pub const fn time_signature(&self) -> TimeSignature {
+        self.time_signature
     }
 
     pub const fn loop_enabled(&self) -> bool {

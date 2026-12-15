@@ -25,9 +25,13 @@ impl EngineRenderer {
                     self.is_playing = false;
                     self.schedule_all_notes_off();
                 }
+                self.metronome.reset_cursor();
+                self.sync_transport_frame_atomic();
             },
             RealtimeCommand::Seek(target) => {
                 self.transport_frame = target.max(Frame::ZERO);
+                self.metronome.reset_cursor();
+                self.sync_transport_frame_atomic();
                 if self.is_playing {
                     self.schedule_all_notes_off();
                 }
@@ -81,6 +85,12 @@ impl EngineRenderer {
                 velocity,
                 on,
             } => self.apply_audition_note(track_id, pitch, velocity, on),
+            RealtimeCommand::SetMetronome { enabled, gain } => {
+                self.metronome.set_config(enabled, gain);
+            },
+            RealtimeCommand::TriggerMetronomeClick { accent } => {
+                self.metronome.trigger_click(accent);
+            },
             RealtimeCommand::SwapSession(new_session) => self.apply_swap_session(new_session),
         }
     }
@@ -186,6 +196,7 @@ impl EngineRenderer {
         self.loop_start = new_session.loop_start;
         self.loop_end = new_session.loop_end;
         self.sample_rate = new_session.sample_rate;
+        self.metronome.set_sample_rate(new_session.sample_rate);
 
         let retired_old = mem::replace(&mut self.session, new_session);
         // 将旧会话（含未迁移的旧处理器与换出的空白新处理器）退回控制线程释放。

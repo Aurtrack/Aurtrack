@@ -80,6 +80,7 @@ pub(super) fn compile_session(
     let mut session = PreparedSession {
         sample_rate,
         tempo,
+        time_signature: project.time_signature,
         loop_enabled: project.loop_enabled,
         loop_start,
         loop_end,

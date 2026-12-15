@@ -1,4 +1,6 @@
-use aurtrack_core::{BusId, Frame, Gain, MidiPitch, NodeId, Pan, TrackId, Velocity};
+use aurtrack_core::{
+    BusId, Frame, Gain, MidiPitch, NodeId, Pan, TrackId, Velocity, safe_clamp_f32,
+};
 
 use crate::{EngineError, PreparedSession};
 
@@ -77,6 +79,13 @@ pub enum ControlMessage {
         velocity: Velocity,
         on: bool,
     },
+    SetMetronome {
+        enabled: bool,
+        gain: f32,
+    },
+    TriggerMetronomeClick {
+        accent: bool,
+    },
     SwapSession(Box<PreparedSession>),
 }
 
@@ -122,6 +131,13 @@ pub(crate) enum RealtimeCommand {
         pitch: MidiPitch,
         velocity: Velocity,
         on: bool,
+    },
+    SetMetronome {
+        enabled: bool,
+        gain: f32,
+    },
+    TriggerMetronomeClick {
+        accent: bool,
     },
     SwapSession(Box<PreparedSession>),
 }
@@ -191,6 +207,13 @@ impl RealtimeCommand {
                 velocity,
                 on,
             }),
+            ControlMessage::SetMetronome { enabled, gain } => Ok(Self::SetMetronome {
+                enabled,
+                gain: safe_clamp_f32(gain, 0.0, 1.0),
+            }),
+            ControlMessage::TriggerMetronomeClick { accent } => {
+                Ok(Self::TriggerMetronomeClick { accent })
+            },
             ControlMessage::SwapSession(session) => Ok(Self::SwapSession(session)),
         }
     }

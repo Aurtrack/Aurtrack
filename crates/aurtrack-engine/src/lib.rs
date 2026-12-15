@@ -17,6 +17,7 @@ pub mod automation;
 pub mod control;
 pub mod error;
 pub mod factory;
+pub mod metronome;
 mod mixer;
 pub mod pdc;
 pub mod render;
@@ -36,6 +37,7 @@ pub use control::{
 };
 pub use error::EngineError;
 pub use factory::{NoopPluginFactory, PluginFactory};
+pub use metronome::{DEFAULT_METRONOME_GAIN, MetronomeState};
 pub use pdc::PdcDelayLine;
 pub use render::{RenderedAudio, render_offline};
 pub use renderer::{EngineRenderer, create_engine_pair};
