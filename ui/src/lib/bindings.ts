@@ -77,6 +77,43 @@ export type AudioDeviceDto = {
 	sample_rate: number,
 };
 
+/**  针对单一参数目标的时间线自动化通道快照。 */
+export type AutomationLaneDto = {
+	id: string,
+	target: AutomationTargetDto,
+	label: string,
+	/**  数值语义类别：`"gain"` | `"pan"` | `"mute"` | `"param"`。 */
+	value_kind: string,
+	min: number,
+	max: number,
+	unit: string,
+	enabled: boolean,
+	points: AutomationPointDto[],
+};
+
+/**  自动化通道上的单个控制点快照（时间单位为 960 PPQ `Tick`）。 */
+export type AutomationPointDto = {
+	id: string,
+	tick: number,
+	value: number,
+	/**  插值曲线形态：`"linear"` | `"step"` | `"smooth"`。 */
+	curve: string,
+};
+
+/**  自动化通道绑定的工程参数目标快照（扁平化结构，与 `AutomationTarget` 一一对应）。 */
+export type AutomationTargetDto = {
+	/**
+	 *  目标种类：`"track_gain"` | `"track_pan"` | `"track_mute"` | `"track_send_gain"` |
+	 *  `"bus_gain"` | `"bus_pan"` | `"bus_mute"` | `"master_gain"` | `"master_pan"` | `"device_param"`。
+	 */
+	kind: string,
+	track_id: string | null,
+	bus_id: string | null,
+	target_bus_id: string | null,
+	device_id: string | null,
+	param_key: string | null,
+};
+
 /**  自定义辅助/子混音总线快照。 */
 export type BusDto = {
 	id: string,
@@ -322,6 +359,7 @@ export type ProjectSnapshotDto = {
 	tracks: TrackDto[],
 	assets: AssetDto[],
 	groups: GroupSummaryDto[],
+	automation: AutomationLaneDto[],
 };
 
 /**  重复区跨迭代携带槽快照。 */

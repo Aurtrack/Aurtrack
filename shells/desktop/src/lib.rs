@@ -18,11 +18,14 @@ pub mod dto;
 pub mod dto_nodes;
 mod events;
 pub mod snapshot;
+pub mod snapshot_automation;
 pub mod snapshot_nodes;
 pub mod state;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_automation;
 #[cfg(test)]
 mod tests_nodes;
 

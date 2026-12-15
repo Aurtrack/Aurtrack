@@ -21,6 +21,8 @@ use crate::dto::{
     ProjectSnapshotDto, TrackDto, WaveformTileDto,
 };
 
+use crate::snapshot_automation::automation_lanes_to_dto;
+
 /// 将纯数据工程文档映射为桌面端只读快照 DTO。
 pub fn project_to_dto(project: &Project, project_id: &str) -> ProjectSnapshotDto {
     let buses = project
@@ -52,6 +54,7 @@ pub fn project_to_dto(project: &Project, project_id: &str) -> ProjectSnapshotDto
         tracks,
         assets,
         groups,
+        automation: automation_lanes_to_dto(project),
     }
 }
 
@@ -437,7 +440,10 @@ fn describe_group(group: &NodeGroup) -> String {
     }
 }
 
-fn find_device_slot<'a>(project: &'a Project, node_id: &NodeId) -> Option<&'a DeviceSlot> {
+pub(crate) fn find_device_slot<'a>(
+    project: &'a Project,
+    node_id: &NodeId,
+) -> Option<&'a DeviceSlot> {
     project
         .tracks
         .iter()

@@ -264,6 +264,9 @@ fn specta_bindings_export_is_valid_typescript() {
     let required_types = [
         "DesktopBootstrapDto",
         "ProjectSnapshotDto",
+        "AutomationTargetDto",
+        "AutomationPointDto",
+        "AutomationLaneDto",
         "TrackDto",
         "ClipDto",
         "NoteDto",
@@ -351,6 +354,10 @@ fn ui_bindings_file_is_in_sync() {
         assert_eq!(
             actual, expected,
             "ui/src/lib/bindings.ts 与后端 Specta 契约不一致，请重新运行 AURTRACK_WRITE_BINDINGS=1 cargo test -p aurtrack-desktop"
+        );
+        assert!(
+            !actual.contains("bigint"),
+            "ui/src/lib/bindings.ts 不应包含 bigint 类型"
         );
     } else {
         assert_ne!(expected.trim(), "");

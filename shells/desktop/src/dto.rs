@@ -127,6 +127,47 @@ pub struct GroupSummaryDto {
     pub is_builtin: bool,
 }
 
+/// 自动化通道绑定的工程参数目标快照（扁平化结构，与 `AutomationTarget` 一一对应）。
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct AutomationTargetDto {
+    /// 目标种类：`"track_gain"` | `"track_pan"` | `"track_mute"` | `"track_send_gain"` |
+    /// `"bus_gain"` | `"bus_pan"` | `"bus_mute"` | `"master_gain"` | `"master_pan"` | `"device_param"`。
+    pub kind: String,
+    pub track_id: Option<String>,
+    pub bus_id: Option<String>,
+    pub target_bus_id: Option<String>,
+    pub device_id: Option<String>,
+    pub param_key: Option<String>,
+}
+
+/// 自动化通道上的单个控制点快照（时间单位为 960 PPQ `Tick`）。
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+pub struct AutomationPointDto {
+    pub id: String,
+    pub tick: f64,
+    pub value: f64,
+    /// 插值曲线形态：`"linear"` | `"step"` | `"smooth"`。
+    pub curve: String,
+}
+
+/// 针对单一参数目标的时间线自动化通道快照。
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+pub struct AutomationLaneDto {
+    pub id: String,
+    pub target: AutomationTargetDto,
+    pub label: String,
+    /// 数值语义类别：`"gain"` | `"pan"` | `"mute"` | `"param"`。
+    pub value_kind: String,
+    pub min: f64,
+    pub max: f64,
+    pub unit: String,
+    pub enabled: bool,
+    pub points: Vec<AutomationPointDto>,
+}
+
 /// 完整音乐工程的桌面前端只读快照。
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
@@ -146,6 +187,7 @@ pub struct ProjectSnapshotDto {
     pub tracks: Vec<TrackDto>,
     pub assets: Vec<AssetDto>,
     pub groups: Vec<GroupSummaryDto>,
+    pub automation: Vec<AutomationLaneDto>,
 }
 
 /// 撤销与重做栈状态摘要。
