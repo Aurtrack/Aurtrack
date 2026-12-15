@@ -106,7 +106,7 @@ pub(super) fn run_device_chain(
         if device.bypassed {
             continue;
         }
-        fill_device_events(device, track_notes, event_buf);
+        fill_device_events(device, ctx, track_notes, event_buf);
 
         let (input, output) = if a_is_current {
             (work_a.as_slice(), work_b.as_slice_mut())
@@ -128,6 +128,7 @@ pub(super) fn run_device_chain(
 
 fn fill_device_events(
     device: &mut CompiledDevice,
+    ctx: &ProcessContext,
     track_notes: &[NoteEvent],
     event_buf: &mut EventBuffer,
 ) {
@@ -135,16 +136,33 @@ fn fill_device_events(
     for &note in track_notes {
         let _ = event_buf.push_note(note);
     }
+    let automation_active = ctx.is_playing && ctx.frames > 0 && !device.param_automation.is_empty();
     if device.pending_initial_params {
         for &(param_id, value) in &device.target_params {
+            // 播放态下受自动化驱动的参数由下方 `collect_device_param_events` 在 offset 0 精确写入，
+            // 跳过静态初始事件可避免重复占位及 CLAP 宿主不稳定排序覆盖自动化首值。
+            if automation_active && device.has_param_automation(param_id) {
+                continue;
+            }
             let _ = event_buf.push_param(ParamEvent::new(0, param_id, value));
         }
         device.pending_initial_params = false;
     }
-    for &param_ev in &device.pending_param_events[..device.pending_param_len] {
+    for idx in 0..device.pending_param_len {
+        let param_ev = device.pending_param_events[idx];
+        if automation_active && device.has_param_automation(param_ev.param_id) {
+            continue;
+        }
         let _ = event_buf.push_param(param_ev);
     }
     device.pending_param_len = 0;
+
+    if automation_active {
+        let seg_start = ctx.transport_frame.as_i64();
+        for (param_id, lane) in &device.param_automation {
+            lane.collect_device_param_events(*param_id, seg_start, ctx.frames, event_buf);
+        }
+    }
 }
 
 fn scheduled_to_note_event(ev: ScheduledNoteEvent, sample_offset: u32) -> NoteEvent {

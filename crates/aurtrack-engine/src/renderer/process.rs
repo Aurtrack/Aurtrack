@@ -4,14 +4,15 @@ use aurtrack_core::{
 };
 use aurtrack_doc::TrackKind;
 
+use super::routing::{SendStage, accumulate_to_target, add_scaled_stereo, route_sends_for_stage};
 use super::scheduler::{collect_track_notes, mix_audio_clips, run_device_chain};
 use crate::control::MAX_TELEMETRY_TRACKS;
-use crate::mixer::sanitize_sample;
-use crate::session::{BusTarget, CompiledBus, CompiledSend, CompiledTrack, PreparedSession};
+use crate::mixer::{ChannelAutomation, sanitize_sample};
+use crate::session::{CompiledBus, CompiledTrack, PreparedSession};
 
 /// 单子段预分配事件容量上限，音频线程只清零复用，绝不扩容。
 const TRACK_NOTE_BUFFER_CAPACITY: usize = 256;
-const DEVICE_PARAM_BUFFER_CAPACITY: usize = 64;
+const DEVICE_PARAM_BUFFER_CAPACITY: usize = 256;
 
 /// 音频线程预分配的工作缓冲组，保证整个多轨混音管线严格零堆分配。
 #[derive(Debug)]
@@ -49,6 +50,7 @@ pub(super) struct SegmentSpec {
     pub(super) seg_len: usize,
     pub(super) is_playing: bool,
     pub(super) any_track_solo: bool,
+    pub(super) any_bus_solo: bool,
 }
 
 /// 单个子段的峰值汇总结构（用于在外部 64 帧块跨越循环边界时合并两段峰值）。
@@ -114,13 +116,8 @@ pub(super) fn render_segment(
         process_single_bus(bus, scratch, spec);
     }
 
-    let master_peak = finalize_master_output(
-        session,
-        &mut scratch.master_buf,
-        spec.seg_len,
-        out_left,
-        out_right,
-    );
+    let master_peak =
+        finalize_master_output(session, &mut scratch.master_buf, spec, out_left, out_right);
     peaks.merge_master(master_peak);
 }
 
@@ -190,44 +187,73 @@ fn route_track_outputs(
     spec: SegmentSpec,
 ) -> (f32, f32) {
     let seg_len = spec.seg_len;
+    let seg_start = spec.seg_start.as_i64();
+    let active_mute_auto = spec
+        .is_playing
+        .then_some(track.mute_auto.as_ref())
+        .flatten();
+    let solo_allows = !spec.any_track_solo || track.mixer.solo;
 
     // 推子前发送：忽略轨道推子增益与声像，仅受轨级 Mute/Solo 门控并走独立 PDC 延迟线。
-    let pre_fader_audible = track.mixer.is_effectively_audible(spec.any_track_solo);
-    for send in &mut track.sends {
-        if send.pre_fader {
-            route_send_signal(
-                post_fx,
-                scratch_send,
-                send,
-                pre_fader_audible,
-                buses,
-                master_buf,
-                seg_len,
-            );
-        }
-    }
+    let pre_fader_audible = if active_mute_auto.is_some() {
+        solo_allows
+    } else {
+        track.mixer.is_effectively_audible(spec.any_track_solo)
+    };
+    let pre_fader_mute_auto = pre_fader_audible.then_some(active_mute_auto).flatten();
+    route_sends_for_stage(
+        SendStage {
+            pre_fader: true,
+            feed_source: pre_fader_audible,
+            seg_start,
+            seg_len,
+            is_playing: spec.is_playing,
+            mute_auto: pre_fader_mute_auto,
+        },
+        &mut track.sends,
+        &track.send_gain_auto,
+        post_fx,
+        scratch_send,
+        buses,
+        master_buf,
+    );
 
-    // 应用轨道平滑立体声增益/声像/Mute/Solo，得到推子后信号与本轨峰值。
+    // 应用轨道立体声增益/声像/Mute/Solo（命中自动化时按采样求值，否则走平滑快路径）。
+    let track_auto = ChannelAutomation::for_segment(
+        spec.is_playing,
+        track.gain_auto.as_ref(),
+        track.pan_auto.as_ref(),
+        track.mute_auto.as_ref(),
+    );
     let track_peak = {
         let mut post_fx_slice = post_fx.as_slice_mut();
         let (post_l, post_r) = post_fx_slice.channels_mut();
-        track.mixer.apply_in_place(post_l, post_r)
+        track.mixer.apply_with_automation(
+            post_l,
+            post_r,
+            seg_start,
+            spec.any_track_solo,
+            track_auto,
+        )
     };
 
     // 推子后发送：使用推子后信号并走各自独立 PDC 延迟线。
-    for send in &mut track.sends {
-        if !send.pre_fader {
-            route_send_signal(
-                post_fx,
-                scratch_send,
-                send,
-                true,
-                buses,
-                master_buf,
-                seg_len,
-            );
-        }
-    }
+    route_sends_for_stage(
+        SendStage {
+            pre_fader: false,
+            feed_source: true,
+            seg_start,
+            seg_len,
+            is_playing: spec.is_playing,
+            mute_auto: None,
+        },
+        &mut track.sends,
+        &track.send_gain_auto,
+        post_fx,
+        scratch_send,
+        buses,
+        master_buf,
+    );
 
     // 轨道主输出经过主输出 PDC 延迟对齐后混入目标总线。
     track.output_pdc.process_block(post_fx.as_slice_mut());
@@ -275,10 +301,22 @@ fn process_single_bus(bus: &mut CompiledBus, scratch: &mut ScratchBuffers, spec:
         &mut scratch.work_b
     };
 
+    let bus_auto = ChannelAutomation::for_segment(
+        spec.is_playing,
+        bus.gain_auto.as_ref(),
+        bus.pan_auto.as_ref(),
+        bus.mute_auto.as_ref(),
+    );
     {
         let mut bus_out_slice = bus_out.as_slice_mut();
         let (bus_l, bus_r) = bus_out_slice.channels_mut();
-        let _ = bus.mixer.apply_in_place(bus_l, bus_r);
+        let _ = bus.mixer.apply_with_automation(
+            bus_l,
+            bus_r,
+            spec.seg_start.as_i64(),
+            spec.any_bus_solo,
+            bus_auto,
+        );
     }
     bus.output_pdc.process_block(bus_out.as_slice_mut());
     {
@@ -298,90 +336,32 @@ fn process_single_bus(bus: &mut CompiledBus, scratch: &mut ScratchBuffers, spec:
 fn finalize_master_output(
     session: &mut PreparedSession,
     master_buf: &mut StereoBlock,
-    seg_len: usize,
+    spec: SegmentSpec,
     out_left: &mut [f32],
     out_right: &mut [f32],
 ) -> (f32, f32) {
+    let master_auto = ChannelAutomation::for_segment(
+        spec.is_playing,
+        session.master_gain_auto.as_ref(),
+        session.master_pan_auto.as_ref(),
+        None,
+    );
     let peak = {
         let mut master_slice = master_buf.as_slice_mut();
         let (master_l, master_r) = master_slice.channels_mut();
-        session.master_mixer.apply_in_place(master_l, master_r)
+        session.master_mixer.apply_with_automation(
+            master_l,
+            master_r,
+            spec.seg_start.as_i64(),
+            false,
+            master_auto,
+        )
     };
     let src_l = master_buf.left();
     let src_r = master_buf.right();
-    for idx in 0..seg_len {
+    for idx in 0..spec.seg_len {
         out_left[idx] = sanitize_sample(src_l[idx]);
         out_right[idx] = sanitize_sample(src_r[idx]);
     }
     peak
-}
-
-fn route_send_signal(
-    source: &StereoBlock,
-    scratch_send: &mut StereoBlock,
-    send: &mut CompiledSend,
-    feed_source: bool,
-    buses: &mut [CompiledBus],
-    master_buf: &mut StereoBlock,
-    seg_len: usize,
-) {
-    let _ = scratch_send.set_frames(seg_len);
-    if feed_source {
-        scratch_send.as_slice_mut().copy_from(source.as_slice());
-    } else {
-        // 静音状态下仍用零样本冲刷 PDC 延迟线，避免后续取消静音时吐出历史残留样本。
-        scratch_send.clear();
-    }
-    send.pdc.process_block(scratch_send.as_slice_mut());
-    if send.gain <= 0.0 {
-        return;
-    }
-    accumulate_to_target(
-        send.target,
-        scratch_send.left(),
-        scratch_send.right(),
-        send.gain,
-        buses,
-        master_buf,
-        seg_len,
-    );
-}
-
-fn accumulate_to_target(
-    target: BusTarget,
-    src_left: &[f32],
-    src_right: &[f32],
-    gain: f32,
-    buses: &mut [CompiledBus],
-    master_buf: &mut StereoBlock,
-    seg_len: usize,
-) {
-    match target {
-        BusTarget::Master => {
-            let mut master_slice = master_buf.as_slice_mut();
-            let (dst_l, dst_r) = master_slice.channels_mut();
-            add_scaled_stereo(dst_l, dst_r, src_left, src_right, gain, seg_len);
-        },
-        BusTarget::Bus(bus_idx) => {
-            if let Some(bus) = buses.get_mut(bus_idx) {
-                let mut bus_slice = bus.buffer.as_slice_mut();
-                let (dst_l, dst_r) = bus_slice.channels_mut();
-                add_scaled_stereo(dst_l, dst_r, src_left, src_right, gain, seg_len);
-            }
-        },
-    }
-}
-
-fn add_scaled_stereo(
-    dst_left: &mut [f32],
-    dst_right: &mut [f32],
-    src_left: &[f32],
-    src_right: &[f32],
-    gain: f32,
-    frames: usize,
-) {
-    for idx in 0..frames {
-        dst_left[idx] += sanitize_sample(src_left[idx]) * gain;
-        dst_right[idx] += sanitize_sample(src_right[idx]) * gain;
-    }
 }

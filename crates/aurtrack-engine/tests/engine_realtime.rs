@@ -3,10 +3,13 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use aurtrack_core::{
-    BusId, ClipId, DEFAULT_BLOCK_SIZE, Frame, Gain, GroupId, MidiPitch, NodeId, NoteId, Pan,
-    StereoSliceMut, Tick, TrackId, Velocity,
+    AutomationLaneId, AutomationPointId, BusId, ClipId, DEFAULT_BLOCK_SIZE, Frame, Gain, GroupId,
+    MidiPitch, NodeId, NoteId, Pan, StereoSliceMut, Tick, TrackId, Velocity,
 };
-use aurtrack_doc::{Bus, BusSend, Clip, DeviceSlot, MixerChannel, Note, Project, Track, TrackKind};
+use aurtrack_doc::{
+    AutomationCurve, AutomationLane, AutomationPoint, AutomationTarget, Bus, BusSend, Clip,
+    DeviceSlot, MixerChannel, Note, Project, Track, TrackKind,
+};
 use aurtrack_graph::{PRESET_FX_DELAY, PRESET_PIANO_TRANSPARENT, PRESET_SYNTH_BASIC};
 
 use aurtrack_engine::{
@@ -319,5 +322,110 @@ fn realtime_and_offline_render_are_bit_exact_with_loop_enabled() -> TestResult {
             offline.right[idx]
         );
     }
+    Ok(())
+}
+
+#[test]
+fn realtime_zero_alloc_with_active_automation_and_swap() -> TestResult {
+    let _guard = ALLOC_SERIAL_GUARD
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+
+    let (mut project, delay_node_id, piano_track_id) = build_multitrack_loop_project()?;
+    let fx_bus_id = BusId::new("bus-delay-send")?;
+    let mk_pt = |id: &str, tick: i64, val: f64, curve: AutomationCurve| {
+        Ok::<_, Box<dyn std::error::Error>>(
+            AutomationPoint::new(AutomationPointId::new(id)?, Tick(tick), val).with_curve(curve),
+        )
+    };
+    project = project
+        .with_automation_lane(
+            AutomationLane::new(
+                AutomationLaneId::new("aut-rt-gain")?,
+                AutomationTarget::TrackGain {
+                    track_id: piano_track_id.clone(),
+                },
+            )
+            .with_points(vec![
+                mk_pt("apt-rg0", 0, 0.4, AutomationCurve::Linear)?,
+                mk_pt("apt-rg1", 120, 0.95, AutomationCurve::Smooth)?,
+            ]),
+        )
+        .with_automation_lane(
+            AutomationLane::new(
+                AutomationLaneId::new("aut-rt-pan")?,
+                AutomationTarget::TrackPan {
+                    track_id: piano_track_id.clone(),
+                },
+            )
+            .with_points(vec![
+                mk_pt("apt-rp0", 0, -0.5, AutomationCurve::Smooth)?,
+                mk_pt("apt-rp1", 160, 0.5, AutomationCurve::Linear)?,
+            ]),
+        )
+        .with_automation_lane(
+            AutomationLane::new(
+                AutomationLaneId::new("aut-rt-send")?,
+                AutomationTarget::TrackSendGain {
+                    track_id: piano_track_id,
+                    target_bus_id: fx_bus_id,
+                },
+            )
+            .with_points(vec![
+                mk_pt("apt-rs0", 0, 0.1, AutomationCurve::Step)?,
+                mk_pt("apt-rs1", 80, 0.4, AutomationCurve::Linear)?,
+            ]),
+        )
+        .with_automation_lane(
+            AutomationLane::new(
+                AutomationLaneId::new("aut-rt-mix")?,
+                AutomationTarget::DeviceParam {
+                    device_id: delay_node_id,
+                    param_key: "mix".to_owned(),
+                },
+            )
+            .with_points(vec![
+                mk_pt("apt-rm0", 0, 0.1, AutomationCurve::Linear)?,
+                mk_pt("apt-rm1", 100, 0.6, AutomationCurve::Step)?,
+            ]),
+        );
+
+    let media = LoadedMediaBank::new(project.sample_rate);
+    let session = PreparedSession::compile(&project, &media, &NoopPluginFactory)?;
+    let swap_session = PreparedSession::compile(&project, &media, &NoopPluginFactory)?;
+    let (mut ctrl, mut renderer) = create_engine_pair(session, project.sample_rate);
+    ctrl.play()?;
+
+    let mut out_left = [0.0_f32; DEFAULT_BLOCK_SIZE];
+    let mut out_right = [0.0_f32; DEFAULT_BLOCK_SIZE];
+    let mut pending_swap = Some(swap_session);
+
+    ALLOC_COUNT.store(0, Ordering::SeqCst);
+    DEALLOC_COUNT.store(0, Ordering::SeqCst);
+    COUNTING_ENABLED.store(true, Ordering::SeqCst);
+
+    for block_idx in 0..200_usize {
+        if block_idx == 64
+            && let Some(next) = pending_swap.take()
+        {
+            // `swap_session` 在控制线程侧执行 `Box::new` 封装；暂停计数仅统计音频线程 `process_block`。
+            COUNTING_ENABLED.store(false, Ordering::SeqCst);
+            let _ = ctrl.swap_session(next);
+            COUNTING_ENABLED.store(true, Ordering::SeqCst);
+        }
+        if let Ok(slice) = StereoSliceMut::new(&mut out_left, &mut out_right) {
+            renderer.process_block(slice);
+        }
+    }
+
+    COUNTING_ENABLED.store(false, Ordering::SeqCst);
+    let allocs = ALLOC_COUNT.load(Ordering::SeqCst);
+    let deallocs = DEALLOC_COUNT.load(Ordering::SeqCst);
+    assert_eq!(allocs, 0, "自动化实时渲染与热替换期间发生堆分配：{allocs}");
+    assert_eq!(
+        deallocs, 0,
+        "自动化实时渲染与热替换期间发生堆释放：{deallocs}"
+    );
+    assert_eq!(ctrl.drain_retired(), 1);
     Ok(())
 }

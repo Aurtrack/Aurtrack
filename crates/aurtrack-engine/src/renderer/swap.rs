@@ -258,7 +258,10 @@ fn try_migrate_device(old: &mut PreparedSession, new_dev: &mut CompiledDevice) {
         let changed = old_dev
             .find_target_param(param_id)
             .is_none_or(|old_value| (old_value - new_value).abs() > 1.0e-12);
-        if changed {
+        // 若参数在旧会话受自动化驱动而新会话已移除/禁用其通道，须恢复文档静态目标值。
+        let released_from_auto =
+            old_dev.has_param_automation(param_id) && !new_dev.has_param_automation(param_id);
+        if changed || released_from_auto {
             enqueue_param_only(new_dev, param_id, new_value);
         }
     }

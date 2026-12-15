@@ -7,6 +7,7 @@ use aurtrack_core::{
 use aurtrack_doc::{Bus, DeviceSlot, MASTER_BUS_ID, Project, Track, validate_project};
 use aurtrack_dsp::{MAX_POLYPHONY, MIN_POLYPHONY, compile_group};
 
+use super::automation::attach_project_automation;
 use super::events::compile_track_events;
 use super::pdc_plan::{RawBus, RawSend, RawTrack, resolve_global_pdc};
 use super::signature::{hash_clap_slot, hash_node_group_slot};
@@ -76,7 +77,7 @@ pub(super) fn compile_session(
     let master_audible = !project.master.muted;
     let master_mixer = ChannelMixerState::new(project.master, master_audible, sample_rate);
 
-    Ok(PreparedSession {
+    let mut session = PreparedSession {
         sample_rate,
         tempo,
         loop_enabled: project.loop_enabled,
@@ -85,9 +86,13 @@ pub(super) fn compile_session(
         total_frames,
         total_pdc_latency,
         master_mixer,
+        master_gain_auto: None,
+        master_pan_auto: None,
         buses,
         tracks,
-    })
+    };
+    attach_project_automation(project, &mut session);
+    Ok(session)
 }
 
 fn compile_bus(
@@ -103,6 +108,9 @@ fn compile_bus(
     let compiled = CompiledBus {
         id: bus.id.clone(),
         mixer: ChannelMixerState::new(bus.mixer, audible, project.sample_rate),
+        gain_auto: None,
+        pan_auto: None,
+        mute_auto: None,
         devices,
         output_pdc: PdcDelayLine::new(0),
         buffer: StereoBlock::with_capacity(DEFAULT_BLOCK_SIZE),
@@ -144,9 +152,13 @@ fn compile_track(
         id: track.id.clone(),
         kind: track.kind,
         mixer: ChannelMixerState::new(track.mixer, audible, project.sample_rate),
+        gain_auto: None,
+        pan_auto: None,
+        mute_auto: None,
         output_bus,
         output_pdc: PdcDelayLine::new(0),
         sends: Vec::with_capacity(raw_sends.len()),
+        send_gain_auto: vec![None; raw_sends.len()],
         devices,
         note_events,
         audio_clips,
@@ -289,6 +301,7 @@ fn compile_node_group_slot(
         latency,
         processor: Box::new(proc),
         target_params,
+        param_automation: Vec::new(),
         pending_initial_params: false,
         pending_param_events: [ParamEvent::new(0, 0, 0.0); MAX_PENDING_PARAM_EVENTS],
         pending_param_len: 0,
@@ -334,6 +347,7 @@ fn compile_clap_slot(
         latency,
         processor: proc,
         target_params,
+        param_automation: Vec::new(),
         pending_initial_params,
         pending_param_events: [ParamEvent::new(0, 0, 0.0); MAX_PENDING_PARAM_EVENTS],
         pending_param_len: 0,

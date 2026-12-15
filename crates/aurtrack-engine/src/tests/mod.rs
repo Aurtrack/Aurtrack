@@ -1,3 +1,4 @@
+mod automation_tests;
 mod mixer_pdc_tests;
 mod transport_analysis_tests;
 

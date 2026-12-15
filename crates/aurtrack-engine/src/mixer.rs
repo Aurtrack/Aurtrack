@@ -3,6 +3,8 @@ use std::f32::consts::SQRT_2;
 use aurtrack_core::{Gain, Pan, SampleRate, safe_clamp_f32};
 use aurtrack_doc::MixerChannel;
 
+use crate::automation::CompiledAutomationLane;
+
 /// 混音台推子与声像的线性斜坡平滑时长（5 毫秒，兼顾无爆音与瞬态响应）。
 const SMOOTH_TIME_SECONDS: f64 = 0.005;
 
@@ -93,6 +95,40 @@ impl SmoothedF32 {
     }
 }
 
+/// 单个混音通道在当前子段生效的可选自动化曲线集合（仅借用，零堆分配）。
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct ChannelAutomation<'a> {
+    pub(crate) gain: Option<&'a CompiledAutomationLane>,
+    pub(crate) pan: Option<&'a CompiledAutomationLane>,
+    pub(crate) mute: Option<&'a CompiledAutomationLane>,
+}
+
+impl<'a> ChannelAutomation<'a> {
+    /// 仅在走带播放态启用自动化曲线；暂停态返回空集合以保留静态混音台与平滑手势。
+    #[inline]
+    pub(crate) const fn for_segment(
+        is_playing: bool,
+        gain: Option<&'a CompiledAutomationLane>,
+        pan: Option<&'a CompiledAutomationLane>,
+        mute: Option<&'a CompiledAutomationLane>,
+    ) -> Self {
+        if is_playing {
+            Self { gain, pan, mute }
+        } else {
+            Self {
+                gain: None,
+                pan: None,
+                mute: None,
+            }
+        }
+    }
+
+    #[inline]
+    pub(crate) const fn is_empty(self) -> bool {
+        self.gain.is_none() && self.pan.is_none() && self.mute.is_none()
+    }
+}
+
 /// 立体声通道的实时混音运行态（维护推子/声像/Mute/Solo 及平滑后的左右增益系数）。
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ChannelMixerState {
@@ -176,6 +212,65 @@ impl ChannelMixerState {
             peak_l = peak_l.max(l.abs());
             peak_r = peak_r.max(r.abs());
         }
+        (peak_l, peak_r)
+    }
+
+    /// 在存在活跃自动化曲线时按采样精确求值并应用等功率立体声增益；
+    /// 无自动化曲线时直接退回 `apply_in_place` 平滑快路径。
+    ///
+    /// 自动化路径跳过 5 ms `SmoothedF32` 历史滞后，确保任意位置 `seek` 与从头连续播放逐位一致。
+    pub(crate) fn apply_with_automation(
+        &mut self,
+        left: &mut [f32],
+        right: &mut [f32],
+        seg_start: i64,
+        any_solo: bool,
+        auto: ChannelAutomation<'_>,
+    ) -> (f32, f32) {
+        if auto.is_empty() {
+            return self.apply_in_place(left, right);
+        }
+        let frames = left.len().min(right.len());
+        if frames == 0 {
+            return (0.0, 0.0);
+        }
+        let solo_allows = !any_solo || self.solo;
+        let mut peak_l = 0.0_f32;
+        let mut peak_r = 0.0_f32;
+        let mut last_scales = (0.0_f32, 0.0_f32);
+
+        for idx in 0..frames {
+            let frame = seg_start.saturating_add(idx as i64);
+            let gain = auto
+                .gain
+                .and_then(|lane| lane.evaluate_at_frame(frame))
+                .map_or(self.gain, |value| Gain::new(value as f32));
+            let pan = auto
+                .pan
+                .and_then(|lane| lane.evaluate_at_frame(frame))
+                .map_or(self.pan, |value| Pan::new(value as f32));
+            let muted = auto
+                .mute
+                .and_then(|lane| lane.evaluate_at_frame(frame))
+                .map_or(self.muted, |value| value.is_finite() && value >= 0.5);
+            let (sl, sr) = compute_stereo_scales(gain, pan, !muted && solo_allows);
+            last_scales = (sl, sr);
+
+            let l = sanitize_sample(left[idx]) * sl;
+            let r = sanitize_sample(right[idx]) * sr;
+            left[idx] = l;
+            right[idx] = r;
+            peak_l = peak_l.max(l.abs());
+            peak_r = peak_r.max(r.abs());
+        }
+
+        // 将平滑器当前值对齐到本段末采样并指向静态目标，避免停播或禁用自动化时从陈旧系数突跳。
+        let static_audible = self.is_effectively_audible(any_solo);
+        let (static_l, static_r) = compute_stereo_scales(self.gain, self.pan, static_audible);
+        self.left_scale.snap(last_scales.0);
+        self.left_scale.set_target(static_l);
+        self.right_scale.snap(last_scales.1);
+        self.right_scale.set_target(static_r);
         (peak_l, peak_r)
     }
 

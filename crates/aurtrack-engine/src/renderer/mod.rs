@@ -1,4 +1,5 @@
 mod process;
+mod routing;
 mod scheduler;
 mod swap;
 
@@ -90,6 +91,7 @@ impl EngineRenderer {
                 seg_len,
                 is_playing: self.is_playing,
                 any_track_solo: self.session.any_track_solo(),
+                any_bus_solo: self.session.any_bus_solo(),
             };
             render_segment(
                 &mut self.session,

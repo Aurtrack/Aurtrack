@@ -1,3 +1,4 @@
+mod automation;
 mod compile;
 mod events;
 mod pdc_plan;
@@ -14,6 +15,7 @@ use aurtrack_doc::{Project, TrackKind};
 use aurtrack_media::DecodedAudio;
 
 use self::signature::DeviceSignature;
+use crate::automation::CompiledAutomationLane;
 use crate::mixer::ChannelMixerState;
 use crate::pdc::PdcDelayLine;
 use crate::{EngineError, LoadedMediaBank, PluginFactory};
@@ -62,6 +64,7 @@ pub(crate) struct CompiledDevice {
     pub(crate) latency: Latency,
     pub(crate) processor: Box<dyn BlockProcessor>,
     pub(crate) target_params: Vec<(u32, f64)>,
+    pub(crate) param_automation: Vec<(u32, CompiledAutomationLane)>,
     pub(crate) pending_initial_params: bool,
     pub(crate) pending_param_events: [ParamEvent; MAX_PENDING_PARAM_EVENTS],
     pub(crate) pending_param_len: usize,
@@ -76,6 +79,7 @@ impl fmt::Debug for CompiledDevice {
             .field("bypassed", &self.bypassed)
             .field("latency", &self.latency)
             .field("target_params_len", &self.target_params.len())
+            .field("param_automation_len", &self.param_automation.len())
             .finish_non_exhaustive()
     }
 }
@@ -109,6 +113,11 @@ impl CompiledDevice {
             .iter()
             .find_map(|&(id, value)| (id == param_id).then_some(value))
     }
+
+    /// 查询指定 `param_id` 是否绑定了活跃的编译期自动化通道（零分配）。
+    pub(crate) fn has_param_automation(&self, param_id: u32) -> bool {
+        self.param_automation.iter().any(|(id, _)| *id == param_id)
+    }
 }
 
 /// 轨道指向某条总线的发送计划与独立 PDC 延迟补偿线。
@@ -126,9 +135,13 @@ pub(crate) struct CompiledTrack {
     pub(crate) id: TrackId,
     pub(crate) kind: TrackKind,
     pub(crate) mixer: ChannelMixerState,
+    pub(crate) gain_auto: Option<CompiledAutomationLane>,
+    pub(crate) pan_auto: Option<CompiledAutomationLane>,
+    pub(crate) mute_auto: Option<CompiledAutomationLane>,
     pub(crate) output_bus: BusTarget,
     pub(crate) output_pdc: PdcDelayLine,
     pub(crate) sends: Vec<CompiledSend>,
+    pub(crate) send_gain_auto: Vec<Option<CompiledAutomationLane>>,
     pub(crate) devices: Vec<CompiledDevice>,
     pub(crate) note_events: Vec<ScheduledNoteEvent>,
     pub(crate) audio_clips: Vec<ScheduledAudioClip>,
@@ -168,6 +181,9 @@ impl CompiledTrack {
 pub(crate) struct CompiledBus {
     pub(crate) id: BusId,
     pub(crate) mixer: ChannelMixerState,
+    pub(crate) gain_auto: Option<CompiledAutomationLane>,
+    pub(crate) pan_auto: Option<CompiledAutomationLane>,
+    pub(crate) mute_auto: Option<CompiledAutomationLane>,
     pub(crate) devices: Vec<CompiledDevice>,
     pub(crate) output_pdc: PdcDelayLine,
     pub(crate) buffer: StereoBlock,
@@ -184,6 +200,8 @@ pub struct PreparedSession {
     pub(crate) total_frames: Frame,
     pub(crate) total_pdc_latency: Latency,
     pub(crate) master_mixer: ChannelMixerState,
+    pub(crate) master_gain_auto: Option<CompiledAutomationLane>,
+    pub(crate) master_pan_auto: Option<CompiledAutomationLane>,
     pub(crate) buses: Vec<CompiledBus>,
     pub(crate) tracks: Vec<CompiledTrack>,
 }
@@ -297,5 +315,10 @@ impl PreparedSession {
     /// 查询是否存在处于 Solo 状态的轨道。
     pub(crate) fn any_track_solo(&self) -> bool {
         self.tracks.iter().any(|track| track.mixer.solo)
+    }
+
+    /// 查询是否存在处于 Solo 状态的自定义总线。
+    pub(crate) fn any_bus_solo(&self) -> bool {
+        self.buses.iter().any(|bus| bus.mixer.solo)
     }
 }

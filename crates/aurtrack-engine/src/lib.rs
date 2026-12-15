@@ -13,6 +13,7 @@
 
 pub mod analysis;
 pub mod assets;
+pub mod automation;
 pub mod control;
 pub mod error;
 pub mod factory;
@@ -27,6 +28,7 @@ mod tests;
 
 pub use analysis::analyze_audio;
 pub use assets::LoadedMediaBank;
+pub use automation::{CompiledAutomationLane, CompiledAutomationPoint};
 pub use control::{
     ControlMessage, DEFAULT_CONTROL_QUEUE_CAPACITY, DEFAULT_RETIRED_QUEUE_CAPACITY,
     DEFAULT_TELEMETRY_QUEUE_CAPACITY, EngineControl, MAX_TELEMETRY_TRACKS, RetiredResource,
