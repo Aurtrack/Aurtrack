@@ -1,10 +1,15 @@
 use std::collections::BTreeMap;
 
-use aurtrack_core::{AssetId, BusId, GroupId, SampleRate, Tempo, Tick, TimeSignature, TrackId};
+use aurtrack_core::{
+    AssetId, AutomationLaneId, BusId, GroupId, SampleRate, Tempo, Tick, TimeSignature, TrackId,
+};
 use aurtrack_graph::{NodeGroup, builtin_groups};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+pub use crate::automation::{
+    AutomationCurve, AutomationLane, AutomationPoint, AutomationTarget, automation_target_bounds,
+};
 pub use crate::mixer::{Bus, BusIdExt, BusSend, MASTER_BUS_ID, MixerChannel, master_bus_id};
 pub use crate::track::{
     Clip, ClipContent, DEFAULT_POLYPHONY, DeviceSlot, MediaAsset, Note, Track, TrackKind,
@@ -44,6 +49,8 @@ pub struct Project {
     pub groups: BTreeMap<GroupId, NodeGroup>,
     #[serde(default)]
     pub assets: BTreeMap<AssetId, MediaAsset>,
+    #[serde(default)]
+    pub automation: Vec<AutomationLane>,
 }
 
 impl Project {
@@ -71,6 +78,7 @@ impl Project {
             tracks: Vec::new(),
             groups: builtin_groups(),
             assets: BTreeMap::new(),
+            automation: Vec::new(),
         }
     }
 
@@ -146,6 +154,12 @@ impl Project {
         self
     }
 
+    #[must_use]
+    pub fn with_automation_lane(mut self, lane: AutomationLane) -> Self {
+        self.automation.push(lane);
+        self
+    }
+
     pub fn find_track(&self, id: &TrackId) -> Option<&Track> {
         self.tracks.iter().find(|track| track.id == *id)
     }
@@ -160,6 +174,17 @@ impl Project {
 
     pub fn find_bus_mut(&mut self, id: &BusId) -> Option<&mut Bus> {
         self.buses.iter_mut().find(|bus| bus.id == *id)
+    }
+
+    pub fn find_automation_lane(&self, id: &AutomationLaneId) -> Option<&AutomationLane> {
+        self.automation.iter().find(|lane| lane.id == *id)
+    }
+
+    pub fn find_automation_lane_mut(
+        &mut self,
+        id: &AutomationLaneId,
+    ) -> Option<&mut AutomationLane> {
+        self.automation.iter_mut().find(|lane| lane.id == *id)
     }
 
     /// 按 `blake3` 内容哈希查找已登记的媒体素材。

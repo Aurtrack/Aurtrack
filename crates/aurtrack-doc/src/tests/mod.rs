@@ -1,3 +1,4 @@
+mod automation_tests;
 mod store_tests;
 mod ui_layout_tests;
 mod validate_tests;
@@ -194,6 +195,7 @@ fn project_json_schema_contains_core_properties() -> TestResult {
         "tracks",
         "groups",
         "assets",
+        "automation",
     ] {
         assert!(
             properties.contains_key(key),

@@ -11,6 +11,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod automation;
 pub mod error;
 pub mod mixer;
 pub mod model;
@@ -18,10 +19,14 @@ pub mod schema;
 pub mod store;
 pub mod track;
 pub mod validate;
+mod validate_automation;
 
 #[cfg(test)]
 mod tests;
 
+pub use automation::{
+    AutomationCurve, AutomationLane, AutomationPoint, AutomationTarget, automation_target_bounds,
+};
 pub use error::DocError;
 pub use mixer::{Bus, BusIdExt, BusSend, MASTER_BUS_ID, MixerChannel, master_bus_id};
 pub use model::{DEFAULT_PROJECT_BARS, PROJECT_FORMAT_VERSION, Project};

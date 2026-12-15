@@ -11,6 +11,7 @@ use crate::mixer::{MixerChannel, master_bus_id};
 use crate::model::{PROJECT_FORMAT_VERSION, Project};
 use crate::store::sanitize_relative_path;
 use crate::track::{ClipContent, DeviceSlot, Note, Track, TrackKind};
+use crate::validate_automation::validate_automation;
 
 /// 对工程文档执行完整静态校验：版本、时间与循环、全局 ID 唯一性、引用完整性与节点组库。
 pub fn validate_project(project: &Project) -> Result<(), DocError> {
@@ -25,6 +26,7 @@ pub fn validate_project(project: &Project) -> Result<(), DocError> {
     let mut node_ids = BTreeSet::new();
     validate_buses(project, &mut bus_ids, &mut node_ids)?;
     validate_tracks(project, &bus_ids, &mut node_ids)?;
+    validate_automation(project)?;
     Ok(())
 }
 

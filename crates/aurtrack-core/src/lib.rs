@@ -23,7 +23,10 @@ pub use audio::{
 };
 pub use error::CoreError;
 pub use event::{EventBuffer, NoteEvent, ParamEvent};
-pub use ids::{AssetId, BusId, ClipId, GroupId, NodeId, NoteId, ParamId, TrackId};
+pub use ids::{
+    AssetId, AutomationLaneId, AutomationPointId, BusId, ClipId, GroupId, NodeId, NoteId, ParamId,
+    TrackId,
+};
 pub use processor::{BlockProcessor, ParameterDescriptor, ParameterUnit, ProcessContext};
 pub use time::{Frame, Latency, SampleRate, TICKS_PER_QUARTER, Tempo, Tick, TimeSignature};
 pub use units::{Gain, MidiPitch, NormalizedValue, Pan, Velocity, safe_clamp_f32, safe_clamp_f64};

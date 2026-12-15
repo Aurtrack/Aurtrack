@@ -92,6 +92,8 @@ define_id!(GroupId, "节点组稳定标识。", "grp");
 define_id!(AssetId, "媒体素材稳定标识。", "ast");
 define_id!(BusId, "混音总线稳定标识。", "bus");
 define_id!(ParamId, "参数稳定标识。", "prm");
+define_id!(AutomationLaneId, "自动化通道稳定标识。", "aml");
+define_id!(AutomationPointId, "自动化控制点稳定标识。", "amp");
 
 #[cfg(test)]
 mod tests {
@@ -104,6 +106,13 @@ mod tests {
         assert_ne!(a, b);
         assert_eq!(a.as_str().len(), 4 + 26);
         assert!(TrackId::new(a.as_str()).is_ok());
+
+        let lane = AutomationLaneId::generate();
+        let point = AutomationPointId::generate();
+        assert!(lane.as_str().starts_with("aml-"));
+        assert!(point.as_str().starts_with("amp-"));
+        assert_eq!(lane.as_str().len(), 4 + 26);
+        assert_eq!(point.as_str().len(), 4 + 26);
     }
 
     #[test]
