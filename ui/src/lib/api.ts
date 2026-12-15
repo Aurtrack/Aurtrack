@@ -283,6 +283,20 @@ export const dawApi = {
     return unwrapResult(await commands.scanPlugins(searchPaths));
   },
 
+  async openPluginGui(nodeId: string): Promise<void> {
+    if (!isTauriRuntime()) {
+      throw new Error('浏览器预览模式不支持打开 CLAP 原生插件界面');
+    }
+    unwrapResult(await commands.openPluginGui(nodeId));
+  },
+
+  async closePluginGui(nodeId: string): Promise<void> {
+    if (!isTauriRuntime()) {
+      throw new Error('浏览器预览模式不支持关闭 CLAP 原生插件界面');
+    }
+    unwrapResult(await commands.closePluginGui(nodeId));
+  },
+
   async pickProjectFolder(saveMode: boolean): Promise<string | null> {
     if (!isTauriRuntime()) return null;
     return unwrapResult(await commands.pickProjectFolder(saveMode));

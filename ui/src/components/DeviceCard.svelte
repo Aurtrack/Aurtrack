@@ -18,6 +18,7 @@
 
   let params = $state<DeviceParamDto[]>([]);
   let loading = $state(false);
+  let guiBusy = $state(false);
   let liveValues = $state<Record<number, number>>({});
   let gestures = new Map<number, GestureSession<number>>();
 
@@ -100,6 +101,20 @@
     void dawApi.previewDeviceParam(slot.id, param.id, param.default_value);
     void daw.setDeviceParam(slot.id, commandParamKey, param.default_value);
   }
+
+  async function togglePluginGui(): Promise<void> {
+    if (guiBusy) return;
+    guiBusy = true;
+    try {
+      if (slot.gui_open) await dawApi.closePluginGui(slot.id);
+      else await dawApi.openPluginGui(slot.id);
+      await daw.refreshBootstrap(true);
+    } catch (error) {
+      daw.showToast(error instanceof Error ? error.message : String(error), 'error');
+    } finally {
+      guiBusy = false;
+    }
+  }
 </script>
 
 <article class="device-card" class:bypassed={slot.bypassed}>
@@ -112,6 +127,9 @@
       <div class="badges-line">
         {#if clap}
           <span class="badge audio">{daw.t('devices.clapBadge')}</span>
+          {#if !slot.has_gui}
+            <span class="badge">{daw.t('devices.guiUnavailable')}</span>
+          {/if}
         {:else if nodeCount !== null}
           <span class="badge midi">
             {daw.t('devices.transparentNodes', { count: nodeCount })}
@@ -121,7 +139,18 @@
     </div>
 
     <div class="head-actions">
-      {#if !clap && slot.group_id}
+      {#if clap && slot.has_gui}
+        <button
+          type="button"
+          class="mini"
+          class:primary={!slot.gui_open}
+          class:active={slot.gui_open}
+          disabled={guiBusy}
+          onclick={() => void togglePluginGui()}
+        >
+          {slot.gui_open ? daw.t('devices.closeGui') : daw.t('devices.openGui')}
+        </button>
+      {:else if !clap && slot.group_id}
         <button
           type="button"
           class="mini primary"
@@ -221,6 +250,7 @@
 
   .title-col { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
   .title-line { display: flex; align-items: center; gap: 5px; }
+  .badges-line { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
   .slot-idx { font-size: 10px; color: var(--blue); font-weight: 700; }
   .device-name { font-size: 11px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .head-actions { display: flex; gap: 4px; flex-shrink: 0; }

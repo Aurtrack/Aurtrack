@@ -250,6 +250,9 @@ export const en: I18nDictionary = {
   'devices.noParams': 'No scalar parameters exposed by this device',
   'devices.resetHint': 'Double-click slider to reset to default',
   'devices.editNodes': 'Edit Nodes',
+  'devices.openGui': 'Open UI',
+  'devices.closeGui': 'Close UI',
+  'devices.guiUnavailable': 'Params Only',
 
   // Node graph editor
   'nodes.title': 'Node Graph',

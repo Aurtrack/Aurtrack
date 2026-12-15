@@ -81,6 +81,7 @@ class DawStore {
   private logSeq = 0;
   private toastTimer: ReturnType<typeof setTimeout> | null = null;
   private refreshPending = false;
+  private refreshQueued = false;
 
   get project(): ProjectSnapshotDto | null { return this.bootstrap?.project ?? null; }
 
@@ -196,10 +197,11 @@ class DawStore {
 
     return dawApi.subscribeEvents({
       onProjectChanged: (ev) => {
-        // 避免本端刚由 runCommand 刷新过的同一修订号触发重复全量拉取；外部 CLI/MCP 变更仍即时同步。
+        // 避免本端刚由 runCommand 刷新过的同一修订号触发重复拉取；外部 CLI/MCP 与插件 GUI 变更仍即时同步。
+        const isPluginGui = ev.reason === 'plugin_gui';
         const currentRev = this.bootstrap?.revision ?? -1;
-        if (ev.revision <= currentRev) return;
-        void this.refreshBootstrap();
+        if (!isPluginGui && ev.revision <= currentRev) return;
+        void this.refreshBootstrap(isPluginGui);
       },
       onTransportChanged: (ev) => telemetry.applyTransport(ev),
       onTelemetry: (ev) => telemetry.applyTelemetry(ev),
@@ -214,8 +216,11 @@ class DawStore {
     this.selectedBusId = next.busId;
   }
 
-  async refreshBootstrap(): Promise<void> {
-    if (this.refreshPending) return;
+  async refreshBootstrap(force = false): Promise<void> {
+    if (this.refreshPending) {
+      if (force) this.refreshQueued = true;
+      return;
+    }
     this.refreshPending = true;
     try {
       this.applyBootstrap(await dawApi.getBootstrap());
@@ -223,6 +228,10 @@ class DawStore {
       this.showToast(String(error), 'error');
     } finally {
       this.refreshPending = false;
+      if (this.refreshQueued) {
+        this.refreshQueued = false;
+        void this.refreshBootstrap(false);
+      }
     }
   }
 

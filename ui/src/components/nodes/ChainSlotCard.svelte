@@ -1,6 +1,7 @@
 <script lang="ts">
   // 顶层设备链画布中的单个设备槽卡片：透明节点组（含节点数、重排、旁通与进入节点图）或 CLAP 只读卡片。
 
+  import { dawApi } from '../../lib/api';
   import type { DeviceSlotDto } from '../../lib/bindings';
   import { SOCKET_COLORS } from '../../lib/nodes/compatibility';
   import { daw } from '../../lib/stores/daw.svelte';
@@ -32,6 +33,21 @@
   }: Props = $props();
 
   const clap = $derived(isClapDevice(slot));
+  let guiBusy = $state(false);
+
+  async function togglePluginGui(): Promise<void> {
+    if (guiBusy) return;
+    guiBusy = true;
+    try {
+      if (slot.gui_open) await dawApi.closePluginGui(slot.id);
+      else await dawApi.openPluginGui(slot.id);
+      await daw.refreshBootstrap(true);
+    } catch (error) {
+      daw.showToast(error instanceof Error ? error.message : String(error), 'error');
+    } finally {
+      guiBusy = false;
+    }
+  }
 </script>
 
 <!-- svelte-ignore a11y_click_events_have_key_events -->
@@ -58,6 +74,9 @@
     <div class="slot-badges">
       {#if clap}
         <span class="badge audio">{daw.t('devices.clapBadge')}</span>
+        {#if !slot.has_gui}
+          <span class="badge">{daw.t('devices.guiUnavailable')}</span>
+        {/if}
       {:else}
         {#if nodeCount !== null}
           <span class="badge midi mono">{nodeCount} 节点</span>
@@ -112,6 +131,21 @@
     </div>
 
     {#if clap}
+      {#if slot.has_gui}
+        <button
+          type="button"
+          class="enter-graph-btn"
+          class:primary={!slot.gui_open}
+          class:active={slot.gui_open}
+          disabled={guiBusy}
+          onclick={(e) => {
+            e.stopPropagation();
+            void togglePluginGui();
+          }}
+        >
+          {slot.gui_open ? daw.t('devices.closeGui') : daw.t('devices.openGui')}
+        </button>
+      {/if}
       <div class="clap-note mono">{daw.t('nodes.clapReadOnly')}</div>
     {:else}
       <button

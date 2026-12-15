@@ -248,6 +248,9 @@ export const zhCN = {
   'devices.noParams': '该设备暂无可调标量参数',
   'devices.resetHint': '双击滑块恢复默认值',
   'devices.editNodes': '编辑节点',
+  'devices.openGui': '打开界面',
+  'devices.closeGui': '关闭界面',
+  'devices.guiUnavailable': '仅参数面板',
 
   // 节点图编辑器
   'nodes.title': '节点图',
