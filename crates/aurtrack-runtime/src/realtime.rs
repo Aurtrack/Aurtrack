@@ -93,7 +93,9 @@ impl RuntimeSession {
                 "轨道 `{track_id}` 不是 MIDI 轨道，不支持音符试听"
             )));
         }
-        self.with_engine_control(|control| control.audition_note(track_id, pitch, velocity, on))
+        self.with_engine_control(|control| control.audition_note(track_id, pitch, velocity, on))?;
+        self.capture_audition_note_if_recording(track_id, pitch, velocity, on);
+        Ok(())
     }
 
     /// 枚举当前主机可用立体声音频输出设备列表。
@@ -111,6 +113,10 @@ impl RuntimeSession {
         let prepared = self.compile_session_for_rate(target_sr)?;
         let (mut new_control, mut new_renderer) = create_engine_pair(prepared, target_sr);
 
+        let _ = new_control.set_metronome(
+            self.recording.metronome_enabled,
+            self.recording.metronome_gain,
+        );
         if self.cached_frame != Frame::ZERO {
             let _ = new_control.seek(self.cached_frame);
         }
@@ -137,6 +143,8 @@ impl RuntimeSession {
         }
         self.audio_output = Some(handle);
         self.headless_renderer = None;
+        self.pending_seek = (self.cached_frame.as_i64() != 0)
+            .then_some((0, self.cached_frame.max(Frame::ZERO).as_i64()));
         self.audio_error = None;
         self.config.audio_output_enabled = true;
         self.config.preferred_device = device_name.map(ToOwned::to_owned);

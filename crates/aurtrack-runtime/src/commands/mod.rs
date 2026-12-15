@@ -1,5 +1,6 @@
 mod plugins;
 mod project_ops;
+mod recording;
 mod transport;
 
 use std::path::{Path, PathBuf};

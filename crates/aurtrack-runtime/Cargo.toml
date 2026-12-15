@@ -19,6 +19,7 @@ aurtrack-graph = { path = "../aurtrack-graph" }
 aurtrack-host = { path = "../aurtrack-host" }
 aurtrack-io = { path = "../aurtrack-io" }
 aurtrack-media = { path = "../aurtrack-media" }
+rtrb.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

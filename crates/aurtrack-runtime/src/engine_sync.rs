@@ -233,11 +233,15 @@ impl RuntimeSession {
     }
 
     fn reset_transport_to_origin(&mut self) {
+        self.cancel_recording_and_disarm();
         self.audition_scheduler.cancel_all();
+        let mut before_frame = 0_i64;
         let _ = self.with_engine_control(|control| {
+            before_frame = control.current_frame_relaxed().as_i64();
             control.stop()?;
             control.seek(Frame::ZERO)
         });
+        self.pending_seek = (before_frame != 0).then_some((before_frame, 0));
         self.cached_is_playing = false;
         self.cached_frame = Frame::ZERO;
         self.cached_telemetry = TelemetryFrame::empty();

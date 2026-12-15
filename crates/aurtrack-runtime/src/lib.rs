@@ -19,12 +19,21 @@ pub mod error;
 mod media;
 pub mod plugin;
 mod realtime;
+mod recording;
+mod recording_commit;
+mod recording_io;
 pub mod session;
 
 #[cfg(test)]
+mod recording_capture_tests;
+#[cfg(test)]
+mod recording_tests;
+#[cfg(test)]
 mod tests;
 
+pub use aurtrack_io::{InputDeviceInfo, MidiInputPortInfo};
 pub use config::{RuntimeConfig, RuntimeEvent, WaveformTile};
 pub use error::RuntimeError;
 pub use plugin::{ClapPluginFactory, capture_clap_state};
+pub use recording::{RecordingPhase, RecordingStatus};
 pub use session::RuntimeSession;

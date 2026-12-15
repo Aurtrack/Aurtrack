@@ -25,6 +25,7 @@ use crate::audition::AuditionScheduler;
 use crate::config::{EventBus, RuntimeConfig, RuntimeEvent};
 use crate::engine_sync::{build_output_config, compile_empty_session};
 use crate::plugin::ClapPluginFactory;
+use crate::recording_io::RecordingController;
 
 /// Aurtrack v1 统一运行时会话：将纯数据文档、音频引擎、媒体仓库、CLAP 宿主与实时硬件输出装配为一体。
 ///
@@ -49,6 +50,8 @@ pub struct RuntimeSession {
     pub(crate) cached_telemetry: TelemetryFrame,
     pub(crate) cached_frame: Frame,
     pub(crate) cached_is_playing: bool,
+    pub(crate) pending_seek: Option<(i64, i64)>,
+    pub(crate) recording: RecordingController,
     pub(crate) events: EventBus,
 }
 
@@ -132,6 +135,8 @@ impl RuntimeSession {
             cached_telemetry: TelemetryFrame::empty(),
             cached_frame: Frame::ZERO,
             cached_is_playing: false,
+            pending_seek: None,
+            recording: RecordingController::default(),
             events: EventBus::default(),
         })
     }
@@ -191,6 +196,11 @@ impl RuntimeSession {
         };
 
         if let Some(frame) = fresh {
+            if let Some((before, _)) = self.pending_seek
+                && frame.transport_frame.as_i64() != before
+            {
+                self.pending_seek = None;
+            }
             self.cached_telemetry = frame;
             self.cached_frame = frame.transport_frame;
             self.cached_is_playing = frame.is_playing;
@@ -198,6 +208,7 @@ impl RuntimeSession {
             self.cached_telemetry.transport_frame = self.cached_frame;
             self.cached_telemetry.is_playing = self.cached_is_playing;
         }
+        self.tick_recording();
         self.cached_telemetry
     }
 
@@ -212,10 +223,11 @@ impl RuntimeSession {
             ));
         };
         renderer.process_block(output);
+        self.pending_seek = None;
         Ok(())
     }
 
-    /// 执行任意统一命令请求（同时覆盖文档路由与 9 条运行时路由命令）。
+    /// 执行任意统一命令请求（同时覆盖文档路由与 13 条运行时路由命令）。
     pub fn execute(&mut self, request: CommandRequest) -> Result<CommandResponse, CommandError> {
         let Some(spec) = find_command(&request.cmd) else {
             return Err(CommandError::UnknownCommand(request.cmd));
@@ -269,6 +281,10 @@ impl RuntimeSession {
             cmd_ids::TRANSPORT_SEEK => self.execute_transport_seek(request),
             cmd_ids::TRANSPORT_STATE => self.execute_transport_state(request),
             cmd_ids::TRANSPORT_AUDITION => self.execute_transport_audition(request),
+            cmd_ids::TRANSPORT_METRONOME_SET => self.execute_transport_metronome_set(request),
+            cmd_ids::RECORD_START => self.execute_record_start(request),
+            cmd_ids::RECORD_STOP => self.execute_record_stop(request),
+            cmd_ids::RECORD_STATE => self.execute_record_state(request),
             cmd_ids::RENDER_WAV => self.execute_render_wav(request),
             cmd_ids::MEDIA_IMPORT => self.execute_media_import(request),
             cmd_ids::PLUGIN_SCAN => self.execute_plugin_scan(request),
@@ -348,6 +364,21 @@ impl RuntimeSession {
                 "当前尚未创建或打开工程，请先调用 project.create 或 project.open".to_owned(),
             )
         })
+    }
+
+    pub(crate) fn current_transport_frame(&self) -> Frame {
+        let atomic_frame = self
+            .engine_control
+            .lock()
+            .map_or(self.cached_frame.as_i64(), |control| {
+                control.current_frame_relaxed().as_i64()
+            });
+        if let Some((before, target)) = self.pending_seek
+            && atomic_frame == before
+        {
+            return Frame(target);
+        }
+        Frame(atomic_frame)
     }
 
     pub(crate) fn with_engine_control<F>(&self, action: F) -> Result<(), RuntimeError>

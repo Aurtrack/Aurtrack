@@ -10,7 +10,7 @@ use aurtrack_doc::TrackKind;
 use serde_json::json;
 
 use super::parse_args;
-use crate::{RuntimeError, RuntimeEvent, RuntimeSession};
+use crate::{RecordingPhase, RuntimeError, RuntimeEvent, RuntimeSession};
 
 /// 试听自动释音时长的安全边界（秒），防止极端参数造成过短瞬断或长久悬挂。
 const MIN_AUDITION_SECS: f64 = 0.005;
@@ -38,13 +38,19 @@ impl RuntimeSession {
         };
 
         if !request.dry_run {
+            let mut before_frame = None;
             self.with_engine_control(|control| {
                 if args.from_tick.is_some() {
+                    before_frame = Some(control.current_frame_relaxed().as_i64());
                     control.seek(target_frame)?;
                 }
                 control.play()
             })
             .map_err(RuntimeError::into_command_error)?;
+            if let Some(before) = before_frame {
+                let target_i64 = target_frame.max(Frame::ZERO).as_i64();
+                self.pending_seek = (before != target_i64).then_some((before, target_i64));
+            }
             self.cached_frame = target_frame;
             self.cached_is_playing = true;
             self.cached_telemetry.transport_frame = target_frame;
@@ -75,6 +81,13 @@ impl RuntimeSession {
         let args: TransportStopArgs = parse_args(request.args)?;
         let (tempo, sr) = self.transport_clock();
 
+        let was_recording = self.recording.phase == RecordingPhase::Recording;
+        if !request.dry_run && self.recording.phase != RecordingPhase::Idle {
+            let _ = self
+                .stop_recording()
+                .map_err(RuntimeError::into_command_error)?;
+        }
+
         let target_frame = if args.rewind {
             self.doc
                 .project()
@@ -87,16 +100,22 @@ impl RuntimeSession {
         };
         let target_tick = Tick::from_frame(target_frame, tempo, sr);
 
-        if !request.dry_run {
+        if !request.dry_run && (!was_recording || args.rewind) {
             self.audition_scheduler.cancel_all();
+            let mut before_frame = None;
             self.with_engine_control(|control| {
                 control.stop()?;
                 if args.rewind {
+                    before_frame = Some(control.current_frame_relaxed().as_i64());
                     control.seek(target_frame)?;
                 }
                 Ok(())
             })
             .map_err(RuntimeError::into_command_error)?;
+            if let Some(before) = before_frame {
+                let target_i64 = target_frame.max(Frame::ZERO).as_i64();
+                self.pending_seek = (before != target_i64).then_some((before, target_i64));
+            }
             self.cached_is_playing = false;
             self.cached_frame = target_frame;
             self.cached_telemetry.is_playing = false;
@@ -136,8 +155,14 @@ impl RuntimeSession {
         let frame = args.tick.to_frame(tempo, sr);
 
         if !request.dry_run {
-            self.with_engine_control(|control| control.seek(frame))
-                .map_err(RuntimeError::into_command_error)?;
+            let mut before_frame = 0_i64;
+            self.with_engine_control(|control| {
+                before_frame = control.current_frame_relaxed().as_i64();
+                control.seek(frame)
+            })
+            .map_err(RuntimeError::into_command_error)?;
+            let target_i64 = frame.max(Frame::ZERO).as_i64();
+            self.pending_seek = (before_frame != target_i64).then_some((before_frame, target_i64));
             self.cached_frame = frame;
             self.cached_telemetry.transport_frame = frame;
             self.events.emit(&RuntimeEvent::TransportChanged {
