@@ -322,7 +322,8 @@ fn compile_clap_slot(
 ) -> Result<CompiledDevice, EngineError> {
     let sample_rate = project.sample_rate;
     let mut proc = plugins
-        .load_clap(
+        .load_clap_for_slot(
+            id,
             plugin_path,
             plugin_id,
             state_base64,

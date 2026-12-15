@@ -1,4 +1,4 @@
-use aurtrack_core::{BlockProcessor, CoreError, SampleRate};
+use aurtrack_core::{BlockProcessor, CoreError, NodeId, SampleRate};
 
 /// 第三方插件实例化抽象工厂，用于向引擎注入真实 CLAP 宿主并保持依赖单向。
 ///
@@ -13,6 +13,21 @@ pub trait PluginFactory: Send + Sync {
         sample_rate: SampleRate,
         max_block_frames: usize,
     ) -> Result<Box<dyn BlockProcessor>, CoreError>;
+
+    /// 按设备槽位 ID 实例化并准备一个立体声 CLAP `BlockProcessor`（默认转发至 `load_clap`）。
+    ///
+    /// 桌面运行时可覆写本方法以将活体插件句柄按 `NodeId` 登记到 GUI 与参数回流注册表。
+    fn load_clap_for_slot(
+        &self,
+        _slot_id: &NodeId,
+        path: &str,
+        plugin_id: &str,
+        state_base64: Option<&str>,
+        sample_rate: SampleRate,
+        max_block_frames: usize,
+    ) -> Result<Box<dyn BlockProcessor>, CoreError> {
+        self.load_clap(path, plugin_id, state_base64, sample_rate, max_block_frames)
+    }
 }
 
 /// 空插件工厂：用于无第三方插件或纯内置透明节点图测试与离线渲染场景。

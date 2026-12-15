@@ -197,3 +197,77 @@ pub(super) fn assert_close(actual: f32, expected: f32, eps: f32, label: &str) {
         (actual - expected).abs()
     );
 }
+
+#[derive(Default)]
+struct RecordingSlotPluginFactory {
+    seen_slots: std::sync::Mutex<Vec<aurtrack_core::NodeId>>,
+}
+
+impl PluginFactory for RecordingSlotPluginFactory {
+    fn load_clap(
+        &self,
+        _path: &str,
+        _plugin_id: &str,
+        _state_base64: Option<&str>,
+        _sample_rate: SampleRate,
+        _max_block_frames: usize,
+    ) -> Result<Box<dyn BlockProcessor>, CoreError> {
+        Err(CoreError::Processor(
+            "不应绕过 load_clap_for_slot 直接调用 load_clap".to_owned(),
+        ))
+    }
+
+    fn load_clap_for_slot(
+        &self,
+        slot_id: &aurtrack_core::NodeId,
+        _path: &str,
+        _plugin_id: &str,
+        _state_base64: Option<&str>,
+        _sample_rate: SampleRate,
+        _max_block_frames: usize,
+    ) -> Result<Box<dyn BlockProcessor>, CoreError> {
+        self.seen_slots
+            .lock()
+            .map_err(|_| CoreError::Processor("测试槽位记录锁已被毒化".to_owned()))?
+            .push(slot_id.clone());
+        Ok(Box::new(FixedLatencyProcessor::new(0, 1.0)))
+    }
+}
+
+#[test]
+fn compile_passes_exact_slot_node_id_to_load_clap_for_slot() -> TestResult {
+    let bus_slot_id = aurtrack_core::NodeId::new("nde-bus-clap-slot")?;
+    let track_slot_id = aurtrack_core::NodeId::new("nde-trk-clap-slot")?;
+
+    let bus = aurtrack_doc::Bus::new(aurtrack_core::BusId::new("bus-fx")?, "FX").with_device(
+        aurtrack_doc::DeviceSlot::clap_plugin(
+            bus_slot_id.clone(),
+            "test.recording.bus",
+            "virtual://bus-fx",
+            "BusFX",
+        ),
+    );
+    let track = Track::new(TrackId::new("trk-main")?, "Main", TrackKind::Audio).with_device(
+        aurtrack_doc::DeviceSlot::clap_plugin(
+            track_slot_id.clone(),
+            "test.recording.track",
+            "virtual://track-fx",
+            "TrackFX",
+        ),
+    );
+    let project = Project::new("slot-id-forward-test")
+        .with_bus(bus)
+        .with_track(track);
+    let media = LoadedMediaBank::new(project.sample_rate);
+    let factory = RecordingSlotPluginFactory::default();
+
+    let _session = crate::PreparedSession::compile(&project, &media, &factory)?;
+
+    let recorded = factory
+        .seen_slots
+        .lock()
+        .map_err(|_| "测试槽位记录锁已被毒化")?
+        .clone();
+    assert_eq!(recorded, vec![bus_slot_id, track_slot_id]);
+    Ok(())
+}
