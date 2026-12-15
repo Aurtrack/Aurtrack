@@ -1,3 +1,4 @@
+pub mod automation;
 pub mod clip;
 pub mod device;
 pub mod group;
@@ -11,6 +12,11 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+pub use self::automation::{
+    AutomationLaneCreateArgs, AutomationLaneDeleteArgs, AutomationLaneSetEnabledArgs,
+    AutomationPointAddArgs, AutomationPointDeleteArgs, AutomationPointInput,
+    AutomationPointUpdateArgs,
+};
 pub use self::clip::{
     ClipCreateArgs, ClipDeleteArgs, ClipUpdateArgs, NoteAddArgs, NoteDeleteArgs, NoteInput,
     NoteUpdateArgs,

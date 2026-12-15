@@ -14,6 +14,7 @@ use crate::args::{
 };
 use crate::protocol::{CommandRoute as Route, CommandSpec, UndoPolicy as Undo};
 use crate::registry::cmd_ids;
+use crate::registry_catalog_automation::AUTOMATION_COMMANDS;
 use crate::registry_catalog_group::DEVICE_AND_GROUP_COMMANDS;
 
 fn schema_of<T: JsonSchema>() -> RootSchema {
@@ -80,7 +81,7 @@ const CORE_HEAD_COMMANDS: &[CommandSpec] = &[
         Route::Document,
         Undo::None,
         ProjectQueryArgs,
-        "按寻址路径与分页查询轨道、片段、总线、节点组或媒体素材"
+        "按寻址路径与分页查询轨道、片段、总线、节点组、媒体素材或自动化通道"
     ),
     entry!(
         cmd_ids::PROJECT_UPDATE,
@@ -338,10 +339,14 @@ const CORE_TAIL_COMMANDS: &[CommandSpec] = &[
 /// Aurtrack v1 统一静态命令目录（CLI、桌面端 IPC 与 MCP 的单一真相源）。
 pub(crate) static COMMAND_REGISTRY: LazyLock<Vec<CommandSpec>> = LazyLock::new(|| {
     let mut all = Vec::with_capacity(
-        CORE_HEAD_COMMANDS.len() + DEVICE_AND_GROUP_COMMANDS.len() + CORE_TAIL_COMMANDS.len(),
+        CORE_HEAD_COMMANDS.len()
+            + DEVICE_AND_GROUP_COMMANDS.len()
+            + AUTOMATION_COMMANDS.len()
+            + CORE_TAIL_COMMANDS.len(),
     );
     all.extend_from_slice(CORE_HEAD_COMMANDS);
     all.extend_from_slice(DEVICE_AND_GROUP_COMMANDS);
+    all.extend_from_slice(AUTOMATION_COMMANDS);
     all.extend_from_slice(CORE_TAIL_COMMANDS);
     all
 });

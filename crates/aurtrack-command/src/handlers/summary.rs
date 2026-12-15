@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use aurtrack_core::GroupId;
-use aurtrack_doc::{Bus, Clip, ClipContent, Project, Track};
+use aurtrack_doc::{AutomationLane, Bus, Clip, ClipContent, Project, Track};
 use aurtrack_graph::NodeGroup;
 use serde_json::{Value, json};
 
@@ -41,6 +41,7 @@ pub(crate) fn build_project_summary(project: &Project, project_dir: Option<&Path
         "loop_start": project.loop_start,
         "loop_end": project.loop_end,
         "master": project.master,
+        "automation_lane_count": project.automation.len(),
         "counts": {
             "tracks": project.tracks.len(),
             "buses": project.buses.len(),
@@ -151,5 +152,14 @@ pub(crate) fn summarize_group(group: &NodeGroup) -> Value {
         "outputs": outputs,
         "node_count": group.graph.nodes.len(),
         "connection_count": group.graph.connections.len(),
+    })
+}
+
+pub(crate) fn summarize_automation_lane(lane: &AutomationLane) -> Value {
+    json!({
+        "id": lane.id,
+        "target": lane.target,
+        "enabled": lane.enabled,
+        "point_count": lane.points.len(),
     })
 }

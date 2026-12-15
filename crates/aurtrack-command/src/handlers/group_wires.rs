@@ -12,6 +12,7 @@ use crate::args::{
 };
 use crate::error::CommandError;
 
+use super::automation::prune_automation_for_group_interface;
 use super::{ensure_non_empty_name, parse_args};
 
 /// 处理 `group.connect`：建立端口连线并校验类型兼容，单输入端口支持自动替换已有活跃连线。
@@ -169,6 +170,7 @@ pub(crate) fn handle_group_set_interface(
     raw: Value,
 ) -> Result<Value, CommandError> {
     let args: GroupSetInterfaceArgs = parse_args(raw)?;
+    let inputs_changed = args.inputs.is_some();
     let (name, is_instrument, valid_inputs, valid_outputs, input_count, output_count) = {
         let Some(group) = project.groups.get_mut(&args.group_id) else {
             return Err(CommandError::NotFound(format!(
@@ -215,6 +217,9 @@ pub(crate) fn handle_group_set_interface(
     };
 
     prune_external_group_ref_wires(project, &args.group_id, &valid_inputs, &valid_outputs);
+    if inputs_changed {
+        prune_automation_for_group_interface(project, &args.group_id);
+    }
 
     Ok(json!({
         "group_id": args.group_id,

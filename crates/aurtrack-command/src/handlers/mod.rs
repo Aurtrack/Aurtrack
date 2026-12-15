@@ -1,3 +1,4 @@
+pub(crate) mod automation;
 pub(crate) mod batch;
 pub(crate) mod clip;
 pub(crate) mod device;
@@ -129,6 +130,12 @@ pub(crate) fn is_project_mutation(cmd: &str) -> bool {
             | cmd_ids::NOTE_ADD
             | cmd_ids::NOTE_UPDATE
             | cmd_ids::NOTE_DELETE
+            | cmd_ids::AUTOMATION_LANE_CREATE
+            | cmd_ids::AUTOMATION_LANE_DELETE
+            | cmd_ids::AUTOMATION_LANE_SET_ENABLED
+            | cmd_ids::AUTOMATION_POINT_ADD
+            | cmd_ids::AUTOMATION_POINT_UPDATE
+            | cmd_ids::AUTOMATION_POINT_DELETE
     )
 }
 
@@ -178,6 +185,18 @@ pub(crate) fn execute_project_mutation(
         cmd_ids::NOTE_ADD => clip::handle_note_add(project, args),
         cmd_ids::NOTE_UPDATE => clip::handle_note_update(project, args),
         cmd_ids::NOTE_DELETE => clip::handle_note_delete(project, args),
+        cmd_ids::AUTOMATION_LANE_CREATE => automation::handle_automation_lane_create(project, args),
+        cmd_ids::AUTOMATION_LANE_DELETE => automation::handle_automation_lane_delete(project, args),
+        cmd_ids::AUTOMATION_LANE_SET_ENABLED => {
+            automation::handle_automation_lane_set_enabled(project, args)
+        },
+        cmd_ids::AUTOMATION_POINT_ADD => automation::handle_automation_point_add(project, args),
+        cmd_ids::AUTOMATION_POINT_UPDATE => {
+            automation::handle_automation_point_update(project, args)
+        },
+        cmd_ids::AUTOMATION_POINT_DELETE => {
+            automation::handle_automation_point_delete(project, args)
+        },
         other => Err(CommandError::UnknownCommand(other.to_owned())),
     }
 }

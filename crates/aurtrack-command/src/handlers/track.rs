@@ -8,6 +8,9 @@ use crate::args::{
 };
 use crate::error::CommandError;
 
+use super::automation::{
+    prune_automation_for_bus, prune_automation_for_track, prune_automation_for_track_send,
+};
 use super::{apply_mixer_patch, ensure_non_empty_name, parse_args};
 
 /// 处理 `track.create`：新建一条 MIDI 或音频轨道。
@@ -57,7 +60,8 @@ pub(crate) fn handle_track_delete(
             args.track_id
         )));
     };
-    project.tracks.remove(pos);
+    let removed = project.tracks.remove(pos);
+    prune_automation_for_track(&mut project.automation, &args.track_id, &removed.devices);
     Ok(json!({
         "track_id": args.track_id,
         "deleted": true,
@@ -131,6 +135,7 @@ pub(crate) fn handle_track_send_set(
             )));
         };
         track.sends.remove(pos);
+        prune_automation_for_track_send(&mut project.automation, &args.track_id, &target_bus);
         return Ok(json!({
             "track_id": args.track_id,
             "target_bus": target_bus,
@@ -208,7 +213,8 @@ pub(crate) fn handle_bus_delete(project: &mut Project, raw: Value) -> Result<Val
             args.bus_id
         )));
     };
-    project.buses.remove(pos);
+    let removed = project.buses.remove(pos);
+    prune_automation_for_bus(&mut project.automation, &args.bus_id, &removed.devices);
 
     if args.reassign_to_master {
         let master = master_bus_id();

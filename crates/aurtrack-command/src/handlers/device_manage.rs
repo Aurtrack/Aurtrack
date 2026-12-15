@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use crate::args::{DeviceRebindGroupArgs, DeviceReorderArgs};
 use crate::error::CommandError;
 
+use super::automation::prune_automation_for_device_params;
 use super::device::{find_device, find_device_mut};
 use super::group::next_unique_group_id;
 use super::{ensure_non_empty_name, parse_args};
@@ -44,9 +45,12 @@ pub(crate) fn handle_device_rebind_group(
     } = slot
     {
         *group_id = target_group_id.clone();
-        if let Some(valid_keys) = valid_param_keys {
+        if let Some(valid_keys) = &valid_param_keys {
             params.retain(|key, _| valid_keys.contains(key));
         }
+    }
+    if let Some(valid_keys) = &valid_param_keys {
+        prune_automation_for_device_params(&mut project.automation, &args.node_id, valid_keys);
     }
 
     Ok(json!({

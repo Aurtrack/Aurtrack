@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use aurtrack_core::{AssetId, BusId, ClipId, GroupId, TrackId};
+use aurtrack_core::{AssetId, AutomationLaneId, BusId, ClipId, GroupId, TrackId};
 use aurtrack_doc::{ClipContent, MASTER_BUS_ID, Project, Track};
 use aurtrack_graph::NodeGroup;
 use serde_json::{Value, json};
@@ -9,8 +9,8 @@ use crate::args::{EmptyArgs, ProjectQueryArgs};
 use crate::error::CommandError;
 
 use super::summary::{
-    build_project_summary, count_track_notes, summarize_bus, summarize_clip, summarize_group,
-    summarize_track,
+    build_project_summary, count_track_notes, summarize_automation_lane, summarize_bus,
+    summarize_clip, summarize_group, summarize_track,
 };
 use super::{paginate_bounds, parse_args, to_json};
 
@@ -43,9 +43,12 @@ pub(crate) fn handle_project_query(project: &Project, raw: Value) -> Result<Valu
         ["groups", group_id] => query_group(project, group_id, &args),
         ["assets"] => query_assets(project, &args),
         ["assets", asset_id] => query_asset(project, asset_id, &args),
+        ["automation"] => query_automation(project, &args),
+        ["automation", lane_id] => query_automation_lane(project, lane_id, &args),
         _ => Err(CommandError::InvalidArgs(format!(
             "不支持的查询路径 `{}`，可用路径：/tracks、/tracks/{{id}}、/tracks/{{id}}/clips、\
-             /tracks/{{id}}/clips/{{cid}}、/buses、/buses/{{id}}、/groups、/groups/{{gid}}、/assets、/assets/{{aid}}",
+             /tracks/{{id}}/clips/{{cid}}、/buses、/buses/{{id}}、/groups、/groups/{{gid}}、\
+             /assets、/assets/{{aid}}、/automation、/automation/{{id}}",
             args.path
         ))),
     }
@@ -66,7 +69,8 @@ fn parse_query_path(path: &str) -> Result<Vec<&str>, CommandError> {
         .collect();
     if segments.is_empty() {
         return Err(CommandError::InvalidArgs(
-            "查询路径不能为空，请指定如 /tracks、/buses、/groups 或 /assets".to_owned(),
+            "查询路径不能为空，请指定如 /tracks、/buses、/groups、/assets 或 /automation"
+                .to_owned(),
         ));
     }
     Ok(segments)
@@ -345,6 +349,67 @@ fn query_asset(
     Ok(json!({
         "path": args.path,
         "asset": to_json(asset)?,
+    }))
+}
+
+fn query_automation(project: &Project, args: &ProjectQueryArgs) -> Result<Value, CommandError> {
+    let total = project.automation.len();
+    let (start, end, limit) = paginate_bounds(
+        total,
+        args.offset,
+        args.limit,
+        DEFAULT_QUERY_LIMIT,
+        MAX_QUERY_LIMIT,
+    )?;
+    let mut items = Vec::with_capacity(end - start);
+    for lane in &project.automation[start..end] {
+        if args.detailed {
+            items.push(to_json(lane)?);
+        } else {
+            items.push(summarize_automation_lane(lane));
+        }
+    }
+
+    Ok(json!({
+        "path": args.path,
+        "total": total,
+        "offset": args.offset,
+        "limit": limit,
+        "items": items,
+    }))
+}
+
+fn query_automation_lane(
+    project: &Project,
+    raw_lane_id: &str,
+    args: &ProjectQueryArgs,
+) -> Result<Value, CommandError> {
+    let lane_id = AutomationLaneId::new(raw_lane_id)?;
+    let Some(lane) = project.find_automation_lane(&lane_id) else {
+        return Err(CommandError::NotFound(format!(
+            "自动化通道 `{lane_id}` 不存在"
+        )));
+    };
+    let total = lane.points.len();
+    let (start, end, limit) = paginate_bounds(
+        total,
+        args.offset,
+        args.limit,
+        DEFAULT_QUERY_LIMIT,
+        MAX_QUERY_LIMIT,
+    )?;
+
+    Ok(json!({
+        "path": args.path,
+        "lane": {
+            "id": lane.id,
+            "target": lane.target,
+            "enabled": lane.enabled,
+            "points_total": total,
+            "offset": args.offset,
+            "limit": limit,
+            "points": &lane.points[start..end],
+        }
     }))
 }
 

@@ -9,6 +9,7 @@ use crate::args::{
 };
 use crate::error::CommandError;
 
+use super::automation::prune_automation_for_device;
 use super::{ensure_non_empty_name, parse_args};
 
 /// 处理 `device.add_group`：在指定轨道或总线挂载透明节点组设备槽。
@@ -103,6 +104,7 @@ pub(crate) fn handle_device_remove(
             .position(|slot| *slot.id() == args.device_id)
         {
             track.devices.remove(pos);
+            prune_automation_for_device(&mut project.automation, &args.device_id);
             return Ok(json!({
                 "device_id": args.device_id,
                 "owner_kind": "track",
@@ -118,6 +120,7 @@ pub(crate) fn handle_device_remove(
             .position(|slot| *slot.id() == args.device_id)
         {
             bus.devices.remove(pos);
+            prune_automation_for_device(&mut project.automation, &args.device_id);
             return Ok(json!({
                 "device_id": args.device_id,
                 "owner_kind": "bus",

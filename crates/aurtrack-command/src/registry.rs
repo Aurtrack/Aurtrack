@@ -58,6 +58,13 @@ pub mod cmd_ids {
     pub const NOTE_UPDATE: &str = "note.update";
     pub const NOTE_DELETE: &str = "note.delete";
 
+    pub const AUTOMATION_LANE_CREATE: &str = "automation.lane_create";
+    pub const AUTOMATION_LANE_DELETE: &str = "automation.lane_delete";
+    pub const AUTOMATION_LANE_SET_ENABLED: &str = "automation.lane_set_enabled";
+    pub const AUTOMATION_POINT_ADD: &str = "automation.point_add";
+    pub const AUTOMATION_POINT_UPDATE: &str = "automation.point_update";
+    pub const AUTOMATION_POINT_DELETE: &str = "automation.point_delete";
+
     pub const HISTORY_UNDO: &str = "history.undo";
     pub const HISTORY_REDO: &str = "history.redo";
     pub const HISTORY_STATUS: &str = "history.status";
