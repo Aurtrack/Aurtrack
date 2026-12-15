@@ -5,7 +5,9 @@ use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::clap_handlers::{inspect_handle, instantiate_plugin, load_clap_entry};
+use crate::clap_handlers::{
+    inspect_handle, instantiate_plugin, load_clap_entry, probe_plugin_has_gui,
+};
 use crate::descriptor::{PluginCapabilities, PluginInfo, ScanFailure, ScanReport, ScannerPayload};
 use crate::error::HostError;
 
@@ -90,15 +92,19 @@ pub fn scan_plugin_in_process(path: &Path) -> Result<Vec<PluginInfo>, HostError>
             .features()
             .map(|feature| feature.to_string_lossy().into_owned())
             .collect();
-        plugins.push(PluginInfo::new(
-            id.to_string_lossy().into_owned(),
-            cstr_to_string(descriptor.name()),
-            cstr_to_string(descriptor.vendor()),
-            cstr_to_string(descriptor.version()),
-            cstr_to_string(descriptor.description()),
-            features,
-            path_str.clone(),
-        ));
+        let has_gui = probe_plugin_has_gui(&entry, id);
+        plugins.push(
+            PluginInfo::new(
+                id.to_string_lossy().into_owned(),
+                cstr_to_string(descriptor.name()),
+                cstr_to_string(descriptor.vendor()),
+                cstr_to_string(descriptor.version()),
+                cstr_to_string(descriptor.description()),
+                features,
+                path_str.clone(),
+            )
+            .with_has_gui(has_gui),
+        );
     }
     Ok(plugins)
 }

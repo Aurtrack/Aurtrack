@@ -16,9 +16,11 @@ path = "src/bin/aurtrack-plugin-scanner.rs"
 [dependencies]
 aurtrack-core = { path = "../aurtrack-core" }
 base64 = "0.22"
-clack-extensions = { version = "0.2", features = ["params", "state", "audio-ports", "note-ports", "latency", "clack-host"] }
+clack-extensions = { version = "0.2", features = ["params", "state", "audio-ports", "note-ports", "latency", "gui", "raw-window-handle_06", "timer", "clack-host"] }
 clack-host = "0.2"
 dirs = "6"
+raw-window-handle.workspace = true
+rtrb.workspace = true
 schemars.workspace = true
 serde.workspace = true
 serde_json = "1"

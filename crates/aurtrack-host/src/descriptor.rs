@@ -45,6 +45,8 @@ pub struct PluginInfo {
     pub features: Vec<String>,
     pub kind: PluginKind,
     pub path: String,
+    #[serde(default)]
+    pub has_gui: bool,
 }
 
 impl PluginInfo {
@@ -68,7 +70,14 @@ impl PluginInfo {
             features,
             kind,
             path: path.into(),
+            has_gui: false,
         }
+    }
+
+    #[must_use]
+    pub const fn with_has_gui(mut self, has_gui: bool) -> Self {
+        self.has_gui = has_gui;
+        self
     }
 }
 
@@ -124,6 +133,8 @@ pub struct PluginCapabilities {
     pub note_inputs: Vec<NotePortSummary>,
     pub note_outputs: Vec<NotePortSummary>,
     pub has_state: bool,
+    #[serde(default)]
+    pub has_gui: bool,
     pub latency: Latency,
 }
 

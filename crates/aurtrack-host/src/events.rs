@@ -2,10 +2,13 @@ use aurtrack_core::{EventBuffer, NoteEvent, ProcessContext};
 use clack_host::events::event_types::{
     NoteChokeEvent, NoteOffEvent, NoteOnEvent, ParamValueEvent, TransportEvent, TransportFlags,
 };
-use clack_host::events::io::EventBuffer as ClapEventBuffer;
-use clack_host::events::{EventFlags, EventHeader};
+use clack_host::events::io::{EventBuffer as ClapEventBuffer, OutputEventBuffer, TryPushError};
+use clack_host::events::spaces::CoreEventSpace;
+use clack_host::events::{EventFlags, EventHeader, UnknownEvent};
 use clack_host::prelude::*;
 use clack_host::utils::{BeatTime, SecondsTime};
+
+use crate::gui::{ParamFeedbackEvent, ParamFeedbackKind};
 
 /// 将 Aurtrack 块事件零分配转换并按采样偏移升序填充到预分配的 CLAP 事件缓冲。
 pub(crate) fn populate_clap_events(
@@ -99,5 +102,141 @@ pub(crate) fn build_transport_event(context: &ProcessContext) -> TransportEvent 
         bar_number,
         time_signature_numerator: 4,
         time_signature_denominator: 4,
+    }
+}
+
+/// 严格限容的 CLAP 输出事件包装器：防止异常插件在音频线程内推入超量事件触发堆扩容。
+pub(crate) struct BoundedOutputEvents<'a> {
+    buffer: &'a mut ClapEventBuffer,
+    max_events: usize,
+}
+
+impl<'a> BoundedOutputEvents<'a> {
+    pub(crate) const fn new(buffer: &'a mut ClapEventBuffer, max_events: usize) -> Self {
+        Self { buffer, max_events }
+    }
+}
+
+impl OutputEventBuffer for BoundedOutputEvents<'_> {
+    fn try_push(&mut self, event: &UnknownEvent) -> Result<(), TryPushError> {
+        if self.buffer.len() as usize >= self.max_events
+            || event.as_bytes().len() > size_of::<TransportEvent>()
+        {
+            return Err(TryPushError::new());
+        }
+        self.buffer.push(event);
+        Ok(())
+    }
+}
+
+/// 从单个 CLAP 核心输出事件提取参数值或手势反馈事件。
+pub(crate) fn extract_param_feedback(event: &UnknownEvent) -> Option<ParamFeedbackEvent> {
+    match event.as_core_event()? {
+        CoreEventSpace::ParamValue(param) => {
+            let value = param.value();
+            if !value.is_finite() {
+                return None;
+            }
+            Some(ParamFeedbackEvent {
+                param_id: param.param_id()?.get(),
+                value: Some(value),
+                kind: ParamFeedbackKind::Value,
+            })
+        },
+        CoreEventSpace::ParamGestureBegin(gesture) => Some(ParamFeedbackEvent {
+            param_id: gesture.param_id()?.get(),
+            value: None,
+            kind: ParamFeedbackKind::GestureBegin,
+        }),
+        CoreEventSpace::ParamGestureEnd(gesture) => Some(ParamFeedbackEvent {
+            param_id: gesture.param_id()?.get(),
+            value: None,
+            kind: ParamFeedbackKind::GestureEnd,
+        }),
+        _ => None,
+    }
+}
+
+/// 将本块插件输出的参数事件无锁推入环形队列；队列满时静默丢弃，绝不阻塞或分配堆内存。
+pub(crate) fn forward_param_feedback(
+    output_events: &ClapEventBuffer,
+    producer: &mut rtrb::Producer<ParamFeedbackEvent>,
+) {
+    for event in output_events {
+        if let Some(feedback) = extract_param_feedback(event) {
+            let _ = producer.push(feedback);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use clack_host::events::event_types::{ParamGestureBeginEvent, ParamGestureEndEvent};
+
+    use super::*;
+
+    #[test]
+    fn extracts_and_forwards_param_feedback_without_blocking_when_full() {
+        let mut raw = ClapEventBuffer::with_capacity(8);
+        {
+            let mut bounded = BoundedOutputEvents::new(&mut raw, 4);
+            let mut out = OutputEvents::from_buffer(&mut bounded);
+            assert!(
+                out.try_push(ParamGestureBeginEvent::new(0, ClapId::new(3)))
+                    .is_ok()
+            );
+            assert!(
+                out.try_push(ParamValueEvent::new(
+                    1,
+                    ClapId::new(3),
+                    Pckn::match_all(),
+                    0.75
+                ))
+                .is_ok()
+            );
+            assert!(
+                out.try_push(ParamValueEvent::new(
+                    2,
+                    ClapId::new(3),
+                    Pckn::match_all(),
+                    f64::NAN
+                ))
+                .is_ok()
+            );
+            assert!(
+                out.try_push(ParamGestureEndEvent::new(3, ClapId::new(3)))
+                    .is_ok()
+            );
+            // 超过限容 4 时拒绝写入，避免音频线程扩容。
+            assert!(
+                out.try_push(ParamGestureEndEvent::new(4, ClapId::new(3)))
+                    .is_err()
+            );
+        }
+
+        let (mut producer, mut consumer) = rtrb::RingBuffer::new(2);
+        forward_param_feedback(&raw, &mut producer);
+
+        let first = consumer.pop().ok();
+        let second = consumer.pop().ok();
+        let third = consumer.pop().ok();
+        assert_eq!(
+            first,
+            Some(ParamFeedbackEvent {
+                param_id: 3,
+                value: None,
+                kind: ParamFeedbackKind::GestureBegin,
+            })
+        );
+        assert_eq!(
+            second,
+            Some(ParamFeedbackEvent {
+                param_id: 3,
+                value: Some(0.75),
+                kind: ParamFeedbackKind::Value,
+            })
+        );
+        // 队列容量为 2，第 3 条有效事件静默丢弃而不阻塞。
+        assert_eq!(third, None);
     }
 }

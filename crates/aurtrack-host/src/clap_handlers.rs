@@ -1,13 +1,16 @@
 use std::collections::HashSet;
-use std::ffi::CString;
+use std::ffi::{CStr, CString};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::Instant;
 
 use aurtrack_core::{Latency, ParameterDescriptor, ParameterUnit};
 use clack_extensions::audio_ports::{
     AudioPortFlags, AudioPortInfoBuffer, AudioPortRescanFlags, HostAudioPorts, HostAudioPortsImpl,
     PluginAudioPorts,
 };
+use clack_extensions::gui::{HostGui, PluginGui};
 use clack_extensions::latency::{HostLatency, HostLatencyImpl, PluginLatency};
 use clack_extensions::note_ports::{
     HostNotePorts, HostNotePortsImpl, NoteDialect, NoteDialects, NotePortInfoBuffer,
@@ -18,10 +21,18 @@ use clack_extensions::params::{
     ParamInfoFlags, ParamRescanFlags, PluginParams,
 };
 use clack_extensions::state::{HostState, HostStateImpl, PluginState};
+use clack_extensions::timer::{HostTimer, TimerId};
+use clack_host::host::HostError as ClackHostError;
 use clack_host::prelude::*;
 
 use crate::descriptor::{AudioPortSummary, NotePortSummary, PluginCapabilities};
 use crate::error::HostError;
+use crate::gui::GuiEvent;
+use crate::gui_host::TimerRegistry;
+
+pub(crate) fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 pub(crate) struct HostShared {
     restart_requested: AtomicBool,
@@ -31,6 +42,8 @@ pub(crate) struct HostShared {
     params_rescan_requested: AtomicBool,
     latency_changed: AtomicBool,
     state_dirty: AtomicBool,
+    gui_events: Mutex<Vec<GuiEvent>>,
+    timers: Mutex<TimerRegistry>,
 }
 
 impl HostShared {
@@ -43,6 +56,8 @@ impl HostShared {
             params_rescan_requested: AtomicBool::new(false),
             latency_changed: AtomicBool::new(false),
             state_dirty: AtomicBool::new(false),
+            gui_events: Mutex::new(Vec::new()),
+            timers: Mutex::new(TimerRegistry::new()),
         }
     }
 
@@ -52,6 +67,28 @@ impl HostShared {
 
     pub(crate) fn take_callback_requested(&self) -> bool {
         self.callback_requested.swap(false, Ordering::AcqRel)
+    }
+
+    pub(crate) fn take_flush_requested(&self) -> bool {
+        self.flush_requested.swap(false, Ordering::AcqRel)
+    }
+
+    pub(crate) fn clear_flush_requested_if_set(&self) {
+        if self.flush_requested.load(Ordering::Acquire) {
+            self.flush_requested.store(false, Ordering::Release);
+        }
+    }
+
+    pub(crate) fn push_gui_event(&self, event: GuiEvent) {
+        lock_unpoisoned(&self.gui_events).push(event);
+    }
+
+    pub(crate) fn drain_gui_events(&self) -> Vec<GuiEvent> {
+        std::mem::take(&mut *lock_unpoisoned(&self.gui_events))
+    }
+
+    pub(crate) fn take_due_timers(&self, now: Instant) -> Vec<TimerId> {
+        lock_unpoisoned(&self.timers).take_due_timers(now)
     }
 }
 
@@ -82,6 +119,20 @@ pub(crate) struct HostMainThread<'a> {
 impl<'a> HostMainThread<'a> {
     pub(crate) fn new(shared: &'a HostShared) -> Self {
         Self { shared }
+    }
+
+    pub(crate) fn register_shared_timer(&self, period_ms: u32) -> Result<TimerId, ClackHostError> {
+        lock_unpoisoned(&self.shared.timers)
+            .register(period_ms, Instant::now())
+            .map_err(|()| ClackHostError::Message("CLAP 定时器 ID 空间已耗尽"))
+    }
+
+    pub(crate) fn unregister_shared_timer(&self, timer_id: TimerId) -> Result<(), ClackHostError> {
+        if lock_unpoisoned(&self.shared.timers).unregister(timer_id) {
+            Ok(())
+        } else {
+            Err(ClackHostError::Message("未找到指定的 CLAP 定时器"))
+        }
     }
 }
 
@@ -142,7 +193,9 @@ impl HostHandlers for ClapHost {
             .register::<HostState>()
             .register::<HostLatency>()
             .register::<HostAudioPorts>()
-            .register::<HostNotePorts>();
+            .register::<HostNotePorts>()
+            .register::<HostGui>()
+            .register::<HostTimer>();
     }
 }
 
@@ -156,7 +209,7 @@ pub(crate) fn aurtrack_host_info() -> Result<HostInfo, HostError> {
     .map_err(|error| HostError::Load(format!("构造 CLAP 宿主信息失败：{error}")))
 }
 
-/// 集中封装全 crate 唯一一处加载外部 CLAP 动态库的 `unsafe` 边界。
+/// 集中封装加载外部 CLAP 动态库的 `unsafe` 边界。
 pub(crate) fn load_clap_entry(path: &Path) -> Result<PluginEntry, HostError> {
     // SAFETY: 加载外部 `.clap` 动态库会执行库初始化代码（`clap_entry.init`）。
     // 发现阶段由独立子进程 `aurtrack-plugin-scanner` 隔离调用以防崩溃拖垮宿主；
@@ -339,11 +392,31 @@ pub(crate) fn query_latency(handle: PluginMainThreadHandle<'_>) -> Latency {
         .map_or(Latency::ZERO, |ext| Latency(ext.get(&handle)))
 }
 
+pub(crate) fn probe_plugin_has_gui(entry: &PluginEntry, plugin_id: &CStr) -> bool {
+    let Ok(host_info) = aurtrack_host_info() else {
+        return false;
+    };
+    let Ok(mut instance) = PluginInstance::<ClapHost>::new(
+        |()| HostShared::new(),
+        |shared| HostMainThread::new(shared),
+        entry,
+        plugin_id,
+        &host_info,
+    ) else {
+        return false;
+    };
+    instance
+        .plugin_handle()
+        .get_extension::<PluginGui>()
+        .is_some()
+}
+
 pub(crate) fn inspect_handle(handle: PluginMainThreadHandle<'_>) -> PluginCapabilities {
     let parameters = query_parameters(handle);
     let (audio_inputs, audio_outputs) = query_audio_ports(handle);
     let (note_inputs, note_outputs) = query_note_ports(handle);
     let has_state = handle.get_extension::<PluginState>().is_some();
+    let has_gui = handle.get_extension::<PluginGui>().is_some();
     let latency = query_latency(handle);
     PluginCapabilities {
         parameters,
@@ -352,6 +425,7 @@ pub(crate) fn inspect_handle(handle: PluginMainThreadHandle<'_>) -> PluginCapabi
         note_inputs,
         note_outputs,
         has_state,
+        has_gui,
         latency,
     }
 }

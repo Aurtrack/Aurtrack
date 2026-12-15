@@ -25,6 +25,8 @@ pub enum HostError {
     Scanner { path: String, reason: String },
     #[error("隔离扫描插件 `{path}` 超时（>{timeout_ms} ms），已强制终止子进程")]
     ScannerTimeout { path: String, timeout_ms: u64 },
+    #[error("插件 GUI 操作失败：{0}")]
+    Gui(String),
     #[error("插件主线程控制通道已关闭")]
     MainThreadClosed,
     #[error("{0}")]

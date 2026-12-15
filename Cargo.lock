@@ -164,6 +164,7 @@ dependencies = [
  "aurtrack-io",
  "aurtrack-ipc",
  "aurtrack-runtime",
+ "raw-window-handle",
  "rfd",
  "serde",
  "serde_json",
@@ -230,6 +231,8 @@ dependencies = [
  "clack-extensions",
  "clack-host",
  "dirs",
+ "raw-window-handle",
+ "rtrb",
  "schemars 0.8.22",
  "serde",
  "serde_json",
@@ -625,6 +628,7 @@ dependencies = [
  "clack-host",
  "clack-plugin",
  "clap-sys",
+ "raw-window-handle",
 ]
 
 [[package]]
