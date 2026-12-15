@@ -50,6 +50,10 @@ export const commands = {
 	getRecordingStatus: (options?: InvokeOptions) => typedError<RecordingStatusDto, string>(__TAURI_INVOKE("get_recording_status", undefined, options)),
 	/**  在后台阻塞线程池中执行隔离 CLAP 插件扫描，绝不阻塞 UI 主线程与音频会话锁。 */
 	scanPlugins: (searchPaths: string[], options?: InvokeOptions) => typedError<PluginScanResultDto, string>(__TAURI_INVOKE("scan_plugins", { searchPaths }, options)),
+	/**  打开（或唤醒聚焦已打开的）指定 CLAP 设备槽的原生嵌入式 GUI 宿主窗口。 */
+	openPluginGui: (nodeId: string, options?: InvokeOptions) => typedError<null, string>(__TAURI_INVOKE("open_plugin_gui", { nodeId }, options)),
+	/**  幂等关闭指定 CLAP 设备槽的原生嵌入式 GUI 宿主窗口（先销毁插件界面，再销毁 OS 父窗口）。 */
+	closePluginGui: (nodeId: string, options?: InvokeOptions) => typedError<null, string>(__TAURI_INVOKE("close_plugin_gui", { nodeId }, options)),
 	/**  选择保存或打开 Aurtrack 工程的文件夹路径。 */
 	pickProjectFolder: (saveMode: boolean, options?: InvokeOptions) => typedError<string | null, string>(__TAURI_INVOKE("pick_project_folder", { saveMode }, options)),
 	/**  选择待导入工程的立体声或单声道音频素材文件。 */
@@ -197,6 +201,8 @@ export type DeviceSlotDto = {
 	polyphony: number | null,
 	plugin_path: string | null,
 	plugin_id: string | null,
+	has_gui: boolean,
+	gui_open: boolean,
 	params: DeviceParamOverrideDto[],
 };
 
@@ -336,6 +342,7 @@ export type PluginSummaryDto = {
 	kind: string,
 	latency_frames: number,
 	has_state: boolean,
+	has_gui: boolean,
 	parameter_count: number,
 };
 

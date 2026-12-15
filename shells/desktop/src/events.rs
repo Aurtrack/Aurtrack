@@ -1,17 +1,18 @@
 //! 运行时事件转发与 60Hz 低噪声遥测推送线程。
 
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use aurtrack_core::{Frame, SampleRate, Tempo, Tick};
-use aurtrack_runtime::{RecordingPhase, RuntimeEvent, RuntimeSession};
+use aurtrack_runtime::{ClapGuiRegistry, RecordingPhase, RuntimeEvent, RuntimeSession};
 use tauri::AppHandle;
 use tauri_specta::Event;
 
 use crate::dto::{ProjectChangedEvent, TelemetryEvent, TransportChangedEvent};
 use crate::dto_recording::recording_phase_to_str;
+use crate::plugin_gui::PluginGuiManager;
 
 /// 遥测线程采样周期（约 60Hz），平衡电平表流畅度与 CPU 占用。
 const TELEMETRY_INTERVAL: Duration = Duration::from_millis(16);
@@ -35,6 +36,7 @@ pub(crate) fn spawn_event_forwarder(
     app_handle: AppHandle,
     rx: mpsc::Receiver<RuntimeEvent>,
     session: Arc<Mutex<RuntimeSession>>,
+    last_revision: Arc<AtomicU64>,
     shutdown: Arc<AtomicBool>,
 ) -> Result<JoinHandle<()>, String> {
     thread::Builder::new()
@@ -42,7 +44,9 @@ pub(crate) fn spawn_event_forwarder(
         .spawn(move || {
             while !shutdown.load(Ordering::Acquire) {
                 match rx.recv_timeout(EVENT_POLL_TIMEOUT) {
-                    Ok(event) => forward_runtime_event(&app_handle, &session, event),
+                    Ok(event) => {
+                        forward_runtime_event(&app_handle, &session, &last_revision, event);
+                    },
                     Err(mpsc::RecvTimeoutError::Timeout) => {},
                     Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 }
@@ -51,11 +55,13 @@ pub(crate) fn spawn_event_forwarder(
         .map_err(|err| format!("启动桌面事件转发线程失败：{err}"))
 }
 
-/// 派生单个 60Hz 遥测推送线程：仅在播放中、存在有效电平或状态变化时向前端发射事件。
+/// 派生单个 60Hz 遥测推送线程：仅在播放中、存在有效电平或状态变化时发射遥测，并驱动活跃 CLAP GUI 泵。
 pub(crate) fn spawn_telemetry_loop(
     app_handle: AppHandle,
     session: Arc<Mutex<RuntimeSession>>,
     active_sample_rate_hz: Arc<AtomicU32>,
+    plugin_gui: PluginGuiManager,
+    gui_registry: ClapGuiRegistry,
     shutdown: Arc<AtomicBool>,
 ) -> Result<JoinHandle<()>, String> {
     thread::Builder::new()
@@ -68,6 +74,9 @@ pub(crate) fn spawn_telemetry_loop(
                 {
                     let _ = event.emit(&app_handle);
                     last_emitted = Some(event);
+                }
+                if !shutdown.load(Ordering::Acquire) {
+                    plugin_gui.pump_active(&app_handle, &gui_registry);
                 }
                 thread::sleep(TELEMETRY_INTERVAL);
             }
@@ -126,10 +135,12 @@ pub(crate) fn should_emit_telemetry(
 fn forward_runtime_event(
     app_handle: &AppHandle,
     session: &Arc<Mutex<RuntimeSession>>,
+    last_revision: &AtomicU64,
     event: RuntimeEvent,
 ) {
     match event {
         RuntimeEvent::ProjectChanged { revision, reason } => {
+            last_revision.store(revision, Ordering::Release);
             let payload = ProjectChangedEvent {
                 revision: revision as f64,
                 reason,

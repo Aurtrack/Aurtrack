@@ -23,17 +23,26 @@ use crate::dto::{
 
 use crate::snapshot_automation::automation_lanes_to_dto;
 
-/// 将纯数据工程文档映射为桌面端只读快照 DTO。
+/// 将纯数据工程文档映射为桌面端只读快照 DTO（不查询运行时 CLAP GUI 状态，统一置为 `false`）。
 pub fn project_to_dto(project: &Project, project_id: &str) -> ProjectSnapshotDto {
+    project_to_dto_with_gui_state(project, project_id, &|_| (false, false))
+}
+
+/// 结合运行时 CLAP 插件 `(has_gui, gui_open)` 状态查询回调，将工程文档映射为桌面端只读快照 DTO。
+pub fn project_to_dto_with_gui_state(
+    project: &Project,
+    project_id: &str,
+    gui_state: &impl Fn(&NodeId) -> (bool, bool),
+) -> ProjectSnapshotDto {
     let buses = project
         .buses
         .iter()
-        .map(|bus| bus_to_dto(bus, project))
+        .map(|bus| bus_to_dto(bus, project, gui_state))
         .collect();
     let tracks = project
         .tracks
         .iter()
-        .map(|track| track_to_dto(track, project))
+        .map(|track| track_to_dto(track, project, gui_state))
         .collect();
     let assets = project.assets.values().map(asset_to_dto).collect();
     let groups = project.groups.values().map(group_summary_to_dto).collect();
@@ -200,7 +209,11 @@ fn bus_send_to_dto(send: &BusSend) -> BusSendDto {
     }
 }
 
-fn bus_to_dto(bus: &Bus, project: &Project) -> BusDto {
+fn bus_to_dto(
+    bus: &Bus,
+    project: &Project,
+    gui_state: &impl Fn(&NodeId) -> (bool, bool),
+) -> BusDto {
     BusDto {
         id: bus.id.as_str().to_owned(),
         name: bus.name.clone(),
@@ -208,12 +221,16 @@ fn bus_to_dto(bus: &Bus, project: &Project) -> BusDto {
         devices: bus
             .devices
             .iter()
-            .map(|slot| device_slot_to_dto(slot, project))
+            .map(|slot| device_slot_to_dto(slot, project, gui_state))
             .collect(),
     }
 }
 
-fn track_to_dto(track: &Track, project: &Project) -> TrackDto {
+fn track_to_dto(
+    track: &Track,
+    project: &Project,
+    gui_state: &impl Fn(&NodeId) -> (bool, bool),
+) -> TrackDto {
     let output_bus_id = if track.output_bus.as_str() == MASTER_BUS_ID {
         None
     } else {
@@ -230,7 +247,7 @@ fn track_to_dto(track: &Track, project: &Project) -> TrackDto {
         devices: track
             .devices
             .iter()
-            .map(|slot| device_slot_to_dto(slot, project))
+            .map(|slot| device_slot_to_dto(slot, project, gui_state))
             .collect(),
         clips: track.clips.iter().map(clip_to_dto).collect(),
     }
@@ -243,7 +260,11 @@ fn track_kind_to_str(kind: TrackKind) -> &'static str {
     }
 }
 
-fn device_slot_to_dto(slot: &DeviceSlot, project: &Project) -> DeviceSlotDto {
+fn device_slot_to_dto(
+    slot: &DeviceSlot,
+    project: &Project,
+    gui_state: &impl Fn(&NodeId) -> (bool, bool),
+) -> DeviceSlotDto {
     match slot {
         DeviceSlot::NodeGroup {
             id,
@@ -282,6 +303,8 @@ fn device_slot_to_dto(slot: &DeviceSlot, project: &Project) -> DeviceSlotDto {
                 polyphony: Some(u32::from(*polyphony)),
                 plugin_path: None,
                 plugin_id: None,
+                has_gui: false,
+                gui_open: false,
                 params: overrides,
             }
         },
@@ -293,22 +316,27 @@ fn device_slot_to_dto(slot: &DeviceSlot, project: &Project) -> DeviceSlotDto {
             params,
             bypassed,
             ..
-        } => DeviceSlotDto {
-            id: id.as_str().to_owned(),
-            kind: "clap_plugin".to_owned(),
-            name: name.clone(),
-            bypassed: *bypassed,
-            group_id: None,
-            polyphony: None,
-            plugin_path: Some(plugin_path.clone()),
-            plugin_id: Some(plugin_id.clone()),
-            params: params
-                .iter()
-                .map(|(&param_id, &value)| DeviceParamOverrideDto {
-                    id: param_id,
-                    value,
-                })
-                .collect(),
+        } => {
+            let (has_gui, gui_open) = gui_state(id);
+            DeviceSlotDto {
+                id: id.as_str().to_owned(),
+                kind: "clap_plugin".to_owned(),
+                name: name.clone(),
+                bypassed: *bypassed,
+                group_id: None,
+                polyphony: None,
+                plugin_path: Some(plugin_path.clone()),
+                plugin_id: Some(plugin_id.clone()),
+                has_gui,
+                gui_open,
+                params: params
+                    .iter()
+                    .map(|(&param_id, &value)| DeviceParamOverrideDto {
+                        id: param_id,
+                        value,
+                    })
+                    .collect(),
+            }
         },
         _ => DeviceSlotDto {
             id: slot.id().as_str().to_owned(),
@@ -319,6 +347,8 @@ fn device_slot_to_dto(slot: &DeviceSlot, project: &Project) -> DeviceSlotDto {
             polyphony: None,
             plugin_path: None,
             plugin_id: None,
+            has_gui: false,
+            gui_open: false,
             params: Vec::new(),
         },
     }

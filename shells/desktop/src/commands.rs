@@ -20,7 +20,7 @@ use crate::dto::{
 };
 use crate::snapshot::{
     audio_device_to_dto, built_in_preset_summaries, device_params_to_dto, history_to_dto,
-    plugin_kind_to_str, project_to_dto, waveform_tile_to_dto,
+    plugin_kind_to_str, project_to_dto_with_gui_state, waveform_tile_to_dto,
 };
 use crate::state::{DEFAULT_PROJECT_ID, DesktopState};
 
@@ -62,7 +62,9 @@ pub async fn get_bootstrap(state: State<'_, DesktopState>) -> Result<DesktopBoot
             let history = history_to_dto(&rt.history_status());
 
             Ok(DesktopBootstrapDto {
-                project: project_to_dto(project, DEFAULT_PROJECT_ID),
+                project: project_to_dto_with_gui_state(project, DEFAULT_PROJECT_ID, &|id| {
+                    rt.clap_slot_gui_state(id)
+                }),
                 revision: rt.revision() as f64,
                 project_dir,
                 history,
@@ -360,14 +362,15 @@ fn scan_plugins_blocking(search_paths: Vec<String>, config: &ScannerConfig) -> P
             if !seen.insert(key) {
                 continue;
             }
-            let (latency_frames, has_state, parameter_count) =
+            let (latency_frames, has_state, has_gui, parameter_count) =
                 match inspect_plugin_in_process(Path::new(&info.path), &info.id) {
                     Ok(caps) => (
                         caps.latency.frames(),
                         caps.has_state,
+                        info.has_gui || caps.has_gui,
                         caps.parameters.len() as u32,
                     ),
-                    Err(_) => (0, false, 0),
+                    Err(_) => (0, false, info.has_gui, 0),
                 };
 
             plugins.push(PluginSummaryDto {
@@ -379,6 +382,7 @@ fn scan_plugins_blocking(search_paths: Vec<String>, config: &ScannerConfig) -> P
                 kind: plugin_kind_to_str(info.kind).to_owned(),
                 latency_frames,
                 has_state,
+                has_gui,
                 parameter_count,
             });
         }

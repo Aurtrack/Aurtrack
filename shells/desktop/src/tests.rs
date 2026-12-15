@@ -59,6 +59,8 @@ fn headless_startup_seeds_playable_piano_starter_project() {
     assert_eq!(device.kind, "node_group");
     assert_eq!(device.group_id.as_deref(), Some(PRESET_PIANO_TRANSPARENT));
     assert!(!device.bypassed);
+    assert!(!device.has_gui);
+    assert!(!device.gui_open);
 
     // 验证开箱即可拉取透明钢琴参数目录并即时触发/释放试听音符。
     let node_id = match NodeId::new(&device.id) {
@@ -303,6 +305,8 @@ fn specta_bindings_export_is_valid_typescript() {
         "setArmedTrack",
         "getRecordingStatus",
         "scanPlugins",
+        "openPluginGui",
+        "closePluginGui",
         "pickProjectFolder",
         "pickAudioFile",
         "pickSaveWavPath",
@@ -344,6 +348,7 @@ fn specta_bindings_export_is_valid_typescript() {
         "InputDeviceDto",
         "MidiInputPortDto",
         "RecordingStatusDto",
+        "PluginSummaryDto",
         "PluginScanResultDto",
         "PortSpecDto",
         "NodeTypeInfoDto",
@@ -382,6 +387,10 @@ fn specta_bindings_export_is_valid_typescript() {
     assert!(
         content.contains("typedError<DesktopBootstrapDto, string>"),
         "命令应以 Result 错误处理模式包装返回"
+    );
+    assert!(
+        content.contains("has_gui: boolean") && content.contains("gui_open: boolean"),
+        "生成的 TypeScript 绑定应包含 has_gui 与 gui_open 布尔字段"
     );
 }
 

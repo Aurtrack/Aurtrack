@@ -29,12 +29,13 @@ aurtrack-host = { path = "../../crates/aurtrack-host" }
 aurtrack-io = { path = "../../crates/aurtrack-io" }
 aurtrack-ipc = { path = "../../crates/aurtrack-ipc" }
 aurtrack-runtime = { path = "../../crates/aurtrack-runtime" }
+raw-window-handle.workspace = true
 rfd = { version = "0.15", default-features = false, features = ["gtk3"] }
 serde.workspace = true
 serde_json.workspace = true
 specta = { version = "=2.0.0-rc.28", features = ["derive", "function"] }
 specta-typescript = "0.0.15"
-tauri = { version = "2", features = ["specta"] }
+tauri = { version = "2", features = ["specta", "unstable"] }
 tauri-specta = { version = "=2.0.0-rc.29", features = ["derive", "typescript"] }
 
 [build-dependencies]

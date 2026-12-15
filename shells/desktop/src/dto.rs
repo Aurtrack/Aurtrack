@@ -47,6 +47,8 @@ pub struct DeviceSlotDto {
     pub polyphony: Option<u32>,
     pub plugin_path: Option<String>,
     pub plugin_id: Option<String>,
+    pub has_gui: bool,
+    pub gui_open: bool,
     pub params: Vec<DeviceParamOverrideDto>,
 }
 
@@ -282,6 +284,7 @@ pub struct PluginSummaryDto {
     pub kind: String,
     pub latency_frames: u32,
     pub has_state: bool,
+    pub has_gui: bool,
     pub parameter_count: u32,
 }
 

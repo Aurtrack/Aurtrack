@@ -13,12 +13,15 @@
 
 pub mod commands;
 pub mod commands_nodes;
+pub mod commands_plugin_gui;
 pub mod commands_recording;
 pub mod dialogs;
 pub mod dto;
 pub mod dto_nodes;
 pub mod dto_recording;
 mod events;
+pub mod plugin_gui;
+mod plugin_gui_helpers;
 pub mod snapshot;
 pub mod snapshot_automation;
 pub mod snapshot_nodes;
@@ -30,8 +33,11 @@ mod tests;
 mod tests_automation;
 #[cfg(test)]
 mod tests_nodes;
+#[cfg(test)]
+mod tests_plugin_gui;
 
 use std::path::Path;
+use std::sync::Arc;
 
 use specta_typescript::{Typescript, semantic};
 use tauri::Manager;
@@ -43,6 +49,7 @@ use crate::commands::{
     preview_track_mixer, scan_plugins, select_audio_device,
 };
 use crate::commands_nodes::{get_group_graph, get_node_catalog, load_ui_layout, save_ui_layout};
+use crate::commands_plugin_gui::{close_plugin_gui, open_plugin_gui};
 use crate::commands_recording::{
     get_recording_status, list_audio_input_devices, list_midi_inputs, select_audio_input_device,
     select_midi_input, set_armed_track,
@@ -52,6 +59,7 @@ use crate::dialogs::{
 };
 use crate::dto::{ProjectChangedEvent, TelemetryEvent, TransportChangedEvent};
 use crate::events::{spawn_event_forwarder, spawn_telemetry_loop};
+use crate::plugin_gui::TauriMainThreadDispatcher;
 use crate::state::DesktopState;
 
 /// 构造注册了全部桌面命令与推送事件的 `tauri-specta` 构建器（前后端契约单一真相源）。
@@ -84,6 +92,8 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             set_armed_track,
             get_recording_status,
             scan_plugins,
+            open_plugin_gui,
+            close_plugin_gui,
             pick_project_folder,
             pick_audio_file,
             pick_save_wav_path,
@@ -122,31 +132,38 @@ pub fn export_typescript_bindings(path: &Path) -> Result<(), String> {
 /// 启动 Aurtrack 桌面应用程序：挂载状态、事件桥接与 60Hz 遥测循环，并在退出时有序回收资源。
 pub fn run() -> Result<(), String> {
     let builder = specta_builder();
-    let (desktop_state, event_rx) = DesktopState::new_desktop()?;
-    let mut rx_slot = Some(event_rx);
 
     let app = tauri::Builder::default()
-        .manage(desktop_state)
         .invoke_handler(builder.invoke_handler())
         .setup(move |app| {
+            // 在 Tauri `setup` 钩子内绑定 OS UI 主线程派发器，确保 CLAP 插件与原生 GUI 严格同线程运行。
+            let dispatcher = Arc::new(TauriMainThreadDispatcher::new(
+                app.handle().clone(),
+                std::thread::current().id(),
+            ));
+            let (desktop_state, event_rx) = DesktopState::new_desktop_with_dispatcher(dispatcher)
+                .map_err(std::io::Error::other)?;
+            app.manage(desktop_state);
+
             builder.mount_events(app);
 
             let state = app.state::<DesktopState>();
-            if let Some(rx) = rx_slot.take() {
-                let forwarder = spawn_event_forwarder(
-                    app.handle().clone(),
-                    rx,
-                    state.session_arc(),
-                    state.shutdown_flag(),
-                )
-                .map_err(std::io::Error::other)?;
-                state.register_background_thread(forwarder);
-            }
+            let forwarder = spawn_event_forwarder(
+                app.handle().clone(),
+                event_rx,
+                state.session_arc(),
+                state.last_revision_atomic(),
+                state.shutdown_flag(),
+            )
+            .map_err(std::io::Error::other)?;
+            state.register_background_thread(forwarder);
 
             let telemetry = spawn_telemetry_loop(
                 app.handle().clone(),
                 state.session_arc(),
                 state.active_sample_rate_atomic(),
+                state.plugin_gui().clone(),
+                state.clap_gui_registry(),
                 state.shutdown_flag(),
             )
             .map_err(std::io::Error::other)?;
@@ -157,12 +174,24 @@ pub fn run() -> Result<(), String> {
         .build(tauri::generate_context!())
         .map_err(|err| format!("构建 Tauri 桌面应用失败：{err}"))?;
 
-    app.run(|app_handle, event| {
-        if matches!(event, tauri::RunEvent::Exit)
-            && let Some(state) = app_handle.try_state::<DesktopState>()
-        {
-            state.shutdown();
-        }
+    app.run(|app_handle, event| match event {
+        tauri::RunEvent::WindowEvent {
+            label,
+            event: tauri::WindowEvent::CloseRequested { .. },
+            ..
+        } if label == "main" => {
+            if let Some(state) = app_handle.try_state::<DesktopState>() {
+                state.plugin_gui().close_all(app_handle);
+            }
+        },
+        tauri::RunEvent::Exit => {
+            if let Some(state) = app_handle.try_state::<DesktopState>() {
+                state.plugin_gui().close_all(app_handle);
+                state.clap_gui_registry().close_all();
+                state.shutdown();
+            }
+        },
+        _ => {},
     });
 
     Ok(())

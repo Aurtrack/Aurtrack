@@ -1,7 +1,7 @@
 //! 桌面端全局状态管理：持有 `RuntimeSession`、本机鉴权 IPC 服务、后台线程与启停生命周期。
 
 use std::fmt;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::JoinHandle;
 
@@ -10,11 +10,14 @@ use aurtrack_core::SampleRate;
 use aurtrack_graph::PRESET_PIANO_TRANSPARENT;
 use aurtrack_host::ScannerConfig;
 use aurtrack_ipc::{ServerHandle, start_server};
-use aurtrack_runtime::{RuntimeConfig, RuntimeEvent, RuntimeSession};
+use aurtrack_runtime::{
+    ClapGuiRegistry, MainThreadDispatcher, RuntimeConfig, RuntimeEvent, RuntimeSession,
+};
 use serde_json::{Value, json};
 
 use crate::dto::DesktopBootstrapDto;
-use crate::snapshot::{built_in_preset_summaries, history_to_dto, project_to_dto};
+use crate::plugin_gui::PluginGuiManager;
+use crate::snapshot::{built_in_preset_summaries, history_to_dto, project_to_dto_with_gui_state};
 
 /// 桌面宿主持有的默认工程稳定标识（工程改名时保持稳定，避免前端不必要地重建视口状态）。
 pub(crate) const DEFAULT_PROJECT_ID: &str = "aurtrack-project";
@@ -25,7 +28,10 @@ pub struct DesktopState {
     ipc_server: Mutex<Option<ServerHandle>>,
     ipc_session_file: Option<String>,
     scanner_config: ScannerConfig,
+    gui_registry: ClapGuiRegistry,
+    plugin_gui: PluginGuiManager,
     active_sample_rate_hz: Arc<AtomicU32>,
+    last_revision: Arc<AtomicU64>,
     shutdown: Arc<AtomicBool>,
     background_threads: Mutex<Vec<JoinHandle<()>>>,
 }
@@ -47,13 +53,35 @@ impl fmt::Debug for DesktopState {
 impl DesktopState {
     /// 创建完整桌面运行态：启用实时立体声音频输出、初始化开箱可弹奏钢琴工程并启动本机鉴权 IPC 服务。
     pub fn new_desktop() -> Result<(Self, mpsc::Receiver<RuntimeEvent>), String> {
-        let config = RuntimeConfig::default().with_audio_output(true);
+        Self::build_desktop(None)
+    }
+
+    /// 创建绑定宿主 OS UI 主线程派发器的完整桌面运行态（使 CLAP 插件与原生 GUI 严格驻留主线程）。
+    pub fn new_desktop_with_dispatcher(
+        dispatcher: Arc<dyn MainThreadDispatcher>,
+    ) -> Result<(Self, mpsc::Receiver<RuntimeEvent>), String> {
+        Self::build_desktop(Some(dispatcher))
+    }
+
+    fn build_desktop(
+        dispatcher: Option<Arc<dyn MainThreadDispatcher>>,
+    ) -> Result<(Self, mpsc::Receiver<RuntimeEvent>), String> {
+        let mut config = RuntimeConfig::default().with_audio_output(true);
+        let plugin_gui = match dispatcher {
+            Some(dispatcher) => {
+                config = config.with_main_thread_dispatcher(Arc::clone(&dispatcher));
+                PluginGuiManager::with_dispatcher(dispatcher)
+            },
+            None => PluginGuiManager::default(),
+        };
         let scanner_config = config.scanner_config.clone();
         let mut session =
             RuntimeSession::new(config).map_err(|err| format!("初始化运行时会话失败：{err}"))?;
         seed_starter_project(&mut session)?;
 
         let active_sr = detect_active_sample_rate(&session);
+        let initial_revision = session.revision();
+        let gui_registry = session.clap_gui_registry();
         let (event_tx, event_rx) = mpsc::channel();
         session.subscribe_events(event_tx);
 
@@ -65,7 +93,10 @@ impl DesktopState {
             ipc_server: Mutex::new(ipc_handle),
             ipc_session_file,
             scanner_config,
+            gui_registry,
+            plugin_gui,
             active_sample_rate_hz: Arc::new(AtomicU32::new(active_sr.as_u32())),
+            last_revision: Arc::new(AtomicU64::new(initial_revision)),
             shutdown: Arc::new(AtomicBool::new(false)),
             background_threads: Mutex::new(Vec::new()),
         };
@@ -81,15 +112,25 @@ impl DesktopState {
         seed_starter_project(&mut session)?;
 
         let active_sr = detect_active_sample_rate(&session);
+        let initial_revision = session.revision();
+        let gui_registry = session.clap_gui_registry();
         Ok(Self {
             session: Arc::new(Mutex::new(session)),
             ipc_server: Mutex::new(None),
             ipc_session_file: None,
             scanner_config,
+            gui_registry,
+            plugin_gui: PluginGuiManager::default(),
             active_sample_rate_hz: Arc::new(AtomicU32::new(active_sr.as_u32())),
+            last_revision: Arc::new(AtomicU64::new(initial_revision)),
             shutdown: Arc::new(AtomicBool::new(false)),
             background_threads: Mutex::new(Vec::new()),
         })
+    }
+
+    /// 返回桌面端 CLAP 插件原生 GUI 宿主窗口管理器引用。
+    pub fn plugin_gui(&self) -> &PluginGuiManager {
+        &self.plugin_gui
     }
 
     /// 生成供前端初始化与增量刷新的完整桌面引导快照。
@@ -102,10 +143,14 @@ impl DesktopState {
                 .project_dir()
                 .map(|dir| dir.to_string_lossy().into_owned());
             let history = history_to_dto(&session.history_status());
+            let revision = session.revision();
+            self.last_revision.store(revision, Ordering::Release);
 
             Ok(DesktopBootstrapDto {
-                project: project_to_dto(project, DEFAULT_PROJECT_ID),
-                revision: session.revision() as f64,
+                project: project_to_dto_with_gui_state(project, DEFAULT_PROJECT_ID, &|id| {
+                    session.clap_slot_gui_state(id)
+                }),
+                revision: revision as f64,
                 project_dir,
                 history,
                 audio_output_active: session.is_audio_output_active(),
@@ -168,6 +213,25 @@ impl DesktopState {
         let rate = detect_active_sample_rate(session);
         self.active_sample_rate_hz
             .store(rate.as_u32(), Ordering::Release);
+    }
+
+    pub(crate) fn clap_gui_registry(&self) -> ClapGuiRegistry {
+        self.gui_registry.clone()
+    }
+
+    pub(crate) fn last_revision_atomic(&self) -> Arc<AtomicU64> {
+        Arc::clone(&self.last_revision)
+    }
+
+    /// 无阻塞读取当前工程修订号（会话锁正被后台命令占用时回退到最近缓存值，避免主线程死锁）。
+    pub(crate) fn current_revision(&self) -> f64 {
+        if let Ok(guard) = self.session.try_lock() {
+            let rev = guard.revision();
+            self.last_revision.store(rev, Ordering::Release);
+            rev as f64
+        } else {
+            self.last_revision.load(Ordering::Acquire) as f64
+        }
     }
 
     pub(crate) fn session_arc(&self) -> Arc<Mutex<RuntimeSession>> {
