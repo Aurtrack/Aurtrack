@@ -10,8 +10,8 @@ use aurtrack_runtime::RuntimeSession;
 use tauri::State;
 
 use crate::commands::{lock_session, run_blocking};
-use crate::dto_nodes::{NodeGroupDetailDto, NodeTypeInfoDto};
-use crate::snapshot_nodes::{group_detail_to_dto, node_catalog_to_dto};
+use crate::dto_nodes::{NodeGroupDetailDto, NodeTypeInfoDto, UserPresetDto};
+use crate::snapshot_nodes::{group_detail_to_dto, node_catalog_to_dto, preset_summary_to_dto};
 use crate::state::DesktopState;
 
 /// 拉取统一节点类型目录的全部静态原语与端口元数据（供节点编辑器添加菜单与类型校验使用）。
@@ -52,6 +52,30 @@ pub async fn save_ui_layout(
 ) -> Result<(), String> {
     let session = state.session_arc();
     run_blocking(move || save_ui_layout_blocking(&session, &layout_json)).await
+}
+
+/// 扫描默认用户预设目录中的全部有效 `.aurpreset` 预设包并返回轻量摘要列表。
+#[tauri::command]
+#[specta::specta]
+pub async fn list_user_presets() -> Result<Vec<UserPresetDto>, String> {
+    run_blocking(|| {
+        Ok(aurtrack_runtime::list_user_presets()
+            .into_iter()
+            .map(preset_summary_to_dto)
+            .collect())
+    })
+    .await
+}
+
+/// 返回跨平台默认用户预设目录路径；无法解析系统配置目录时返回 `Ok(None)`。
+#[tauri::command]
+#[specta::specta]
+pub async fn get_preset_directory() -> Result<Option<String>, String> {
+    run_blocking(|| {
+        Ok(aurtrack_runtime::default_preset_directory()
+            .map(|dir| dir.to_string_lossy().into_owned()))
+    })
+    .await
 }
 
 pub(crate) fn get_group_graph_blocking(

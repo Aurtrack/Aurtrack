@@ -120,3 +120,19 @@ pub struct NodeGroupDetailDto {
     pub nodes: Vec<GraphNodeDto>,
     pub connections: Vec<GraphConnectionDto>,
 }
+
+/// 默认用户预设目录中单个 `.aurpreset` 预设包的轻量摘要快照。
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct UserPresetDto {
+    pub path: String,
+    pub name: String,
+    pub description: String,
+    pub author: String,
+    pub tags: Vec<String>,
+    pub is_instrument: bool,
+    pub node_count: u32,
+    pub group_count: u32,
+    pub has_repeat_zone: bool,
+    pub has_samples: bool,
+}

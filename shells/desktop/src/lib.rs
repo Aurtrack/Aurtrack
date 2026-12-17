@@ -48,14 +48,18 @@ use crate::commands::{
     list_audio_devices, preview_bus_mixer, preview_device_param, preview_master_mixer,
     preview_track_mixer, scan_plugins, select_audio_device,
 };
-use crate::commands_nodes::{get_group_graph, get_node_catalog, load_ui_layout, save_ui_layout};
+use crate::commands_nodes::{
+    get_group_graph, get_node_catalog, get_preset_directory, list_user_presets, load_ui_layout,
+    save_ui_layout,
+};
 use crate::commands_plugin_gui::{close_plugin_gui, open_plugin_gui};
 use crate::commands_recording::{
     get_recording_status, list_audio_input_devices, list_midi_inputs, select_audio_input_device,
     select_midi_input, set_armed_track,
 };
 use crate::dialogs::{
-    pick_archive_path, pick_audio_file, pick_plugin_folder, pick_project_folder, pick_save_wav_path,
+    pick_archive_path, pick_audio_file, pick_plugin_folder, pick_preset_path, pick_project_folder,
+    pick_save_wav_path,
 };
 use crate::dto::{ProjectChangedEvent, TelemetryEvent, TransportChangedEvent};
 use crate::events::{spawn_event_forwarder, spawn_telemetry_loop};
@@ -83,6 +87,8 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             get_group_graph,
             load_ui_layout,
             save_ui_layout,
+            list_user_presets,
+            get_preset_directory,
             list_audio_devices,
             select_audio_device,
             list_audio_input_devices,
@@ -98,6 +104,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             pick_audio_file,
             pick_save_wav_path,
             pick_archive_path,
+            pick_preset_path,
             pick_plugin_folder,
         ])
         .events(collect_events![

@@ -65,6 +65,63 @@ pub async fn pick_archive_path(save_mode: bool) -> Result<Option<String>, String
     .await
 }
 
+/// 选择透明预设包（`.aurpreset`）的导出保存路径或导入源路径。
+#[tauri::command]
+#[specta::specta]
+pub async fn pick_preset_path(
+    save_mode: bool,
+    default_name: Option<String>,
+) -> Result<Option<String>, String> {
+    run_dialog(move || {
+        let mut dialog = rfd::FileDialog::new()
+            .set_title(if save_mode {
+                "导出透明预设包"
+            } else {
+                "导入透明预设包"
+            })
+            .add_filter("Aurtrack 预设包", &["aurpreset"]);
+        if let Some(dir) = aurtrack_runtime::default_preset_directory()
+            && dir.is_dir()
+        {
+            dialog = dialog.set_directory(dir);
+        }
+        if save_mode {
+            let file_name = sanitize_preset_file_name(default_name.as_deref());
+            dialog.set_file_name(file_name).save_file()
+        } else {
+            dialog.pick_file()
+        }
+    })
+    .await
+}
+
+pub(crate) fn sanitize_preset_file_name(raw: Option<&str>) -> String {
+    let cleaned: String = raw
+        .unwrap_or_default()
+        .trim()
+        .chars()
+        .map(|ch| {
+            if matches!(ch, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>') || ch.is_control() {
+                '_'
+            } else {
+                ch
+            }
+        })
+        .collect();
+    let trimmed = cleaned.trim_matches(|ch: char| ch.is_whitespace() || ch == '.');
+    if trimmed.is_empty() {
+        return "preset.aurpreset".to_owned();
+    }
+    let has_ext = std::path::Path::new(trimmed)
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("aurpreset"));
+    if has_ext {
+        trimmed.to_owned()
+    } else {
+        format!("{trimmed}.aurpreset")
+    }
+}
+
 /// 选择包含第三方 `.clap` 插件的本地目录。
 #[tauri::command]
 #[specta::specta]

@@ -126,6 +126,7 @@ pub struct GroupSummaryDto {
     pub name: String,
     pub description: String,
     pub node_count: u32,
+    pub is_instrument: bool,
     pub is_builtin: bool,
 }
 

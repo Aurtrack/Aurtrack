@@ -424,6 +424,7 @@ fn group_summary_to_dto(group: &NodeGroup) -> GroupSummaryDto {
         name: group.name.clone(),
         description: describe_group(group),
         node_count: group.graph.nodes.len() as u32,
+        is_instrument: group.is_instrument,
         is_builtin: is_builtin_preset_id(group.id.as_str()),
     }
 }

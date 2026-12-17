@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use aurtrack_core::GroupId;
-use aurtrack_doc::{DeviceSlot, Project};
+use aurtrack_doc::{DeviceSlot, PresetSummary, Project};
 use aurtrack_graph::{
     Connection, GroupSocket, Node, NodeCategory, NodeGroup, NodeGroupInterface, PortDirection,
     PortSpec, PortSpecRef, RepeatCarrySlot, RepeatZoneSpec, SocketType, all_node_types,
@@ -12,7 +12,7 @@ use aurtrack_graph::{
 
 use crate::dto_nodes::{
     GraphConnectionDto, GraphNodeDto, GroupSocketDto, NodeGroupDetailDto, NodeParamEntryDto,
-    NodeTypeInfoDto, PortSpecDto, RepeatCarrySlotDto, RepeatZoneSpecDto,
+    NodeTypeInfoDto, PortSpecDto, RepeatCarrySlotDto, RepeatZoneSpecDto, UserPresetDto,
 };
 use crate::snapshot::parameter_unit_to_str;
 
@@ -41,6 +41,22 @@ pub fn node_category_to_str(category: NodeCategory) -> &'static str {
         NodeCategory::Group => "group",
         NodeCategory::Zone => "zone",
         NodeCategory::Routing | _ => "routing",
+    }
+}
+
+/// 将用户预设目录扫描得到的 `PresetSummary` 映射为纯 `number` Specta DTO。
+pub fn preset_summary_to_dto(summary: PresetSummary) -> UserPresetDto {
+    UserPresetDto {
+        path: summary.path.to_string_lossy().into_owned(),
+        name: summary.name,
+        description: summary.description,
+        author: summary.author,
+        tags: summary.tags,
+        is_instrument: summary.is_instrument,
+        node_count: u32::try_from(summary.node_count).unwrap_or(u32::MAX),
+        group_count: u32::try_from(summary.group_count).unwrap_or(u32::MAX),
+        has_repeat_zone: summary.has_repeat_zone,
+        has_samples: summary.has_samples,
     }
 }
 

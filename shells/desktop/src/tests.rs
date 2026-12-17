@@ -296,6 +296,8 @@ fn specta_bindings_export_is_valid_typescript() {
         "getGroupGraph",
         "loadUiLayout",
         "saveUiLayout",
+        "listUserPresets",
+        "getPresetDirectory",
         "listAudioDevices",
         "selectAudioDevice",
         "listAudioInputDevices",
@@ -311,6 +313,7 @@ fn specta_bindings_export_is_valid_typescript() {
         "pickAudioFile",
         "pickSaveWavPath",
         "pickArchivePath",
+        "pickPresetPath",
         "pickPluginFolder",
     ];
     for cmd_name in required_commands {
@@ -359,6 +362,7 @@ fn specta_bindings_export_is_valid_typescript() {
         "GraphNodeDto",
         "GraphConnectionDto",
         "NodeGroupDetailDto",
+        "UserPresetDto",
     ];
     for dto_name in required_types {
         assert!(
@@ -434,6 +438,17 @@ fn ui_bindings_file_is_in_sync() {
             actual, expected,
             "ui/src/lib/bindings.ts 与后端 Specta 契约不一致，请重新运行 AURTRACK_WRITE_BINDINGS=1 cargo test -p aurtrack-desktop"
         );
+        for symbol in [
+            "pickPresetPath",
+            "listUserPresets",
+            "getPresetDirectory",
+            "UserPresetDto",
+        ] {
+            assert!(
+                actual.contains(symbol),
+                "ui/src/lib/bindings.ts 缺少预设契约符号：{symbol}"
+            );
+        }
         assert!(
             !actual.contains("bigint"),
             "ui/src/lib/bindings.ts 不应包含 bigint 类型"

@@ -15,8 +15,9 @@ use serde_json::json;
 use crate::commands_nodes::{
     get_group_graph_blocking, load_ui_layout_blocking, save_ui_layout_blocking,
 };
+use crate::dialogs::sanitize_preset_file_name;
 use crate::snapshot::built_in_preset_summaries;
-use crate::snapshot_nodes::{group_detail_to_dto, node_catalog_to_dto};
+use crate::snapshot_nodes::{group_detail_to_dto, node_catalog_to_dto, preset_summary_to_dto};
 use crate::state::DesktopState;
 
 const VALID_CATEGORIES: &[&str] = &[
@@ -410,4 +411,81 @@ fn ui_layout_commands_noop_when_unsaved_and_roundtrip_after_project_save() {
     let _ = std::fs::remove_dir_all(&project_dir);
 
     assert_eq!(loaded.as_deref(), Some(payload));
+}
+
+#[test]
+fn user_preset_dto_maps_exported_archive_and_sanitizes_file_name() {
+    assert_eq!(sanitize_preset_file_name(None), "preset.aurpreset");
+    assert_eq!(sanitize_preset_file_name(Some("  ")), "preset.aurpreset");
+    assert_eq!(
+        sanitize_preset_file_name(Some("My/Lead:01")),
+        "My_Lead_01.aurpreset"
+    );
+    assert_eq!(
+        sanitize_preset_file_name(Some("Piano.AURPRESET")),
+        "Piano.AURPRESET"
+    );
+
+    let state = match DesktopState::new_headless() {
+        Ok(state) => state,
+        Err(err) => panic!("初始化无头桌面状态失败：{err}"),
+    };
+    let boot = match state.bootstrap_dto() {
+        Ok(dto) => dto,
+        Err(err) => panic!("读取引导快照失败：{err}"),
+    };
+    assert!(
+        boot.project
+            .groups
+            .iter()
+            .any(|g| g.id == PRESET_PIANO_TRANSPARENT && g.is_instrument)
+    );
+    assert!(
+        boot.project
+            .groups
+            .iter()
+            .any(|g| g.id == PRESET_FX_GAIN && !g.is_instrument)
+    );
+
+    let preset_dir = unique_temp_dir("user-presets");
+    if let Err(err) = std::fs::create_dir_all(&preset_dir) {
+        panic!("创建临时预设目录失败：{err}");
+    }
+    let out_file = preset_dir.join("piano.aurpreset");
+    let export_args = json!({
+        "group_id": PRESET_PIANO_TRANSPARENT,
+        "output_path": out_file.to_string_lossy(),
+        "name": "测试钢琴",
+        "author": "Aurtrack QA",
+        "tags": ["keys", "piano"],
+        "include_samples": true
+    })
+    .to_string();
+    let export_raw =
+        match state.execute_command_json("preset.export".to_owned(), &export_args, None, None) {
+            Ok(raw) => raw,
+            Err(err) => panic!("执行 preset.export 失败：{err}"),
+        };
+    let export_env: serde_json::Value = match serde_json::from_str(&export_raw) {
+        Ok(val) => val,
+        Err(err) => panic!("解析 preset.export 响应失败：{err}"),
+    };
+    assert_eq!(export_env["ok"], json!(true));
+
+    let items: Vec<_> = aurtrack_runtime::list_user_presets_in(&preset_dir)
+        .into_iter()
+        .map(preset_summary_to_dto)
+        .collect();
+    let _ = std::fs::remove_dir_all(&preset_dir);
+
+    assert_eq!(items.len(), 1);
+    let item = &items[0];
+    assert_eq!(item.name, "测试钢琴");
+    assert_eq!(item.author, "Aurtrack QA");
+    assert_eq!(item.tags, vec!["keys".to_owned(), "piano".to_owned()]);
+    assert!(item.is_instrument);
+    assert!(item.has_repeat_zone);
+    assert!(!item.has_samples);
+    assert!(item.node_count > 0);
+    assert_eq!(item.group_count, 1);
 }

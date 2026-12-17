@@ -32,6 +32,10 @@ export const commands = {
 	loadUiLayout: (options?: InvokeOptions) => typedError<string | null, string>(__TAURI_INVOKE("load_ui_layout", undefined, options)),
 	/**  将前端界面布局 JSON 原子写入当前工程目录的 `ui_layout.json`；未保存工程静默跳过（前端回退 localStorage）。 */
 	saveUiLayout: (layoutJson: string, options?: InvokeOptions) => typedError<null, string>(__TAURI_INVOKE("save_ui_layout", { layoutJson }, options)),
+	/**  扫描默认用户预设目录中的全部有效 `.aurpreset` 预设包并返回轻量摘要列表。 */
+	listUserPresets: (options?: InvokeOptions) => typedError<UserPresetDto[], string>(__TAURI_INVOKE("list_user_presets", undefined, options)),
+	/**  返回跨平台默认用户预设目录路径；无法解析系统配置目录时返回 `Ok(None)`。 */
+	getPresetDirectory: (options?: InvokeOptions) => typedError<string | null, string>(__TAURI_INVOKE("get_preset_directory", undefined, options)),
 	/**  枚举本机可用的立体声音频输出设备列表（在后台阻塞线程池执行，绝不卡死主窗口）。 */
 	listAudioDevices: (options?: InvokeOptions) => typedError<AudioDeviceDto[], string>(__TAURI_INVOKE("list_audio_devices", undefined, options)),
 	/**  切换或启用系统实时音频输出设备，`None` 表示使用系统默认输出设备。 */
@@ -62,6 +66,8 @@ export const commands = {
 	pickSaveWavPath: (options?: InvokeOptions) => typedError<string | null, string>(__TAURI_INVOKE("pick_save_wav_path", undefined, options)),
 	/**  选择单文件工程归档（`.aurtrack` / `.zip`）的导出保存路径或导入源路径。 */
 	pickArchivePath: (saveMode: boolean, options?: InvokeOptions) => typedError<string | null, string>(__TAURI_INVOKE("pick_archive_path", { saveMode }, options)),
+	/**  选择透明预设包（`.aurpreset`）的导出保存路径或导入源路径。 */
+	pickPresetPath: (saveMode: boolean, defaultName: string | null, options?: InvokeOptions) => typedError<string | null, string>(__TAURI_INVOKE("pick_preset_path", { saveMode, defaultName }, options)),
 	/**  选择包含第三方 `.clap` 插件的本地目录。 */
 	pickPluginFolder: (options?: InvokeOptions) => typedError<string | null, string>(__TAURI_INVOKE("pick_plugin_folder", undefined, options)),
 };
@@ -249,6 +255,7 @@ export type GroupSummaryDto = {
 	name: string,
 	description: string,
 	node_count: number,
+	is_instrument: boolean,
 	is_builtin: boolean,
 };
 
@@ -460,6 +467,20 @@ export type TransportChangedEvent = {
 	is_playing: boolean,
 	frame: number,
 	tick: number,
+};
+
+/**  默认用户预设目录中单个 `.aurpreset` 预设包的轻量摘要快照。 */
+export type UserPresetDto = {
+	path: string,
+	name: string,
+	description: string,
+	author: string,
+	tags: string[],
+	is_instrument: boolean,
+	node_count: number,
+	group_count: number,
+	has_repeat_zone: boolean,
+	has_samples: boolean,
 };
 
 /**  面向 Canvas 波形绘制的分块立体声峰值瓦片。 */
