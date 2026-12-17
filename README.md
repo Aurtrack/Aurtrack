@@ -1,5 +1,10 @@
 # Aurtrack
 
+**简体中文** | [English](README_EN.md)
+
+[![CI](https://github.com/Aurtrack/Aurtrack/actions/workflows/ci.yml/badge.svg)](https://github.com/Aurtrack/Aurtrack/actions/workflows/ci.yml)
+[![License: GPL v3+](https://img.shields.io/badge/License-GPLv3%2B-blue.svg)](LICENSE)
+
 一个免费开源的立体声数字音频工作站（GPL-3.0-or-later），将**蓝图制图模块化桌面编曲体验**、**极致透明的统一节点图声音内核（Audio Blender）**与**人机同权的无头可编程架构（Desktop / CLI / MCP 同源）**融为一体。
 
 **当前状态：** Milestone 1（立体声 DAW 底座）、Milestone 2.1（统一可视化节点图编辑器）与 Milestone 2.2（时间线参数自动化、实时音频/外接 MIDI 录制与 CLAP 原生插件 GUI 窗口）均已完成，Linux / macOS / Windows 跨平台 CI 全绿通过。
