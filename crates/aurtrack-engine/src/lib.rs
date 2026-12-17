@@ -36,9 +36,12 @@ pub use control::{
     TelemetryFrame,
 };
 pub use error::EngineError;
-pub use factory::{NoopPluginFactory, PluginFactory};
+pub use factory::{DspBackendFactory, NoopDspBackendFactory, NoopPluginFactory, PluginFactory};
 pub use metronome::{DEFAULT_METRONOME_GAIN, MetronomeState};
 pub use pdc::PdcDelayLine;
-pub use render::{RenderedAudio, render_offline, render_track_pre_fader};
+pub use render::{
+    RenderedAudio, render_offline, render_offline_with_dsp_backend, render_track_pre_fader,
+    render_track_pre_fader_with_dsp_backend,
+};
 pub use renderer::{EngineRenderer, create_engine_pair};
 pub use session::PreparedSession;

@@ -7,7 +7,8 @@ use crate::mixer::sanitize_sample;
 use crate::renderer::{ScratchBuffers, collect_track_notes, mix_audio_clips, run_device_chain};
 use crate::session::compile_isolated_track;
 use crate::{
-    EngineError, LoadedMediaBank, PluginFactory, PreparedSession, analyze_audio, create_engine_pair,
+    DspBackendFactory, EngineError, LoadedMediaBank, NoopDspBackendFactory, PluginFactory,
+    PreparedSession, analyze_audio, create_engine_pair,
 };
 
 /// 离线渲染产物：包含完整立体声 `f32` 波形缓冲及同步生成的客观音频分析摘要。
@@ -38,6 +39,25 @@ pub fn render_offline(
     start: Frame,
     total_frames: u64,
 ) -> Result<RenderedAudio, EngineError> {
+    render_offline_with_dsp_backend(
+        project,
+        media,
+        plugins,
+        &NoopDspBackendFactory,
+        start,
+        total_frames,
+    )
+}
+
+/// 使用指定 DSP 子块后端工厂执行离线渲染，确保与采用同一后端的实时播放逐位一致。
+pub fn render_offline_with_dsp_backend(
+    project: &Project,
+    media: &LoadedMediaBank,
+    plugins: &dyn PluginFactory,
+    dsp_backend: &dyn DspBackendFactory,
+    start: Frame,
+    total_frames: u64,
+) -> Result<RenderedAudio, EngineError> {
     if start < Frame::ZERO {
         return Err(EngineError::InvalidConfig(format!(
             "离线渲染起始帧不能为负数：{}",
@@ -47,7 +67,7 @@ pub fn render_offline(
     let frame_count = usize::try_from(total_frames)
         .map_err(|_| EngineError::Render("离线渲染总帧数超出平台内存索引上限".to_owned()))?;
 
-    let session = PreparedSession::compile(project, media, plugins)?;
+    let session = PreparedSession::compile_with_dsp_backend(project, media, plugins, dsp_backend)?;
     let sample_rate = session.sample_rate();
     let (mut control, mut renderer) = create_engine_pair(session, sample_rate);
 
@@ -89,6 +109,27 @@ pub fn render_track_pre_fader(
     start: Frame,
     total_frames: u64,
 ) -> Result<RenderedAudio, EngineError> {
+    render_track_pre_fader_with_dsp_backend(
+        project,
+        media,
+        plugins,
+        &NoopDspBackendFactory,
+        track_id,
+        start,
+        total_frames,
+    )
+}
+
+/// 使用指定 DSP 子块后端工厂隔离预渲染单条轨道的推子前立体声输出（供冻结与实时保持一致）。
+pub fn render_track_pre_fader_with_dsp_backend(
+    project: &Project,
+    media: &LoadedMediaBank,
+    plugins: &dyn PluginFactory,
+    dsp_backend: &dyn DspBackendFactory,
+    track_id: &TrackId,
+    start: Frame,
+    total_frames: u64,
+) -> Result<RenderedAudio, EngineError> {
     if start < Frame::ZERO {
         return Err(EngineError::InvalidConfig(format!(
             "单轨预渲染起始帧不能为负数：{}",
@@ -98,7 +139,8 @@ pub fn render_track_pre_fader(
     let out_frames = usize::try_from(total_frames)
         .map_err(|_| EngineError::Render("单轨预渲染总帧数超出平台内存索引上限".to_owned()))?;
 
-    let (mut track, chain_latency) = compile_isolated_track(project, media, plugins, track_id)?;
+    let (mut track, chain_latency) =
+        compile_isolated_track(project, media, plugins, dsp_backend, track_id)?;
     let sample_rate = project.sample_rate;
     let tempo = project.tempo;
     let latency = u64::from(chain_latency);

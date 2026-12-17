@@ -20,7 +20,7 @@ use self::signature::DeviceSignature;
 use crate::automation::CompiledAutomationLane;
 use crate::mixer::ChannelMixerState;
 use crate::pdc::PdcDelayLine;
-use crate::{EngineError, LoadedMediaBank, PluginFactory};
+use crate::{DspBackendFactory, EngineError, LoadedMediaBank, PluginFactory};
 
 /// 单个设备槽预分配的实时参数变更缓存容量（同 ID 参数就地覆盖，永不堆扩容）。
 pub(crate) const MAX_PENDING_PARAM_EVENTS: usize = 32;
@@ -222,7 +222,22 @@ impl PreparedSession {
         media: &LoadedMediaBank,
         plugins: &dyn PluginFactory,
     ) -> Result<Self, EngineError> {
-        compile::compile_session(project, media, plugins)
+        compile::compile_session(
+            project,
+            media,
+            plugins,
+            &crate::factory::NoopDspBackendFactory,
+        )
+    }
+
+    /// 在控制线程校验工程并使用指定 DSP 子块后端工厂编译完整实时播放会话。
+    pub fn compile_with_dsp_backend(
+        project: &Project,
+        media: &LoadedMediaBank,
+        plugins: &dyn PluginFactory,
+        dsp_backend: &dyn DspBackendFactory,
+    ) -> Result<Self, EngineError> {
+        compile::compile_session(project, media, plugins, dsp_backend)
     }
 
     pub const fn sample_rate(&self) -> SampleRate {

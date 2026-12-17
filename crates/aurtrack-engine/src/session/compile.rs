@@ -18,14 +18,28 @@ use super::{
 };
 use crate::mixer::ChannelMixerState;
 use crate::pdc::PdcDelayLine;
-use crate::{EngineError, LoadedMediaBank, PluginFactory};
+use crate::{DspBackendFactory, EngineError, LoadedMediaBank, PluginFactory};
+
+#[derive(Clone, Copy)]
+struct CompileDeps<'a> {
+    media: &'a LoadedMediaBank,
+    plugins: &'a dyn PluginFactory,
+    dsp_backend: &'a dyn DspBackendFactory,
+}
 
 pub(super) fn compile_session(
     project: &Project,
     media: &LoadedMediaBank,
     plugins: &dyn PluginFactory,
+    dsp_backend: &dyn DspBackendFactory,
 ) -> Result<PreparedSession, EngineError> {
     validate_project(project)?;
+
+    let deps = CompileDeps {
+        media,
+        plugins,
+        dsp_backend,
+    };
 
     let sample_rate = project.sample_rate;
     let tempo = project.tempo;
@@ -52,7 +66,7 @@ pub(super) fn compile_session(
     let any_bus_solo = project.buses.iter().any(|bus| bus.mixer.solo);
     let mut raw_buses = Vec::with_capacity(project.buses.len());
     for bus in &project.buses {
-        raw_buses.push(compile_bus(bus, project, media, plugins, any_bus_solo)?);
+        raw_buses.push(compile_bus(bus, project, deps, any_bus_solo)?);
     }
 
     let any_track_solo = project.tracks.iter().any(|track| track.mixer.solo);
@@ -61,8 +75,7 @@ pub(super) fn compile_session(
         raw_tracks.push(compile_track(
             track,
             project,
-            media,
-            plugins,
+            deps,
             &bus_index_map,
             any_track_solo,
         )?);
@@ -98,6 +111,7 @@ pub(crate) fn compile_isolated_track(
     project: &Project,
     media: &LoadedMediaBank,
     plugins: &dyn PluginFactory,
+    dsp_backend: &dyn DspBackendFactory,
     track_id: &TrackId,
 ) -> Result<(CompiledTrack, u32), EngineError> {
     validate_project(project)?;
@@ -109,8 +123,13 @@ pub(crate) fn compile_isolated_track(
         )));
     };
 
+    let deps = CompileDeps {
+        media,
+        plugins,
+        dsp_backend,
+    };
     let sample_rate = project.sample_rate;
-    let devices = compile_device_chain(&track.devices, project, media, plugins)?;
+    let devices = compile_device_chain(&track.devices, project, deps)?;
     let chain_latency = sum_active_latency(&devices);
     let (note_events, audio_clips) = compile_track_events(track, project, media, sample_rate)?;
     let empty_note = NoteEvent::AllNotesOff { sample_offset: 0 };
@@ -152,11 +171,10 @@ fn ensure_media_sample_rate(project: &Project, media: &LoadedMediaBank) -> Resul
 fn compile_bus(
     bus: &Bus,
     project: &Project,
-    media: &LoadedMediaBank,
-    plugins: &dyn PluginFactory,
+    deps: CompileDeps<'_>,
     any_bus_solo: bool,
 ) -> Result<RawBus, EngineError> {
-    let devices = compile_device_chain(&bus.devices, project, media, plugins)?;
+    let devices = compile_device_chain(&bus.devices, project, deps)?;
     let chain_latency = sum_active_latency(&devices);
     let audible = !bus.mixer.muted && (!any_bus_solo || bus.mixer.solo);
     let compiled = CompiledBus {
@@ -178,14 +196,13 @@ fn compile_bus(
 fn compile_track(
     track: &Track,
     project: &Project,
-    media: &LoadedMediaBank,
-    plugins: &dyn PluginFactory,
+    deps: CompileDeps<'_>,
     bus_index_map: &BTreeMap<BusId, usize>,
     any_track_solo: bool,
 ) -> Result<RawTrack, EngineError> {
     let (devices, chain_latency, note_events, audio_clips, is_frozen) =
         if let Some(freeze) = &track.freeze {
-            let Some(decoded) = media.get(&freeze.asset_id) else {
+            let Some(decoded) = deps.media.get(&freeze.asset_id) else {
                 return Err(EngineError::MissingAsset(freeze.asset_id.clone()));
             };
             // 冻结轨跳过全部设备链与 MIDI 编译，直接回放已相位对齐的预渲染立体声分轨。
@@ -202,10 +219,10 @@ fn compile_track(
             };
             (Vec::new(), 0, Vec::new(), vec![stem], true)
         } else {
-            let devices = compile_device_chain(&track.devices, project, media, plugins)?;
+            let devices = compile_device_chain(&track.devices, project, deps)?;
             let chain_latency = sum_active_latency(&devices);
             let (note_events, audio_clips) =
-                compile_track_events(track, project, media, project.sample_rate)?;
+                compile_track_events(track, project, deps.media, project.sample_rate)?;
             (devices, chain_latency, note_events, audio_clips, false)
         };
     let output_bus = resolve_bus_target(&track.output_bus, bus_index_map)?;
@@ -267,12 +284,11 @@ fn resolve_bus_target(
 fn compile_device_chain(
     slots: &[DeviceSlot],
     project: &Project,
-    media: &LoadedMediaBank,
-    plugins: &dyn PluginFactory,
+    deps: CompileDeps<'_>,
 ) -> Result<Vec<CompiledDevice>, EngineError> {
     let mut compiled = Vec::with_capacity(slots.len());
     for slot in slots {
-        compiled.push(compile_device_slot(slot, project, media, plugins)?);
+        compiled.push(compile_device_slot(slot, project, deps)?);
     }
     Ok(compiled)
 }
@@ -280,8 +296,7 @@ fn compile_device_chain(
 fn compile_device_slot(
     slot: &DeviceSlot,
     project: &Project,
-    media: &LoadedMediaBank,
-    plugins: &dyn PluginFactory,
+    deps: CompileDeps<'_>,
 ) -> Result<CompiledDevice, EngineError> {
     match slot {
         DeviceSlot::NodeGroup {
@@ -299,7 +314,7 @@ fn compile_device_slot(
             *polyphony,
             *bypassed,
             project,
-            media,
+            deps,
         ),
         DeviceSlot::ClapPlugin {
             id,
@@ -317,7 +332,7 @@ fn compile_device_slot(
             state_base64.as_deref(),
             *bypassed,
             project,
-            plugins,
+            deps.plugins,
         ),
         _ => Err(EngineError::InvalidConfig(
             "检测到尚未支持的设备槽位变体".to_owned(),
@@ -334,7 +349,7 @@ fn compile_node_group_slot(
     polyphony: u16,
     bypassed: bool,
     project: &Project,
-    media: &LoadedMediaBank,
+    deps: CompileDeps<'_>,
 ) -> Result<CompiledDevice, EngineError> {
     let Some(group) = project.groups.get(group_id) else {
         return Err(EngineError::InvalidConfig(format!(
@@ -342,13 +357,15 @@ fn compile_node_group_slot(
         )));
     };
     let sample_rate = project.sample_rate;
-    let sample_bank = media.to_sample_bank_with_default(asset_ref)?;
+    let sample_bank = deps.media.to_sample_bank_with_default(asset_ref)?;
     let effective_poly = if group.is_instrument {
         polyphony.clamp(MIN_POLYPHONY, MAX_POLYPHONY)
     } else {
         MIN_POLYPHONY
     };
     let mut proc = compile_group(group, &project.groups, &sample_bank, effective_poly)?;
+    let backend = deps.dsp_backend.build_backend(proc.compiled());
+    proc = proc.with_backend(backend);
     proc.prepare(sample_rate, DEFAULT_BLOCK_SIZE)?;
     proc.set_initial_params(params.iter().map(|(k, v)| (k.as_str(), *v)))?;
 
@@ -369,7 +386,7 @@ fn compile_node_group_slot(
         asset_ref,
         effective_poly,
         sample_rate,
-        media,
+        deps.media,
     );
     Ok(CompiledDevice {
         id: id.clone(),
