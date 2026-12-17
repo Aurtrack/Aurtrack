@@ -20,6 +20,7 @@ pub mod error;
 mod media;
 pub mod plugin;
 mod plugin_feedback;
+mod presets;
 mod realtime;
 mod recording;
 mod recording_commit;
@@ -29,16 +30,20 @@ pub mod session;
 #[cfg(test)]
 mod plugin_feedback_tests;
 #[cfg(test)]
+mod preset_tests;
+#[cfg(test)]
 mod recording_capture_tests;
 #[cfg(test)]
 mod recording_tests;
 #[cfg(test)]
 mod tests;
 
+pub use aurtrack_doc::PresetSummary;
 pub use aurtrack_host::{ClapGuiHandle, ClapGuiRegistry, GuiEvent, GuiInfo, MainThreadDispatcher};
 pub use aurtrack_io::{InputDeviceInfo, MidiInputPortInfo};
 pub use config::{RuntimeConfig, RuntimeEvent, WaveformTile};
 pub use error::RuntimeError;
 pub use plugin::{ClapPluginFactory, capture_clap_state};
+pub use presets::{default_preset_directory, list_user_presets, list_user_presets_in};
 pub use recording::{RecordingPhase, RecordingStatus};
 pub use session::RuntimeSession;

@@ -315,7 +315,7 @@ fn load_or_build_peaks(
     )))
 }
 
-fn sanitize_audio_ext(ext: Option<&str>) -> String {
+pub(crate) fn sanitize_audio_ext(ext: Option<&str>) -> String {
     let cleaned = ext
         .map(|raw| raw.trim().trim_start_matches('.'))
         .filter(|raw| {

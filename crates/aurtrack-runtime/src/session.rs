@@ -237,7 +237,7 @@ impl RuntimeSession {
         Ok(())
     }
 
-    /// 执行任意统一命令请求（同时覆盖文档路由与 13 条运行时路由命令）。
+    /// 执行任意统一命令请求（同时覆盖文档路由与 15 条运行时路由命令）。
     pub fn execute(&mut self, request: CommandRequest) -> Result<CommandResponse, CommandError> {
         let Some(spec) = find_command(&request.cmd) else {
             return Err(CommandError::UnknownCommand(request.cmd));
@@ -299,6 +299,8 @@ impl RuntimeSession {
             cmd_ids::MEDIA_IMPORT => self.execute_media_import(request),
             cmd_ids::PLUGIN_SCAN => self.execute_plugin_scan(request),
             cmd_ids::PLUGIN_INSPECT => self.execute_plugin_inspect(request),
+            cmd_ids::PRESET_EXPORT => self.execute_preset_export(request),
+            cmd_ids::PRESET_IMPORT => self.execute_preset_import(request),
             other => Err(CommandError::UnknownCommand(other.to_owned())),
         }
     }

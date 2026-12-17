@@ -1,4 +1,5 @@
 mod plugins;
+mod preset;
 mod project_ops;
 mod recording;
 mod transport;
