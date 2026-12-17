@@ -6,12 +6,12 @@ use schemars::{JsonSchema, schema_for};
 use crate::args::{
     BusCreateArgs, BusDeleteArgs, BusUpdateArgs, ClipCreateArgs, ClipDeleteArgs, ClipUpdateArgs,
     EmptyArgs, MediaImportArgs, NoteAddArgs, NoteDeleteArgs, NoteUpdateArgs, PluginInspectArgs,
-    PluginScanArgs, ProjectCreateArgs, ProjectExportArchiveArgs, ProjectImportArchiveArgs,
-    ProjectOpenArgs, ProjectQueryArgs, ProjectSaveArgs, ProjectUpdateArgs, RecordStartArgs,
-    RenderWavArgs, SystemDescribeArgs, SystemNodeTypesArgs, TrackCreateArgs, TrackDeleteArgs,
-    TrackSendSetArgs, TrackUpdateArgs, TransactionBatchArgs, TransportAuditionArgs,
-    TransportMetronomeSetArgs, TransportPlayArgs, TransportSeekArgs, TransportStateArgs,
-    TransportStopArgs,
+    PluginScanArgs, PresetExportArgs, PresetImportArgs, ProjectCreateArgs,
+    ProjectExportArchiveArgs, ProjectImportArchiveArgs, ProjectOpenArgs, ProjectQueryArgs,
+    ProjectSaveArgs, ProjectUpdateArgs, RecordStartArgs, RenderWavArgs, SystemDescribeArgs,
+    SystemNodeTypesArgs, TrackCreateArgs, TrackDeleteArgs, TrackSendSetArgs, TrackUpdateArgs,
+    TransactionBatchArgs, TransportAuditionArgs, TransportMetronomeSetArgs, TransportPlayArgs,
+    TransportSeekArgs, TransportStateArgs, TransportStopArgs,
 };
 use crate::protocol::{CommandRoute as Route, CommandSpec, UndoPolicy as Undo};
 use crate::registry::cmd_ids;
@@ -366,6 +366,22 @@ const CORE_TAIL_COMMANDS: &[CommandSpec] = &[
         Undo::None,
         PluginInspectArgs,
         "隔离探测指定 CLAP 插件的端口与参数目录（运行时路由）"
+    ),
+    entry!(
+        cmd_ids::PRESET_EXPORT,
+        "aurtrack_preset_export",
+        Route::Runtime,
+        Undo::None,
+        PresetExportArgs,
+        "将节点组及可选设备槽默认值与采样素材打包导出为预设归档（运行时路由）"
+    ),
+    entry!(
+        cmd_ids::PRESET_IMPORT,
+        "aurtrack_preset_import",
+        Route::Runtime,
+        Undo::None,
+        PresetImportArgs,
+        "导入预设归档节点组到当前工程并可选立即挂载到轨道或总线（运行时路由）"
     ),
 ];
 

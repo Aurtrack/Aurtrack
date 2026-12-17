@@ -1,4 +1,4 @@
-use aurtrack_core::{MidiPitch, SampleRate, Tick, TrackId, Velocity};
+use aurtrack_core::{GroupId, MidiPitch, NodeId, SampleRate, Tick, TrackId, Velocity};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -125,4 +125,46 @@ pub struct PluginInspectArgs {
     /// 可选包内稳定插件 ID（单文件包含多个插件时用于精确指定）。
     #[serde(default)]
     pub plugin_id: Option<String>,
+}
+
+/// `preset.export` 参数（运行时路由）：将节点组打包导出为便携预设归档，并可选附带设备槽默认值与采样素材。
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PresetExportArgs {
+    /// 待导出的工程节点组 ID。
+    pub group_id: GroupId,
+    /// 输出预设归档文件路径。
+    pub output_path: String,
+    /// 可选设备槽 ID；提供时复制其当前 `params`、`polyphony` 与 `asset_ref` 作为默认值。
+    #[serde(default)]
+    pub device_id: Option<NodeId>,
+    /// 可选预设显示名称；缺省沿用节点组名称。
+    #[serde(default)]
+    pub name: Option<String>,
+    /// 可选预设描述文本。
+    #[serde(default)]
+    pub description: Option<String>,
+    /// 可选预设作者信息。
+    #[serde(default)]
+    pub author: Option<String>,
+    /// 可选预设分类标签列表。
+    #[serde(default)]
+    pub tags: Vec<String>,
+    /// 是否将关联采样音频素材一并打包进归档；默认 `true`。
+    #[serde(default = "default_true")]
+    pub include_samples: bool,
+    /// 可选自定义 UI 布局 JSON 字符串。
+    #[serde(default)]
+    pub ui_layout_json: Option<String>,
+}
+
+/// `preset.import` 参数（运行时路由）：从预设归档导入节点组到当前工程，并可选立即挂载到指定轨道或总线。
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PresetImportArgs {
+    /// 待导入的预设归档文件路径。
+    pub archive_path: String,
+    /// 可选挂载目标 ID（轨道 ID 或混音总线 ID）；提供时立即挂载导入的节点组。
+    #[serde(default)]
+    pub mount_target_id: Option<String>,
 }

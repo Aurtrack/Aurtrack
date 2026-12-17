@@ -1,7 +1,9 @@
 use std::collections::BTreeSet;
 use std::fmt::Debug;
 
-use aurtrack_command::args::{EmptyArgs, RecordStartArgs, TransportMetronomeSetArgs};
+use aurtrack_command::args::{
+    EmptyArgs, PresetExportArgs, PresetImportArgs, RecordStartArgs, TransportMetronomeSetArgs,
+};
 use aurtrack_command::{
     CommandError, CommandRequest, CommandResponse, CommandRoute, DocumentSession, UndoPolicy,
     cmd_ids, find_by_mcp_name, find_command, registry,
@@ -96,7 +98,7 @@ fn registry_ids_and_mcp_names_are_unique_bijection_with_object_schemas() {
         );
     }
 
-    assert!(doc_count >= 30 && runtime_count >= 13);
+    assert!(doc_count >= 30 && runtime_count >= 15);
 
     // 显式校验带下划线命令的精确双向查表，拒绝脆弱的 replace('_', ".") 猜想。
     for (id, mcp) in [
@@ -118,6 +120,35 @@ fn registry_ids_and_mcp_names_are_unique_bijection_with_object_schemas() {
     assert!(find_command("device.add.group").is_none());
     assert!(find_command("project.export.archive").is_none());
     assert!(find_by_mcp_name("device_add_group").is_none());
+}
+
+fn assert_runtime_command(
+    session: &mut DocumentSession,
+    const_id: &str,
+    raw_id: &str,
+    mcp: &str,
+) -> Value {
+    assert_eq!(const_id, raw_id);
+    let Some(spec) = find_command(raw_id) else {
+        panic!("缺少运行时命令：{raw_id}");
+    };
+    assert_eq!(spec.mcp_name, mcp);
+    assert_eq!(spec.route, CommandRoute::Runtime);
+    assert_eq!(spec.undo, UndoPolicy::None);
+    assert_ne!(spec.summary, "");
+    assert_eq!(find_by_mcp_name(mcp).map(|item| item.id), Some(raw_id));
+
+    let schema = must_ok(serde_json::to_value(spec.args_schema()));
+    assert_eq!(schema.get("type").and_then(Value::as_str), Some("object"));
+    assert_eq!(
+        schema.get("additionalProperties"),
+        Some(&Value::Bool(false))
+    );
+    assert_eq!(
+        exec_err(session, raw_id, json!({})).code(),
+        "validation_failed"
+    );
+    schema
 }
 
 #[test]
@@ -143,26 +174,7 @@ fn metronome_and_record_commands_registered_as_runtime_with_object_schemas() {
     let mut session = new_project_session();
 
     for (const_id, raw_id, mcp) in expected {
-        assert_eq!(const_id, raw_id);
-        let Some(spec) = find_command(raw_id) else {
-            panic!("缺少运行时命令：{raw_id}");
-        };
-        assert_eq!(spec.mcp_name, mcp);
-        assert_eq!(spec.route, CommandRoute::Runtime);
-        assert_eq!(spec.undo, UndoPolicy::None);
-        assert_ne!(spec.summary, "");
-        assert_eq!(find_by_mcp_name(mcp).map(|item| item.id), Some(raw_id));
-
-        let schema = must_ok(serde_json::to_value(spec.args_schema()));
-        assert_eq!(schema.get("type").and_then(Value::as_str), Some("object"));
-        assert_eq!(
-            schema.get("additionalProperties"),
-            Some(&Value::Bool(false))
-        );
-        assert_eq!(
-            exec_err(&mut session, raw_id, json!({})).code(),
-            "validation_failed"
-        );
+        let _ = assert_runtime_command(&mut session, const_id, raw_id, mcp);
     }
 
     assert!(find_command("transport.metronome.set").is_none());
@@ -210,6 +222,52 @@ fn metronome_and_record_commands_registered_as_runtime_with_object_schemas() {
         let schema = must_ok(serde_json::to_value(spec.args_schema()));
         assert_eq!(schema["title"], "EmptyArgs");
     }
+}
+
+#[test]
+fn preset_commands_registered_as_runtime_with_strict_object_schemas() {
+    let mut session = new_project_session();
+    let export_schema = assert_runtime_command(
+        &mut session,
+        cmd_ids::PRESET_EXPORT,
+        "preset.export",
+        "aurtrack_preset_export",
+    );
+    assert_eq!(
+        export_schema["required"],
+        json!(["group_id", "output_path"])
+    );
+    let import_schema = assert_runtime_command(
+        &mut session,
+        cmd_ids::PRESET_IMPORT,
+        "preset.import",
+        "aurtrack_preset_import",
+    );
+    assert_eq!(import_schema["required"], json!(["archive_path"]));
+    assert!(find_by_mcp_name("preset_export").is_none());
+    assert!(find_by_mcp_name("preset_import").is_none());
+
+    let export: PresetExportArgs = must_ok(serde_json::from_value(
+        json!({ "group_id": "grp-1", "output_path": "a.zip" }),
+    ));
+    assert_eq!(
+        (export.group_id.as_str(), export.output_path.as_str()),
+        ("grp-1", "a.zip")
+    );
+    assert!(export.include_samples && export.device_id.is_none() && export.tags.is_empty());
+    assert!(export.name.is_none() && export.description.is_none() && export.author.is_none());
+    assert!(export.ui_layout_json.is_none());
+    let _ = must_err(serde_json::from_value::<PresetExportArgs>(
+        json!({ "group_id": "grp-1", "output_path": "a.zip", "extra": 1 }),
+    ));
+
+    let import: PresetImportArgs =
+        must_ok(serde_json::from_value(json!({ "archive_path": "a.zip" })));
+    assert_eq!(import.archive_path, "a.zip");
+    assert_eq!(import.mount_target_id, None);
+    let _ = must_err(serde_json::from_value::<PresetImportArgs>(
+        json!({ "archive_path": "a.zip", "extra": true }),
+    ));
 }
 
 #[test]

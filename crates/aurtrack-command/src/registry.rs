@@ -85,6 +85,9 @@ pub mod cmd_ids {
     pub const MEDIA_IMPORT: &str = "media.import";
     pub const PLUGIN_SCAN: &str = "plugin.scan";
     pub const PLUGIN_INSPECT: &str = "plugin.inspect";
+
+    pub const PRESET_EXPORT: &str = "preset.export";
+    pub const PRESET_IMPORT: &str = "preset.import";
 }
 
 /// 返回全量静态命令注册表切片。
