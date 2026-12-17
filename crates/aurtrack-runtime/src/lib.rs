@@ -28,6 +28,8 @@ mod recording_io;
 pub mod session;
 
 #[cfg(test)]
+mod midi_freeze_tests;
+#[cfg(test)]
 mod plugin_feedback_tests;
 #[cfg(test)]
 mod preset_tests;

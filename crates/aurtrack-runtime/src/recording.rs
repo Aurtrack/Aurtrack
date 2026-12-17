@@ -103,8 +103,14 @@ impl RuntimeSession {
     pub fn set_armed_track(&mut self, track_id: Option<TrackId>) -> Result<(), RuntimeError> {
         if let Some(ref tid) = track_id {
             let project = self.require_project()?;
-            if project.find_track(tid).is_none() {
+            let Some(track) = project.find_track(tid) else {
                 return Err(RuntimeError::NotFound(format!("轨道 `{tid}` 不存在")));
+            };
+            if track.is_frozen() {
+                return Err(RuntimeError::InvalidState(format!(
+                    "轨道「{}」已冻结，请先解冻后再录音",
+                    track.name
+                )));
             }
         }
         self.recording.set_armed(track_id);
@@ -265,6 +271,12 @@ impl RuntimeSession {
         let Some(track) = project.find_track(track_id) else {
             return Err(RuntimeError::NotFound(format!("轨道 `{track_id}` 不存在")));
         };
+        if track.is_frozen() {
+            return Err(RuntimeError::InvalidState(format!(
+                "轨道「{}」已冻结，请先解冻后再录音",
+                track.name
+            )));
+        }
         Ok((track.kind, project.tempo, project.time_signature))
     }
 

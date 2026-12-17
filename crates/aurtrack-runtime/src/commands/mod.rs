@@ -1,3 +1,6 @@
+mod freeze;
+mod midi;
+mod midi_io;
 mod plugins;
 mod preset;
 mod project_ops;
