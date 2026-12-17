@@ -1,4 +1,9 @@
 mod archive;
+mod preset;
+mod preset_import;
+mod preset_merge;
+mod preset_types;
+mod zip_util;
 
 use std::ffi::OsStr;
 use std::fs::{self, File};
@@ -7,6 +12,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use aurtrack_core::{AssetId, SampleRate};
+use serde_json::{Map, Value};
 
 use crate::error::DocError;
 use crate::model::Project;
@@ -14,6 +20,13 @@ use crate::track::MediaAsset;
 use crate::validate::validate_project;
 
 pub use self::archive::{export_archive, import_archive};
+pub use self::preset::export_preset;
+pub use self::preset_import::{import_preset, inspect_preset_archive};
+pub use self::preset_types::{
+    ImportedPresetMedia, MAX_PRESET_MANIFEST_BYTES, MAX_PRESET_MEDIA_TOTAL_BYTES,
+    PRESET_FILE_EXTENSION, PRESET_FORMAT_VERSION, PRESET_MANIFEST_FILE_NAME, PresetExportOptions,
+    PresetExportReport, PresetImportReport, PresetManifest, PresetSummary,
+};
 
 /// 工程主文档文件名。
 pub const PROJECT_FILE_NAME: &str = "project.json";
@@ -62,44 +75,14 @@ pub fn load_folder(dir: &Path) -> Result<Project, DocError> {
 /// 若非普通文件、超出 `MAX_UI_LAYOUT_BYTES` 或 JSON 非法则返回对应错误。
 pub fn load_ui_layout(project_dir: &Path) -> Result<Option<String>, DocError> {
     let layout_path = project_dir.join(UI_LAYOUT_FILE_NAME);
-    let metadata = match fs::symlink_metadata(&layout_path) {
-        Ok(meta) => meta,
-        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(err) => return Err(DocError::io(&layout_path, err)),
+    let Some(bytes) = read_regular_file_bounded(
+        &layout_path,
+        UI_LAYOUT_FILE_NAME,
+        MAX_UI_LAYOUT_BYTES as u64,
+    )?
+    else {
+        return Ok(None);
     };
-
-    let file_type = metadata.file_type();
-    if file_type.is_symlink() {
-        return Err(DocError::PathTraversal(layout_path.display().to_string()));
-    }
-    if !file_type.is_file() {
-        return Err(DocError::Validation(format!(
-            "{UI_LAYOUT_FILE_NAME} 必须是普通文件"
-        )));
-    }
-    if metadata.len() > MAX_UI_LAYOUT_BYTES as u64 {
-        return Err(DocError::Validation(format!(
-            "{UI_LAYOUT_FILE_NAME} 体积（{} 字节）超过安全上限（{MAX_UI_LAYOUT_BYTES} 字节）",
-            metadata.len()
-        )));
-    }
-
-    let file = match File::open(&layout_path) {
-        Ok(file) => file,
-        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(err) => return Err(DocError::io(&layout_path, err)),
-    };
-    let mut bytes = Vec::with_capacity(usize::try_from(metadata.len()).unwrap_or(0));
-    file.take(MAX_UI_LAYOUT_BYTES as u64 + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|err| DocError::io(&layout_path, err))?;
-
-    if bytes.len() > MAX_UI_LAYOUT_BYTES {
-        return Err(DocError::Validation(format!(
-            "{UI_LAYOUT_FILE_NAME} 体积超过安全上限（{MAX_UI_LAYOUT_BYTES} 字节）"
-        )));
-    }
-
     let text = String::from_utf8(bytes).map_err(|err| {
         DocError::io(
             &layout_path,
@@ -108,6 +91,50 @@ pub fn load_ui_layout(project_dir: &Path) -> Result<Option<String>, DocError> {
     })?;
     validate_ui_layout_json(&text)?;
     Ok(Some(text))
+}
+
+/// 读取普通非符号链接文件并严格限制最大字节数；若路径不存在返回 `Ok(None)`。
+pub(super) fn read_regular_file_bounded(
+    path: &Path,
+    label: &str,
+    max_bytes: u64,
+) -> Result<Option<Vec<u8>>, DocError> {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(DocError::io(path, err)),
+    };
+    let file_type = metadata.file_type();
+    if file_type.is_symlink() {
+        return Err(DocError::PathTraversal(path.display().to_string()));
+    }
+    if !file_type.is_file() {
+        return Err(DocError::Validation(format!("{label} 必须是普通文件")));
+    }
+    if metadata.len() > max_bytes {
+        return Err(DocError::Validation(format!(
+            "{label} 体积（{} 字节）超过安全上限（{max_bytes} 字节）",
+            metadata.len()
+        )));
+    }
+    let file = match File::open(path) {
+        Ok(file) => file,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(DocError::io(path, err)),
+    };
+    let capacity = usize::try_from(metadata.len())
+        .unwrap_or(0)
+        .min(1024 * 1024);
+    let mut bytes = Vec::with_capacity(capacity);
+    file.take(max_bytes.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|err| DocError::io(path, err))?;
+    if bytes.len() as u64 > max_bytes {
+        return Err(DocError::Validation(format!(
+            "{label} 体积超过安全上限（{max_bytes} 字节）"
+        )));
+    }
+    Ok(Some(bytes))
 }
 
 /// 将界面布局 JSON 原子写入工程文件夹下的 `ui_layout.json` 边车文件。
@@ -134,6 +161,59 @@ fn validate_ui_layout_json(raw_json: &str) -> Result<(), DocError> {
     }
     let _: serde_json::Value = serde_json::from_str(raw_json)?;
     Ok(())
+}
+
+/// 过滤并重映射 v1 布局 JSON（`{ version: 1, groups: { ... } }`），自动跳过原型污染保留键。
+///
+/// 若筛选后 `groups` 为空则返回 `Ok(None)`，避免在预设包中携带空布局边车。
+pub(super) fn transform_preset_ui_layout(
+    raw_json: &str,
+    map_key: impl Fn(&str) -> Option<String>,
+) -> Result<Option<String>, DocError> {
+    validate_ui_layout_json(raw_json)?;
+    let parsed: Value = serde_json::from_str(raw_json)?;
+    let Some(root) = parsed.as_object() else {
+        return Err(DocError::Validation(format!(
+            "{UI_LAYOUT_FILE_NAME} 顶层必须是 JSON 对象"
+        )));
+    };
+    if root.get("version").and_then(Value::as_u64) != Some(1) {
+        return Err(DocError::Validation(format!(
+            "{UI_LAYOUT_FILE_NAME} 必须声明 version = 1"
+        )));
+    }
+    let Some(groups) = root.get("groups").and_then(Value::as_object) else {
+        return Err(DocError::Validation(format!(
+            "{UI_LAYOUT_FILE_NAME} 缺少有效的 groups 对象"
+        )));
+    };
+    let mut filtered = Map::new();
+    for (key, value) in groups {
+        if matches!(key.as_str(), "__proto__" | "constructor" | "prototype") {
+            continue;
+        }
+        if let Some(target_key) = map_key(key) {
+            filtered.insert(target_key, value.clone());
+        }
+    }
+    if filtered.is_empty() {
+        return Ok(None);
+    }
+    let mut out = Map::new();
+    out.insert("version".to_owned(), Value::from(1));
+    out.insert("groups".to_owned(), Value::Object(filtered));
+    let payload = Value::Object(out);
+    let pretty = serde_json::to_string_pretty(&payload)?;
+    if pretty.len() <= MAX_UI_LAYOUT_BYTES {
+        return Ok(Some(pretty));
+    }
+    let compact = serde_json::to_string(&payload)?;
+    if compact.len() > MAX_UI_LAYOUT_BYTES {
+        return Err(DocError::Validation(format!(
+            "{UI_LAYOUT_FILE_NAME} 体积超过安全上限（{MAX_UI_LAYOUT_BYTES} 字节）"
+        )));
+    }
+    Ok(Some(compact))
 }
 
 /// 将原始音频字节按 `blake3` 内容哈希去重写入 `media/<hash>.<ext>`，并在工程中登记 `MediaAsset`。

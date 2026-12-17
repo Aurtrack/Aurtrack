@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::path::PathBuf;
 
 use aurtrack_core::{
     AssetId, BusId, ClipId, Gain, MidiPitch, NodeId, NoteId, SampleRate, Tempo, Tick,
@@ -10,7 +11,7 @@ use crate::error::DocError;
 use crate::mixer::{MixerChannel, master_bus_id};
 use crate::model::{PROJECT_FORMAT_VERSION, Project};
 use crate::store::sanitize_relative_path;
-use crate::track::{ClipContent, DeviceSlot, Note, Track, TrackKind};
+use crate::track::{ClipContent, DeviceSlot, MediaAsset, Note, Track, TrackKind};
 use crate::validate_automation::validate_automation;
 
 /// 对工程文档执行完整静态校验：版本、时间与循环、全局 ID 唯一性、引用完整性与节点组库。
@@ -100,29 +101,34 @@ fn validate_gain(gain: Gain, context: &str) -> Result<(), DocError> {
 
 fn validate_assets(project: &Project) -> Result<(), DocError> {
     for (key, asset) in &project.assets {
-        AssetId::new(asset.id.as_str())?;
-        if key != &asset.id {
-            return Err(DocError::Validation(format!(
-                "媒体素材表键 `{key}` 与素材自身标识 `{}` 不一致",
-                asset.id
-            )));
-        }
-        SampleRate::new(asset.sample_rate.as_u32())?;
-        if asset.channels == 0 {
-            return Err(DocError::Validation(format!(
-                "媒体素材 `{}` 的声道数必须大于 0",
-                asset.id
-            )));
-        }
-        if asset.blake3.trim().is_empty() {
-            return Err(DocError::Validation(format!(
-                "媒体素材 `{}` 缺少 blake3 哈希摘要",
-                asset.id
-            )));
-        }
-        sanitize_relative_path(&asset.relative_path)?;
+        validate_media_asset(key, asset)?;
     }
     Ok(())
+}
+
+/// 校验单个媒体素材记录的标识一致性、音频元数据与相对路径安全性，返回规整后的相对路径。
+pub(crate) fn validate_media_asset(key: &AssetId, asset: &MediaAsset) -> Result<PathBuf, DocError> {
+    AssetId::new(asset.id.as_str())?;
+    if key != &asset.id {
+        return Err(DocError::Validation(format!(
+            "媒体素材表键 `{key}` 与素材自身标识 `{}` 不一致",
+            asset.id
+        )));
+    }
+    SampleRate::new(asset.sample_rate.as_u32())?;
+    if asset.channels == 0 {
+        return Err(DocError::Validation(format!(
+            "媒体素材 `{}` 的声道数必须大于 0",
+            asset.id
+        )));
+    }
+    if asset.blake3.trim().is_empty() {
+        return Err(DocError::Validation(format!(
+            "媒体素材 `{}` 缺少 blake3 哈希摘要",
+            asset.id
+        )));
+    }
+    sanitize_relative_path(&asset.relative_path)
 }
 
 fn validate_buses(

@@ -1,4 +1,6 @@
 mod automation_tests;
+mod preset_security_tests;
+mod preset_tests;
 mod store_tests;
 mod ui_layout_tests;
 mod validate_tests;
