@@ -13,6 +13,7 @@ import type {
   PortSpecDto,
   PresetSummaryDto,
   RecordingStatusDto,
+  UserPresetDto,
   WaveformTileDto,
 } from './bindings';
 
@@ -210,6 +211,7 @@ export function createDemoBootstrap(): DesktopBootstrapDto {
         name: preset.name,
         description: preset.description,
         node_count: preset.node_count,
+        is_instrument: preset.category === 'instrument',
         is_builtin: true,
       })),
       automation: [],
@@ -327,6 +329,14 @@ export function patchDemoRecordingStatus(
 
 export function createDemoPluginScan(): PluginScanResultDto {
   return { plugins: [], failures: [] };
+}
+
+export function createDemoUserPresets(): UserPresetDto[] {
+  return [];
+}
+
+export function getDemoPresetDirectory(): string | null {
+  return null;
 }
 
 function demoPort(

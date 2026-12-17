@@ -3,6 +3,7 @@
 
   import type { DeviceSlotDto, PresetSummaryDto } from '../lib/bindings';
   import { daw } from '../lib/stores/daw.svelte';
+  import { presetsStore } from '../lib/stores/presets.svelte';
   import DeviceCard from './DeviceCard.svelte';
 
   let presetMenuOpen = $state(false);
@@ -97,6 +98,17 @@
           </div>
         {/if}
       </div>
+
+      <button
+        type="button"
+        class="mini"
+        onclick={() => {
+          presetMenuOpen = false;
+          presetsStore.open();
+        }}
+      >
+        {daw.t('devices.presetBrowser')}
+      </button>
 
       <button
         type="button"

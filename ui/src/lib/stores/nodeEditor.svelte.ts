@@ -15,6 +15,7 @@ import { computeAutoLayout, mergeWithAutoLayout } from '../nodes/autoLayout';
 import { clearTimer, flushSave, loadUiLayoutFile, scheduleSave } from '../nodes/layoutPersistence';
 import {
   createEmptyUiLayoutFile,
+  parseUiLayoutFile,
   type CameraState,
   type NavFrame,
   type NodePosition,
@@ -372,6 +373,27 @@ class NodeEditorStore {
     this.positions = nextPositions;
     this.layoutFile = ops.patchGroupLayoutNodes(this.layoutFile, gid, () => nextPositions);
     scheduleSave(this.currentProjectDir, this.layoutFile);
+  }
+
+  /** 将导入预设包附带的 `ui_layout.json` 安全合并到当前视图布局并预约落盘（过滤原型污染键）。 */
+  mergeImportedLayout(rawJson: string): void {
+    const imported = parseUiLayoutFile(rawJson);
+    if (Object.keys(imported.groups).length === 0) return;
+    const dir = this.currentProjectDir;
+    this.layoutFile = { version: 1, groups: { ...this.layoutFile.groups, ...imported.groups } };
+    if (this.layoutLoaded || dir === null) {
+      scheduleSave(dir, this.layoutFile);
+      return;
+    }
+    const seq = ++this.layoutLoadSeq;
+    void loadUiLayoutFile(dir).then((loaded) => {
+      if (seq !== this.layoutLoadSeq || this.currentProjectDir !== dir) return;
+      this.loadedProjectDir = dir;
+      this.loadedProjectId = daw.project?.id ?? this.loadedProjectId;
+      this.layoutLoaded = true;
+      this.layoutFile = { version: 1, groups: { ...loaded.groups, ...this.layoutFile.groups } };
+      scheduleSave(dir, this.layoutFile);
+    });
   }
 
   // ---- 统一命令总线动作 ----

@@ -16,6 +16,7 @@ import {
   type Result,
   type TelemetryEvent,
   type TransportChangedEvent,
+  type UserPresetDto,
   type WaveformTileDto,
 } from './bindings';
 import {
@@ -27,7 +28,9 @@ import {
   createDemoNodeCatalog,
   createDemoParams,
   createDemoPluginScan,
+  createDemoUserPresets,
   createDemoWaveformTile,
+  getDemoPresetDirectory,
   getDemoRecordingStatus,
   patchDemoRecordingStatus,
 } from './demoFallback';
@@ -220,6 +223,20 @@ export const dawApi = {
     unwrapResult(await commands.saveUiLayout(layoutJson));
   },
 
+  async listUserPresets(): Promise<UserPresetDto[]> {
+    if (!isTauriRuntime()) {
+      return createDemoUserPresets();
+    }
+    return unwrapResult(await commands.listUserPresets());
+  },
+
+  async getPresetDirectory(): Promise<string | null> {
+    if (!isTauriRuntime()) {
+      return getDemoPresetDirectory();
+    }
+    return unwrapResult(await commands.getPresetDirectory());
+  },
+
   async listAudioDevices(): Promise<AudioDeviceDto[]> {
     if (!isTauriRuntime()) {
       return createDemoDevices();
@@ -315,6 +332,11 @@ export const dawApi = {
   async pickArchivePath(saveMode: boolean): Promise<string | null> {
     if (!isTauriRuntime()) return null;
     return unwrapResult(await commands.pickArchivePath(saveMode));
+  },
+
+  async pickPresetPath(saveMode: boolean, defaultName?: string | null): Promise<string | null> {
+    if (!isTauriRuntime()) return null;
+    return unwrapResult(await commands.pickPresetPath(saveMode, defaultName ?? null));
   },
 
   async pickPluginFolder(): Promise<string | null> {

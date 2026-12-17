@@ -7,6 +7,7 @@
   import { daw } from '../lib/stores/daw.svelte';
   import { isClapDevice } from '../lib/stores/dawHelpers';
   import { nodeEditor } from '../lib/stores/nodeEditor.svelte';
+  import { presetsStore } from '../lib/stores/presets.svelte';
 
   interface Props {
     slot: DeviceSlotDto;
@@ -160,6 +161,21 @@
         >
           {daw.t('devices.editNodes')}
         </button>
+        <button
+          type="button"
+          class="mini"
+          disabled={presetsStore.busy}
+          onclick={() => {
+            if (slot.group_id) {
+              void presetsStore.exportGroupPreset(slot.group_id, {
+                deviceId: slot.id,
+                defaultName: slot.name,
+              });
+            }
+          }}
+        >
+          {daw.t('devices.exportPreset')}
+        </button>
       {/if}
       <button
         type="button"
@@ -253,7 +269,7 @@
   .badges-line { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
   .slot-idx { font-size: 10px; color: var(--blue); font-weight: 700; }
   .device-name { font-size: 11px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .head-actions { display: flex; gap: 4px; flex-shrink: 0; }
+  .head-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 3px; max-width: 136px; }
   .mini { padding: 2px 5px; font-size: 9px; }
 
   .poly-row {

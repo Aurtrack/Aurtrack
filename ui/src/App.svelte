@@ -4,6 +4,7 @@
   import { onMount } from 'svelte';
   import LayoutNodeView from './components/layout/LayoutNodeView.svelte';
   import PluginBrowserModal from './components/PluginBrowserModal.svelte';
+  import PresetBrowserModal from './components/PresetBrowserModal.svelte';
   import RenderModal from './components/RenderModal.svelte';
   import SheetHeader from './components/SheetHeader.svelte';
   import { attachGlobalShortcuts } from './lib/shortcuts';
@@ -65,6 +66,7 @@
     <LayoutNodeView node={layout.root} />
   </div>
 
+  <PresetBrowserModal />
   <PluginBrowserModal />
   <RenderModal />
 

@@ -4,6 +4,7 @@
   import type { I18nKey, Locale } from '../lib/i18n';
   import { daw } from '../lib/stores/daw.svelte';
   import { layout } from '../lib/stores/layout.svelte';
+  import { presetsStore } from '../lib/stores/presets.svelte';
 
   type MenuId = 'file' | 'edit' | 'render' | 'view' | 'help';
 
@@ -125,6 +126,22 @@
             <div class="menu-separator"></div>
             <button type="button" class="menu-item" role="menuitem" onclick={() => run(() => void daw.importAudioFile())}>
               <span>{daw.t('menu.importAudio')}</span>
+            </button>
+            <button
+              type="button"
+              class="menu-item"
+              role="menuitem"
+              onclick={() => run(() => presetsStore.open())}
+            >
+              <span>{daw.t('menu.presets')}</span>
+            </button>
+            <button
+              type="button"
+              class="menu-item"
+              role="menuitem"
+              onclick={() => run(() => void presetsStore.importPresetFile())}
+            >
+              <span>{daw.t('menu.importPreset')}</span>
             </button>
             <button
               type="button"
