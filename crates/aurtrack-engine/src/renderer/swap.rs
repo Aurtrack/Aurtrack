@@ -97,7 +97,9 @@ impl EngineRenderer {
 
     pub(super) fn schedule_all_notes_off(&mut self) {
         for track in &mut self.session.tracks {
-            track.pending_all_notes_off = true;
+            if !track.is_frozen {
+                track.pending_all_notes_off = true;
+            }
         }
     }
 
@@ -181,6 +183,7 @@ impl EngineRenderer {
             .tracks
             .iter_mut()
             .find(|track| track.id.as_str() == target_id)
+            && !track.is_frozen
         {
             track.enqueue_audition_rt(pitch, velocity, on);
         }
@@ -225,10 +228,13 @@ fn migrate_session_state(old: &mut PreparedSession, new: &mut PreparedSession) {
                     mem::swap(&mut old_send.pdc, &mut new_send.pdc);
                 }
             }
-            // 保留挂起的试听队列与未消费的 `AllNotesOff`，防止热更新瞬间丢键。
-            new_track.audition_queue = old_track.audition_queue;
-            new_track.audition_len = old_track.audition_len;
-            new_track.pending_all_notes_off = old_track.pending_all_notes_off;
+            // 仅在轨道保持未冻结时保留挂起试听队列与 `AllNotesOff`；
+            // 冻结/解冻切换时清零音符队列，旧会话中的活体设备随 `retired_old` 退回控制线程释放。
+            if !old_track.is_frozen && !new_track.is_frozen {
+                new_track.audition_queue = old_track.audition_queue;
+                new_track.audition_len = old_track.audition_len;
+                new_track.pending_all_notes_off = old_track.pending_all_notes_off;
+            }
         }
         for new_dev in &mut new_track.devices {
             try_migrate_device(old, new_dev);

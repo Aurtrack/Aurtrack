@@ -1,19 +1,20 @@
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use aurtrack_core::{
-    AssetId, BlockProcessor, BusId, DEFAULT_BLOCK_SIZE, GroupId, NodeId, NoteEvent, ParamEvent,
-    StereoBlock, safe_clamp_f32,
+    AssetId, BlockProcessor, BusId, DEFAULT_BLOCK_SIZE, Frame, GroupId, NodeId, NoteEvent,
+    ParamEvent, StereoBlock, TrackId, safe_clamp_f32,
 };
-use aurtrack_doc::{Bus, DeviceSlot, MASTER_BUS_ID, Project, Track, validate_project};
+use aurtrack_doc::{Bus, DeviceSlot, FadeCurve, MASTER_BUS_ID, Project, Track, validate_project};
 use aurtrack_dsp::{MAX_POLYPHONY, MIN_POLYPHONY, compile_group};
 
-use super::automation::attach_project_automation;
+use super::automation::{attach_project_automation, attach_track_device_automation};
 use super::events::compile_track_events;
 use super::pdc_plan::{RawBus, RawSend, RawTrack, resolve_global_pdc};
 use super::signature::{hash_clap_slot, hash_node_group_slot};
 use super::{
     BusTarget, CompiledBus, CompiledDevice, CompiledTrack, MAX_AUDITION_EVENTS,
-    MAX_PENDING_PARAM_EVENTS, PreparedSession,
+    MAX_PENDING_PARAM_EVENTS, PreparedSession, ScheduledAudioClip,
 };
 use crate::mixer::ChannelMixerState;
 use crate::pdc::PdcDelayLine;
@@ -28,13 +29,7 @@ pub(super) fn compile_session(
 
     let sample_rate = project.sample_rate;
     let tempo = project.tempo;
-    if !media.is_empty() && media.sample_rate() != sample_rate {
-        return Err(EngineError::InvalidConfig(format!(
-            "媒体仓库采样率（{} Hz）与工程采样率（{} Hz）不一致",
-            media.sample_rate().as_u32(),
-            sample_rate.as_u32()
-        )));
-    }
+    ensure_media_sample_rate(project, media)?;
 
     let loop_start = project.loop_start.to_frame(tempo, sample_rate);
     let loop_end = project.loop_end.to_frame(tempo, sample_rate);
@@ -96,6 +91,64 @@ pub(super) fn compile_session(
     Ok(session)
 }
 
+/// 仅编译单条轨道的原始片段事件、设备链与 `DeviceParam` 自动化（显式忽略 `track.freeze`）。
+///
+/// 不编译其他轨道或总线，也不触发其他轨道 CLAP 插件加载，供离线单轨推子前渲染复用。
+pub(crate) fn compile_isolated_track(
+    project: &Project,
+    media: &LoadedMediaBank,
+    plugins: &dyn PluginFactory,
+    track_id: &TrackId,
+) -> Result<(CompiledTrack, u32), EngineError> {
+    validate_project(project)?;
+    ensure_media_sample_rate(project, media)?;
+
+    let Some(track) = project.tracks.iter().find(|t| t.id == *track_id) else {
+        return Err(EngineError::InvalidConfig(format!(
+            "找不到要预渲染的轨道：{track_id}"
+        )));
+    };
+
+    let sample_rate = project.sample_rate;
+    let devices = compile_device_chain(&track.devices, project, media, plugins)?;
+    let chain_latency = sum_active_latency(&devices);
+    let (note_events, audio_clips) = compile_track_events(track, project, media, sample_rate)?;
+    let empty_note = NoteEvent::AllNotesOff { sample_offset: 0 };
+
+    let mut compiled = CompiledTrack {
+        id: track.id.clone(),
+        kind: track.kind,
+        is_frozen: false,
+        mixer: ChannelMixerState::new(track.mixer, true, sample_rate),
+        gain_auto: None,
+        pan_auto: None,
+        mute_auto: None,
+        output_bus: BusTarget::Master,
+        output_pdc: PdcDelayLine::new(0),
+        sends: Vec::new(),
+        send_gain_auto: Vec::new(),
+        devices,
+        note_events,
+        audio_clips,
+        audition_queue: [empty_note; MAX_AUDITION_EVENTS],
+        audition_len: 0,
+        pending_all_notes_off: false,
+    };
+    attach_track_device_automation(project, track, &mut compiled);
+    Ok((compiled, chain_latency))
+}
+
+fn ensure_media_sample_rate(project: &Project, media: &LoadedMediaBank) -> Result<(), EngineError> {
+    if !media.is_empty() && media.sample_rate() != project.sample_rate {
+        return Err(EngineError::InvalidConfig(format!(
+            "媒体仓库采样率（{} Hz）与工程采样率（{} Hz）不一致",
+            media.sample_rate().as_u32(),
+            project.sample_rate.as_u32()
+        )));
+    }
+    Ok(())
+}
+
 fn compile_bus(
     bus: &Bus,
     project: &Project,
@@ -130,8 +183,31 @@ fn compile_track(
     bus_index_map: &BTreeMap<BusId, usize>,
     any_track_solo: bool,
 ) -> Result<RawTrack, EngineError> {
-    let devices = compile_device_chain(&track.devices, project, media, plugins)?;
-    let chain_latency = sum_active_latency(&devices);
+    let (devices, chain_latency, note_events, audio_clips, is_frozen) =
+        if let Some(freeze) = &track.freeze {
+            let Some(decoded) = media.get(&freeze.asset_id) else {
+                return Err(EngineError::MissingAsset(freeze.asset_id.clone()));
+            };
+            // 冻结轨跳过全部设备链与 MIDI 编译，直接回放已相位对齐的预渲染立体声分轨。
+            let stem = ScheduledAudioClip {
+                start_frame: Frame::ZERO,
+                end_frame: Frame(decoded.frames() as i64),
+                source_offset: 0,
+                gain: 1.0,
+                fade_in_frames: 0,
+                fade_out_frames: 0,
+                fade_in_curve: FadeCurve::Linear,
+                fade_out_curve: FadeCurve::Linear,
+                audio: Arc::clone(decoded),
+            };
+            (Vec::new(), 0, Vec::new(), vec![stem], true)
+        } else {
+            let devices = compile_device_chain(&track.devices, project, media, plugins)?;
+            let chain_latency = sum_active_latency(&devices);
+            let (note_events, audio_clips) =
+                compile_track_events(track, project, media, project.sample_rate)?;
+            (devices, chain_latency, note_events, audio_clips, false)
+        };
     let output_bus = resolve_bus_target(&track.output_bus, bus_index_map)?;
 
     let mut raw_sends = Vec::with_capacity(track.sends.len());
@@ -145,13 +221,13 @@ fn compile_track(
         });
     }
 
-    let (note_events, audio_clips) = compile_track_events(track, project, media)?;
     let audible = !track.mixer.muted && (!any_track_solo || track.mixer.solo);
     let empty_note = NoteEvent::AllNotesOff { sample_offset: 0 };
 
     let compiled = CompiledTrack {
         id: track.id.clone(),
         kind: track.kind,
+        is_frozen,
         mixer: ChannelMixerState::new(track.mixer, audible, project.sample_rate),
         gain_auto: None,
         pan_auto: None,

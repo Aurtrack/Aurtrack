@@ -1,4 +1,5 @@
 mod automation_tests;
+mod fades_freeze_tests;
 mod metronome_tests;
 mod mixer_pdc_tests;
 mod transport_analysis_tests;

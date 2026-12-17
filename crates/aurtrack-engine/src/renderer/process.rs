@@ -17,17 +17,17 @@ const DEVICE_PARAM_BUFFER_CAPACITY: usize = 256;
 
 /// 音频线程预分配的工作缓冲组，保证整个多轨混音管线严格零堆分配。
 #[derive(Debug)]
-pub(super) struct ScratchBuffers {
-    pub(super) work_a: StereoBlock,
-    pub(super) work_b: StereoBlock,
+pub(crate) struct ScratchBuffers {
+    pub(crate) work_a: StereoBlock,
+    pub(crate) work_b: StereoBlock,
     pub(super) scratch_send: StereoBlock,
     pub(super) master_buf: StereoBlock,
-    pub(super) track_notes: Vec<NoteEvent>,
-    pub(super) device_events: EventBuffer,
+    pub(crate) track_notes: Vec<NoteEvent>,
+    pub(crate) device_events: EventBuffer,
 }
 
 impl ScratchBuffers {
-    pub(super) fn allocate() -> Self {
+    pub(crate) fn allocate() -> Self {
         Self {
             work_a: StereoBlock::with_capacity(DEFAULT_BLOCK_SIZE),
             work_b: StereoBlock::with_capacity(DEFAULT_BLOCK_SIZE),
@@ -145,19 +145,25 @@ fn process_single_track(
     let _ = scratch.work_b.set_frames(seg_len);
     scratch.work_a.clear();
 
-    if track.kind == TrackKind::Audio && spec.is_playing {
+    if (track.kind == TrackKind::Audio || track.is_frozen) && spec.is_playing {
         let mut work_a_slice = scratch.work_a.as_slice_mut();
         let (left, right) = work_a_slice.channels_mut();
         mix_audio_clips(&track.audio_clips, spec.seg_start, seg_len, left, right);
     }
 
-    collect_track_notes(
-        track,
-        spec.seg_start,
-        seg_len,
-        spec.is_playing,
-        &mut scratch.track_notes,
-    );
+    if track.is_frozen {
+        scratch.track_notes.clear();
+        track.audition_len = 0;
+        track.pending_all_notes_off = false;
+    } else {
+        collect_track_notes(
+            track,
+            spec.seg_start,
+            seg_len,
+            spec.is_playing,
+            &mut scratch.track_notes,
+        );
+    }
 
     let ctx = ProcessContext::new(
         spec.sample_rate,

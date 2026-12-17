@@ -4,7 +4,7 @@ use aurtrack_doc::TrackKind;
 use crate::session::{CompiledDevice, CompiledTrack, ScheduledAudioClip, ScheduledNoteEvent};
 
 /// 将与当前子段重叠的立体声音频素材片段累加到轨道工作缓冲中（零堆分配）。
-pub(super) fn mix_audio_clips(
+pub(crate) fn mix_audio_clips(
     clips: &[ScheduledAudioClip],
     seg_start: Frame,
     seg_len: usize,
@@ -34,9 +34,42 @@ pub(super) fn mix_audio_clips(
         let gain = clip.gain;
         let src_l = &clip.audio.left[src_base..src_base + copy_len];
         let src_r = &clip.audio.right[src_base..src_base + copy_len];
+        if clip.fade_in_frames == 0 && clip.fade_out_frames == 0 {
+            for i in 0..copy_len {
+                dst_left[dst_offset + i] += src_l[i] * gain;
+                dst_right[dst_offset + i] += src_r[i] * gain;
+            }
+            continue;
+        }
+
+        let clip_len = clip
+            .end_frame
+            .as_i64()
+            .saturating_sub(clip.start_frame.as_i64())
+            .max(0) as u64;
+        if clip_len == 0 {
+            continue;
+        }
+        let rel_base = (overlap_start.as_i64() - clip.start_frame.as_i64()) as u64;
+        let fade_in = clip.fade_in_frames.min(clip_len);
+        let fade_out = clip.fade_out_frames.min(clip_len);
+        let fade_out_start = clip_len - fade_out;
+        let fade_in_denom = fade_in.max(1) as f32;
+        let fade_out_denom = fade_out.max(1) as f32;
         for i in 0..copy_len {
-            dst_left[dst_offset + i] += src_l[i] * gain;
-            dst_right[dst_offset + i] += src_r[i] * gain;
+            let rel = rel_base + i as u64;
+            let mut fade_gain = 1.0_f32;
+            if rel < fade_in {
+                fade_gain *= clip.fade_in_curve.evaluate((rel as f32) / fade_in_denom);
+            }
+            if fade_out > 0 && rel >= fade_out_start {
+                let remaining = clip_len.saturating_sub(1).saturating_sub(rel);
+                fade_gain *= clip
+                    .fade_out_curve
+                    .evaluate((remaining as f32) / fade_out_denom);
+            }
+            dst_left[dst_offset + i] += src_l[i] * gain * fade_gain;
+            dst_right[dst_offset + i] += src_r[i] * gain * fade_gain;
         }
     }
 }
@@ -44,7 +77,7 @@ pub(super) fn mix_audio_clips(
 /// 按确定性时序装配本子段的音符事件：
 /// `offset == 0` 上严格保证 `AllNotesOff -> NoteOff -> NoteOn -> Audition`，
 /// 其后紧接 `offset > 0` 的已排序时间线事件，全程零排序、零堆分配。
-pub(super) fn collect_track_notes(
+pub(crate) fn collect_track_notes(
     track: &mut CompiledTrack,
     seg_start: Frame,
     seg_len: usize,
@@ -93,7 +126,7 @@ pub(super) fn collect_track_notes(
 }
 
 /// 串联执行轨道或总线设备链（乒乓复用 `work_a`/`work_b`，返回最终输出是否落在 `work_a`）。
-pub(super) fn run_device_chain(
+pub(crate) fn run_device_chain(
     devices: &mut [CompiledDevice],
     ctx: &ProcessContext,
     track_notes: &[NoteEvent],

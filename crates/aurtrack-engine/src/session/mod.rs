@@ -12,9 +12,10 @@ use aurtrack_core::{
     ParamEvent, ParameterDescriptor, SampleRate, StereoBlock, Tempo, TimeSignature, TrackId,
     Velocity,
 };
-use aurtrack_doc::{Project, TrackKind};
+use aurtrack_doc::{FadeCurve, Project, TrackKind};
 use aurtrack_media::DecodedAudio;
 
+pub(crate) use self::compile::compile_isolated_track;
 use self::signature::DeviceSignature;
 use crate::automation::CompiledAutomationLane;
 use crate::mixer::ChannelMixerState;
@@ -54,6 +55,10 @@ pub(crate) struct ScheduledAudioClip {
     pub(crate) end_frame: Frame,
     pub(crate) source_offset: usize,
     pub(crate) gain: f32,
+    pub(crate) fade_in_frames: u64,
+    pub(crate) fade_out_frames: u64,
+    pub(crate) fade_in_curve: FadeCurve,
+    pub(crate) fade_out_curve: FadeCurve,
     pub(crate) audio: Arc<DecodedAudio>,
 }
 
@@ -135,6 +140,7 @@ pub(crate) struct CompiledSend {
 pub(crate) struct CompiledTrack {
     pub(crate) id: TrackId,
     pub(crate) kind: TrackKind,
+    pub(crate) is_frozen: bool,
     pub(crate) mixer: ChannelMixerState,
     pub(crate) gain_auto: Option<CompiledAutomationLane>,
     pub(crate) pan_auto: Option<CompiledAutomationLane>,

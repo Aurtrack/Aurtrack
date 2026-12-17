@@ -39,6 +39,6 @@ pub use error::EngineError;
 pub use factory::{NoopPluginFactory, PluginFactory};
 pub use metronome::{DEFAULT_METRONOME_GAIN, MetronomeState};
 pub use pdc::PdcDelayLine;
-pub use render::{RenderedAudio, render_offline};
+pub use render::{RenderedAudio, render_offline, render_track_pre_fader};
 pub use renderer::{EngineRenderer, create_engine_pair};
 pub use session::PreparedSession;
