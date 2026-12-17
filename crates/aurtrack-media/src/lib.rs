@@ -1,5 +1,6 @@
 //! 职责：
 //! - 提供 WAV / FLAC / MP3 音频解码与 16-bit PCM / 32-bit Float WAV 编码
+//! - 提供标准 MIDI 文件（`.mid`，SMF Format 0 / 1）的导入与导出
 //! - 提供基于 `blake3` 的素材内容哈希与完整性标识
 //! - 提供高质量立体声重采样与面向 60fps Canvas 时间线的多级波形峰值缓存
 //!
@@ -13,6 +14,7 @@ pub mod decode;
 pub mod encode;
 pub mod error;
 pub mod hash;
+pub mod midi_file;
 pub mod peaks;
 pub mod resample;
 
@@ -20,5 +22,8 @@ pub use decode::{DecodedAudio, decode_bytes, decode_file};
 pub use encode::{encode_wav_f32_bytes, encode_wav_i16_bytes, write_wav_f32, write_wav_i16};
 pub use error::MediaError;
 pub use hash::{ContentHash, hash_bytes, hash_file};
+pub use midi_file::{
+    ImportedMidiFile, MidiFileNote, MidiFileTrack, export_midi_bytes, import_midi_bytes,
+};
 pub use peaks::{DEFAULT_PEAK_BUCKETS, PeakLevel, PeakPair, PeakSlice, WaveformPeaks};
 pub use resample::resample_stereo;

@@ -17,6 +17,8 @@ pub enum MediaError {
     Encode(String),
     #[error("音频重采样失败：{0}")]
     Resample(String),
+    #[error("MIDI 文件处理失败：{0}")]
+    Midi(String),
     #[error("内容哈希格式不合法：{0}")]
     InvalidContentHash(String),
     #[error("波形峰值缓存已损坏或校验失败：{0}")]

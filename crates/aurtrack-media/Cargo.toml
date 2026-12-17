@@ -11,6 +11,7 @@ publish.workspace = true
 [dependencies]
 aurtrack-core = { path = "../aurtrack-core" }
 blake3.workspace = true
+midly.workspace = true
 rubato.workspace = true
 schemars.workspace = true
 serde.workspace = true
