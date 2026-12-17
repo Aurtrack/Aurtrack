@@ -1,12 +1,10 @@
 use std::collections::BTreeMap;
 
-use aurtrack_core::{
-    AssetId, BusId, ClipId, Gain, GroupId, MidiPitch, NodeId, NoteId, SampleRate, Tick, TrackId,
-    Velocity,
-};
+use aurtrack_core::{AssetId, BusId, GroupId, NodeId, SampleRate, TrackId};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+pub use crate::clip::{Clip, ClipContent, FadeCurve, Note};
 use crate::mixer::{BusSend, MixerChannel, master_bus_id};
 
 /// 节点组乐器设备槽的默认复音上限。
@@ -189,144 +187,29 @@ impl DeviceSlot {
     }
 }
 
-/// MIDI 片段中的单个音符事件（`start` 相对于所属片段起点，单位为 960 PPQ `Tick`）。
+/// 轨道冻结（离线预渲染）快照状态。
+///
+/// 冻结时保持轨道的 `kind`、`clips`、`devices` 与工程 `automation` 完整不变，
+/// 仅记录已登记到 `project.assets` 的预渲染音频素材与采样元数据。
 #[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct Note {
-    pub id: NoteId,
-    pub pitch: MidiPitch,
-    pub start: Tick,
-    pub duration: Tick,
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct TrackFreezeState {
+    pub asset_id: AssetId,
+    pub frames: u64,
+    pub sample_rate: SampleRate,
     #[serde(default)]
-    pub velocity: Velocity,
+    pub tail_frames: u64,
 }
 
-impl Note {
-    pub fn new(id: NoteId, pitch: MidiPitch, start: Tick, duration: Tick) -> Self {
+impl TrackFreezeState {
+    /// 构造轨道冻结快照状态。
+    pub fn new(asset_id: AssetId, frames: u64, sample_rate: SampleRate, tail_frames: u64) -> Self {
         Self {
-            id,
-            pitch,
-            start,
-            duration,
-            velocity: Velocity::default(),
-        }
-    }
-
-    #[must_use]
-    pub fn with_velocity(mut self, velocity: Velocity) -> Self {
-        self.velocity = velocity;
-        self
-    }
-
-    /// 返回音符相对片段起点的结束刻。
-    pub const fn end(&self) -> Tick {
-        self.start.saturating_add(self.duration)
-    }
-}
-
-/// 片段载荷：按轨道类型显式区分 MIDI 音符序列与音频素材切片。
-#[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum ClipContent {
-    Midi {
-        #[serde(default)]
-        notes: Vec<Note>,
-    },
-    Audio {
-        asset_id: AssetId,
-        #[serde(default)]
-        source_offset_frames: u64,
-        #[serde(default)]
-        gain: Gain,
-    },
-}
-
-impl ClipContent {
-    pub fn midi(notes: Vec<Note>) -> Self {
-        Self::Midi { notes }
-    }
-
-    pub fn audio(asset_id: AssetId) -> Self {
-        Self::Audio {
             asset_id,
-            source_offset_frames: 0,
-            gain: Gain::UNITY,
+            frames,
+            sample_rate,
+            tail_frames,
         }
-    }
-
-    #[must_use]
-    pub fn with_source_offset_frames(mut self, offset: u64) -> Self {
-        if let Self::Audio {
-            source_offset_frames,
-            ..
-        } = &mut self
-        {
-            *source_offset_frames = offset;
-        }
-        self
-    }
-
-    #[must_use]
-    pub fn with_gain(mut self, clip_gain: Gain) -> Self {
-        if let Self::Audio { gain, .. } = &mut self {
-            *gain = clip_gain;
-        }
-        self
-    }
-}
-
-/// 时间线上的单个 MIDI 或音频片段。
-#[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct Clip {
-    pub id: ClipId,
-    pub name: String,
-    pub start: Tick,
-    pub duration: Tick,
-    pub content: ClipContent,
-}
-
-impl Clip {
-    pub fn new(
-        id: ClipId,
-        name: impl Into<String>,
-        start: Tick,
-        duration: Tick,
-        content: ClipContent,
-    ) -> Self {
-        Self {
-            id,
-            name: name.into(),
-            start,
-            duration,
-            content,
-        }
-    }
-
-    pub fn new_midi(
-        id: ClipId,
-        name: impl Into<String>,
-        start: Tick,
-        duration: Tick,
-        notes: Vec<Note>,
-    ) -> Self {
-        Self::new(id, name, start, duration, ClipContent::midi(notes))
-    }
-
-    pub fn new_audio(
-        id: ClipId,
-        name: impl Into<String>,
-        start: Tick,
-        duration: Tick,
-        asset_id: AssetId,
-    ) -> Self {
-        Self::new(id, name, start, duration, ClipContent::audio(asset_id))
-    }
-
-    /// 返回片段在时间线上的结束刻。
-    pub const fn end(&self) -> Tick {
-        self.start.saturating_add(self.duration)
     }
 }
 
@@ -347,6 +230,8 @@ pub struct Track {
     pub devices: Vec<DeviceSlot>,
     #[serde(default)]
     pub clips: Vec<Clip>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub freeze: Option<TrackFreezeState>,
 }
 
 impl Track {
@@ -360,6 +245,7 @@ impl Track {
             sends: Vec::new(),
             devices: Vec::new(),
             clips: Vec::new(),
+            freeze: None,
         }
     }
 
@@ -390,6 +276,18 @@ impl Track {
     #[must_use]
     pub fn with_clip(mut self, clip: Clip) -> Self {
         self.clips.push(clip);
+        self
+    }
+
+    /// 返回轨道当前是否处于冻结状态。
+    pub const fn is_frozen(&self) -> bool {
+        self.freeze.is_some()
+    }
+
+    /// 设置轨道冻结快照状态（不修改 `kind`、`clips` 与 `devices`）。
+    #[must_use]
+    pub fn with_freeze(mut self, freeze: TrackFreezeState) -> Self {
+        self.freeze = Some(freeze);
         self
     }
 }

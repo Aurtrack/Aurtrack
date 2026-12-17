@@ -193,7 +193,28 @@ fn validate_tracks(
             validate_device_slot(device, project, node_ids)?;
         }
         validate_clips(track, project, &mut clip_ids, &mut note_ids)?;
+        validate_track_freeze(track, project)?;
     }
+    Ok(())
+}
+
+fn validate_track_freeze(track: &Track, project: &Project) -> Result<(), DocError> {
+    let Some(freeze) = &track.freeze else {
+        return Ok(());
+    };
+    if !project.assets.contains_key(&freeze.asset_id) {
+        return Err(DocError::MissingReference {
+            kind: "asset",
+            id: freeze.asset_id.to_string(),
+        });
+    }
+    if freeze.frames == 0 {
+        return Err(DocError::Validation(format!(
+            "冻结轨道 `{}` 的渲染帧数 frames 必须大于 0",
+            track.id
+        )));
+    }
+    SampleRate::new(freeze.sample_rate.as_u32())?;
     Ok(())
 }
 
@@ -236,6 +257,7 @@ fn validate_clips(
                     asset_id,
                     source_offset_frames,
                     gain,
+                    ..
                 },
             ) => {
                 let Some(asset) = project.assets.get(asset_id) else {

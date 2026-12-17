@@ -12,7 +12,8 @@ pub use crate::automation::{
 };
 pub use crate::mixer::{Bus, BusIdExt, BusSend, MASTER_BUS_ID, MixerChannel, master_bus_id};
 pub use crate::track::{
-    Clip, ClipContent, DEFAULT_POLYPHONY, DeviceSlot, MediaAsset, Note, Track, TrackKind,
+    Clip, ClipContent, DEFAULT_POLYPHONY, DeviceSlot, FadeCurve, MediaAsset, Note, Track,
+    TrackFreezeState, TrackKind,
 };
 
 /// Aurtrack v1 工程文档格式版本号。

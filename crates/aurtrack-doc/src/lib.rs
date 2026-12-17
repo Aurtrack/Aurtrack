@@ -12,6 +12,7 @@
 #![forbid(unsafe_code)]
 
 pub mod automation;
+mod clip;
 pub mod error;
 pub mod mixer;
 pub mod model;
@@ -41,6 +42,7 @@ pub use store::{
     verify_media_files,
 };
 pub use track::{
-    Clip, ClipContent, DEFAULT_POLYPHONY, DeviceSlot, MediaAsset, Note, Track, TrackKind,
+    Clip, ClipContent, DEFAULT_POLYPHONY, DeviceSlot, FadeCurve, MediaAsset, Note, Track,
+    TrackFreezeState, TrackKind,
 };
 pub use validate::validate_project;
