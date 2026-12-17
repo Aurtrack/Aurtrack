@@ -5,18 +5,16 @@ use schemars::{JsonSchema, schema_for};
 
 use crate::args::{
     BusCreateArgs, BusDeleteArgs, BusUpdateArgs, ClipCreateArgs, ClipDeleteArgs, ClipUpdateArgs,
-    EmptyArgs, MediaImportArgs, NoteAddArgs, NoteDeleteArgs, NoteUpdateArgs, PluginInspectArgs,
-    PluginScanArgs, PresetExportArgs, PresetImportArgs, ProjectCreateArgs,
+    EmptyArgs, NoteAddArgs, NoteDeleteArgs, NoteUpdateArgs, ProjectCreateArgs,
     ProjectExportArchiveArgs, ProjectImportArchiveArgs, ProjectOpenArgs, ProjectQueryArgs,
-    ProjectSaveArgs, ProjectUpdateArgs, RecordStartArgs, RenderWavArgs, SystemDescribeArgs,
-    SystemNodeTypesArgs, TrackCreateArgs, TrackDeleteArgs, TrackSendSetArgs, TrackUpdateArgs,
-    TransactionBatchArgs, TransportAuditionArgs, TransportMetronomeSetArgs, TransportPlayArgs,
-    TransportSeekArgs, TransportStateArgs, TransportStopArgs,
+    ProjectSaveArgs, ProjectUpdateArgs, SystemDescribeArgs, SystemNodeTypesArgs, TrackCreateArgs,
+    TrackDeleteArgs, TrackSendSetArgs, TrackUnfreezeArgs, TrackUpdateArgs, TransactionBatchArgs,
 };
 use crate::protocol::{CommandRoute as Route, CommandSpec, UndoPolicy as Undo};
 use crate::registry::cmd_ids;
 use crate::registry_catalog_automation::AUTOMATION_COMMANDS;
 use crate::registry_catalog_group::DEVICE_AND_GROUP_COMMANDS;
+use crate::registry_catalog_runtime::RUNTIME_COMMANDS;
 
 fn schema_of<T: JsonSchema>() -> RootSchema {
     schema_for!(T)
@@ -157,6 +155,14 @@ const CORE_HEAD_COMMANDS: &[CommandSpec] = &[
         "设置、更新或移除轨道指向指定混音总线的发送路由"
     ),
     entry!(
+        cmd_ids::TRACK_UNFREEZE,
+        "aurtrack_track_unfreeze",
+        Route::Document,
+        Undo::Snapshot,
+        TrackUnfreezeArgs,
+        "解除指定轨道的冻结状态（保留预渲染素材以便撤销恢复）"
+    ),
+    entry!(
         cmd_ids::BUS_CREATE,
         "aurtrack_bus_create",
         Route::Document,
@@ -205,7 +211,7 @@ const CORE_TAIL_COMMANDS: &[CommandSpec] = &[
         Route::Document,
         Undo::CoalesceByGesture,
         ClipUpdateArgs,
-        "更新片段名称、时间范围或音频偏移增益"
+        "更新片段名称、时间范围或音频偏移增益与淡入淡出"
     ),
     entry!(
         cmd_ids::NOTE_ADD,
@@ -263,126 +269,6 @@ const CORE_TAIL_COMMANDS: &[CommandSpec] = &[
         TransactionBatchArgs,
         "原子执行多条文档命令并合并提交为单条撤销记录（任一条失败全量回滚）"
     ),
-    entry!(
-        cmd_ids::TRANSPORT_PLAY,
-        "aurtrack_transport_play",
-        Route::Runtime,
-        Undo::None,
-        TransportPlayArgs,
-        "启动实时音频引擎播放（运行时路由）"
-    ),
-    entry!(
-        cmd_ids::TRANSPORT_STOP,
-        "aurtrack_transport_stop",
-        Route::Runtime,
-        Undo::None,
-        TransportStopArgs,
-        "停止实时音频引擎播放并可选复位播放头（运行时路由）"
-    ),
-    entry!(
-        cmd_ids::TRANSPORT_SEEK,
-        "aurtrack_transport_seek",
-        Route::Runtime,
-        Undo::None,
-        TransportSeekArgs,
-        "将播放头定位到指定 960 PPQ 音乐刻（运行时路由）"
-    ),
-    entry!(
-        cmd_ids::TRANSPORT_STATE,
-        "aurtrack_transport_state",
-        Route::Runtime,
-        Undo::None,
-        TransportStateArgs,
-        "读取当前走带状态、播放头位置与实时电平表头（运行时路由）"
-    ),
-    entry!(
-        cmd_ids::TRANSPORT_AUDITION,
-        "aurtrack_transport_audition",
-        Route::Runtime,
-        Undo::None,
-        TransportAuditionArgs,
-        "在指定 MIDI 轨道上即时试听单个音符（运行时路由）"
-    ),
-    entry!(
-        cmd_ids::TRANSPORT_METRONOME_SET,
-        "aurtrack_transport_metronome_set",
-        Route::Runtime,
-        Undo::None,
-        TransportMetronomeSetArgs,
-        "设置实时节拍器开关状态或输出增益（运行时路由）"
-    ),
-    entry!(
-        cmd_ids::RECORD_START,
-        "aurtrack_record_start",
-        Route::Runtime,
-        Undo::None,
-        RecordStartArgs,
-        "在指定轨道启动录音并可选设置预备拍与输入设备（运行时路由）"
-    ),
-    entry!(
-        cmd_ids::RECORD_STOP,
-        "aurtrack_record_stop",
-        Route::Runtime,
-        Undo::None,
-        EmptyArgs,
-        "停止当前实时录音（运行时路由）"
-    ),
-    entry!(
-        cmd_ids::RECORD_STATE,
-        "aurtrack_record_state",
-        Route::Runtime,
-        Undo::None,
-        EmptyArgs,
-        "读取当前录音状态与目标轨道信息（运行时路由）"
-    ),
-    entry!(
-        cmd_ids::RENDER_WAV,
-        "aurtrack_render_wav",
-        Route::Runtime,
-        Undo::None,
-        RenderWavArgs,
-        "离线渲染工程为立体声 WAV 并可选附带客观音频分析（运行时路由）"
-    ),
-    entry!(
-        cmd_ids::MEDIA_IMPORT,
-        "aurtrack_media_import",
-        Route::Runtime,
-        Undo::Snapshot,
-        MediaImportArgs,
-        "解码外部音频文件、按 blake3 去重入库并登记到工程（运行时路由）"
-    ),
-    entry!(
-        cmd_ids::PLUGIN_SCAN,
-        "aurtrack_plugin_scan",
-        Route::Runtime,
-        Undo::None,
-        PluginScanArgs,
-        "通过隔离扫描子进程发现可用第三方 CLAP 插件（运行时路由）"
-    ),
-    entry!(
-        cmd_ids::PLUGIN_INSPECT,
-        "aurtrack_plugin_inspect",
-        Route::Runtime,
-        Undo::None,
-        PluginInspectArgs,
-        "隔离探测指定 CLAP 插件的端口与参数目录（运行时路由）"
-    ),
-    entry!(
-        cmd_ids::PRESET_EXPORT,
-        "aurtrack_preset_export",
-        Route::Runtime,
-        Undo::None,
-        PresetExportArgs,
-        "将节点组及可选设备槽默认值与采样素材打包导出为预设归档（运行时路由）"
-    ),
-    entry!(
-        cmd_ids::PRESET_IMPORT,
-        "aurtrack_preset_import",
-        Route::Runtime,
-        Undo::None,
-        PresetImportArgs,
-        "导入预设归档节点组到当前工程并可选立即挂载到轨道或总线（运行时路由）"
-    ),
 ];
 
 /// Aurtrack v1 统一静态命令目录（CLI、桌面端 IPC 与 MCP 的单一真相源）。
@@ -391,11 +277,13 @@ pub(crate) static COMMAND_REGISTRY: LazyLock<Vec<CommandSpec>> = LazyLock::new(|
         CORE_HEAD_COMMANDS.len()
             + DEVICE_AND_GROUP_COMMANDS.len()
             + AUTOMATION_COMMANDS.len()
-            + CORE_TAIL_COMMANDS.len(),
+            + CORE_TAIL_COMMANDS.len()
+            + RUNTIME_COMMANDS.len(),
     );
     all.extend_from_slice(CORE_HEAD_COMMANDS);
     all.extend_from_slice(DEVICE_AND_GROUP_COMMANDS);
     all.extend_from_slice(AUTOMATION_COMMANDS);
     all.extend_from_slice(CORE_TAIL_COMMANDS);
+    all.extend_from_slice(RUNTIME_COMMANDS);
     all
 });

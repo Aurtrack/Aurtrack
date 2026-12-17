@@ -21,6 +21,7 @@ mod handlers;
 mod registry_catalog;
 mod registry_catalog_automation;
 mod registry_catalog_group;
+mod registry_catalog_runtime;
 mod session_history;
 
 pub use error::{CommandError, ErrorBody};

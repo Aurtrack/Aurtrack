@@ -65,6 +65,13 @@ pub struct TrackSendSetArgs {
     pub remove: bool,
 }
 
+/// `track.unfreeze` 参数：解除指定轨道的冻结状态，保留预渲染素材以便撤销恢复。
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TrackUnfreezeArgs {
+    pub track_id: TrackId,
+}
+
 /// `bus.create` 参数：创建一条新的辅助或子混音总线。
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]

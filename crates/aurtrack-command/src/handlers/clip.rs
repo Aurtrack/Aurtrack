@@ -10,7 +10,7 @@ use crate::args::{
 };
 use crate::error::CommandError;
 
-use super::{ensure_non_empty_name, parse_args};
+use super::{ensure_non_empty_name, ensure_track_not_frozen, parse_args};
 
 /// 处理 `clip.create`：在指定轨道时间线上创建 MIDI 或音频片段。
 pub(crate) fn handle_clip_create(project: &mut Project, raw: Value) -> Result<Value, CommandError> {
@@ -27,6 +27,7 @@ pub(crate) fn handle_clip_create(project: &mut Project, raw: Value) -> Result<Va
             args.track_id
         )));
     };
+    ensure_track_not_frozen(track)?;
 
     let clip = match track.kind {
         TrackKind::Midi => {
@@ -92,6 +93,7 @@ pub(crate) fn handle_clip_delete(project: &mut Project, raw: Value) -> Result<Va
             args.track_id
         )));
     };
+    ensure_track_not_frozen(track)?;
     let Some(pos) = track.clips.iter().position(|clip| clip.id == args.clip_id) else {
         return Err(CommandError::NotFound(format!(
             "轨道 `{}` 中不存在片段 `{}`",
@@ -123,11 +125,19 @@ pub(crate) fn handle_clip_update(project: &mut Project, raw: Value) -> Result<Va
         clip.duration = duration;
     }
 
-    if args.source_offset_frames.is_some() || args.gain.is_some() {
+    let has_fade_args = args.fade_in_frames.is_some()
+        || args.fade_out_frames.is_some()
+        || args.fade_in_curve.is_some()
+        || args.fade_out_curve.is_some();
+    if args.source_offset_frames.is_some() || args.gain.is_some() || has_fade_args {
         match &mut clip.content {
             ClipContent::Audio {
                 source_offset_frames,
                 gain,
+                fade_in_frames,
+                fade_out_frames,
+                fade_in_curve,
+                fade_out_curve,
                 ..
             } => {
                 if let Some(offset) = args.source_offset_frames {
@@ -136,6 +146,23 @@ pub(crate) fn handle_clip_update(project: &mut Project, raw: Value) -> Result<Va
                 if let Some(clip_gain) = args.gain {
                     *gain = clip_gain;
                 }
+                if let Some(frames) = args.fade_in_frames {
+                    *fade_in_frames = frames;
+                }
+                if let Some(frames) = args.fade_out_frames {
+                    *fade_out_frames = frames;
+                }
+                if let Some(curve) = args.fade_in_curve {
+                    *fade_in_curve = curve;
+                }
+                if let Some(curve) = args.fade_out_curve {
+                    *fade_out_curve = curve;
+                }
+            },
+            ClipContent::Midi { .. } if has_fade_args => {
+                return Err(CommandError::ValidationFailed(
+                    "MIDI 片段不支持音频淡入淡出参数".to_owned(),
+                ));
             },
             ClipContent::Midi { .. } => {
                 return Err(CommandError::ValidationFailed(format!(
@@ -258,6 +285,7 @@ fn find_clip_mut<'a>(
     let Some(track) = project.find_track_mut(track_id) else {
         return Err(CommandError::NotFound(format!("轨道 `{track_id}` 不存在")));
     };
+    ensure_track_not_frozen(track)?;
     track
         .clips
         .iter_mut()

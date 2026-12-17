@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 
 use crate::args::{
     BusCreateArgs, BusDeleteArgs, BusUpdateArgs, TrackCreateArgs, TrackDeleteArgs,
-    TrackSendSetArgs, TrackUpdateArgs,
+    TrackSendSetArgs, TrackUnfreezeArgs, TrackUpdateArgs,
 };
 use crate::error::CommandError;
 
@@ -167,6 +167,32 @@ pub(crate) fn handle_track_send_set(
         "target_bus": target_bus,
         "send": send,
         "removed": false,
+    }))
+}
+
+/// 处理 `track.unfreeze`：清除轨道冻结状态（保留 `project.assets` 中的预渲染素材以便撤销恢复）。
+pub(crate) fn handle_track_unfreeze(
+    project: &mut Project,
+    raw: Value,
+) -> Result<Value, CommandError> {
+    let args: TrackUnfreezeArgs = parse_args(raw)?;
+    let Some(track) = project.find_track_mut(&args.track_id) else {
+        return Err(CommandError::NotFound(format!(
+            "轨道 `{}` 不存在",
+            args.track_id
+        )));
+    };
+    let Some(previous) = track.freeze.take() else {
+        return Err(CommandError::ValidationFailed(
+            "轨道当前未处于冻结状态".to_owned(),
+        ));
+    };
+
+    Ok(json!({
+        "track_id": track.id,
+        "unfrozen": true,
+        "frozen": false,
+        "retained_asset_id": previous.asset_id,
     }))
 }
 

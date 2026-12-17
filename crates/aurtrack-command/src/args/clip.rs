@@ -1,4 +1,5 @@
 use aurtrack_core::{AssetId, ClipId, Gain, MidiPitch, NoteId, Tick, TrackId, Velocity};
+use aurtrack_doc::FadeCurve;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -32,7 +33,7 @@ pub struct ClipDeleteArgs {
     pub clip_id: ClipId,
 }
 
-/// `clip.update` 参数：更新片段名称、时间范围或音频片段的偏移与增益。
+/// `clip.update` 参数：更新片段名称、时间范围或音频片段的偏移、增益与淡入淡出参数。
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ClipUpdateArgs {
@@ -50,6 +51,18 @@ pub struct ClipUpdateArgs {
     /// 仅音频片段有效：更新音频片段线性增益。
     #[serde(default)]
     pub gain: Option<Gain>,
+    /// 仅音频片段有效：更新工程采样率下的淡入长度（帧）。
+    #[serde(default)]
+    pub fade_in_frames: Option<u64>,
+    /// 仅音频片段有效：更新工程采样率下的淡出长度（帧）。
+    #[serde(default)]
+    pub fade_out_frames: Option<u64>,
+    /// 仅音频片段有效：更新淡入包络曲线形态。
+    #[serde(default)]
+    pub fade_in_curve: Option<FadeCurve>,
+    /// 仅音频片段有效：更新淡出包络曲线形态。
+    #[serde(default)]
+    pub fade_out_curve: Option<FadeCurve>,
 }
 
 /// 写入单个 MIDI 音符的输入结构（`start` 相对于所属片段起点，单位 960 PPQ `Tick`）。

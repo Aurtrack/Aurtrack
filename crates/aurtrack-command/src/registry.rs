@@ -20,6 +20,8 @@ pub mod cmd_ids {
     pub const TRACK_DELETE: &str = "track.delete";
     pub const TRACK_UPDATE: &str = "track.update";
     pub const TRACK_SEND_SET: &str = "track.send_set";
+    pub const TRACK_FREEZE: &str = "track.freeze";
+    pub const TRACK_UNFREEZE: &str = "track.unfreeze";
 
     pub const BUS_CREATE: &str = "bus.create";
     pub const BUS_DELETE: &str = "bus.delete";
@@ -83,6 +85,8 @@ pub mod cmd_ids {
 
     pub const RENDER_WAV: &str = "render.wav";
     pub const MEDIA_IMPORT: &str = "media.import";
+    pub const MIDI_IMPORT: &str = "midi.import";
+    pub const MIDI_EXPORT: &str = "midi.export";
     pub const PLUGIN_SCAN: &str = "plugin.scan";
     pub const PLUGIN_INSPECT: &str = "plugin.inspect";
 

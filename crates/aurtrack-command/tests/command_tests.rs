@@ -98,7 +98,7 @@ fn registry_ids_and_mcp_names_are_unique_bijection_with_object_schemas() {
         );
     }
 
-    assert!(doc_count >= 30 && runtime_count >= 15);
+    assert!(doc_count >= 30 && runtime_count >= 18);
 
     // 显式校验带下划线命令的精确双向查表，拒绝脆弱的 replace('_', ".") 猜想。
     for (id, mcp) in [

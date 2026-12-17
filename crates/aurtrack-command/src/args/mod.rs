@@ -36,13 +36,14 @@ pub use self::project::{
     ProjectQueryArgs, ProjectSaveArgs, ProjectUpdateArgs,
 };
 pub use self::runtime::{
-    MediaImportArgs, PluginInspectArgs, PluginScanArgs, PresetExportArgs, PresetImportArgs,
-    RecordStartArgs, RenderWavArgs, TransportAuditionArgs, TransportMetronomeSetArgs,
-    TransportPlayArgs, TransportSeekArgs, TransportStateArgs, TransportStopArgs,
+    MediaImportArgs, MidiExportArgs, MidiImportArgs, PluginInspectArgs, PluginScanArgs,
+    PresetExportArgs, PresetImportArgs, RecordStartArgs, RenderWavArgs, TrackFreezeArgs,
+    TransportAuditionArgs, TransportMetronomeSetArgs, TransportPlayArgs, TransportSeekArgs,
+    TransportStateArgs, TransportStopArgs,
 };
 pub use self::track::{
     BusCreateArgs, BusDeleteArgs, BusUpdateArgs, TrackCreateArgs, TrackDeleteArgs,
-    TrackSendSetArgs, TrackUpdateArgs,
+    TrackSendSetArgs, TrackUnfreezeArgs, TrackUpdateArgs,
 };
 
 pub(super) const fn default_true() -> bool {

@@ -14,7 +14,7 @@ pub(crate) mod query;
 pub(crate) mod summary;
 pub(crate) mod track;
 
-use aurtrack_doc::{MixerChannel, Project, project_json_schema};
+use aurtrack_doc::{MixerChannel, Project, Track, project_json_schema};
 use aurtrack_graph::{NodeTypeSpec, all_node_types, find_node_type};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -49,6 +49,17 @@ pub(crate) fn ensure_non_empty_name(name: &str, label: &str) -> Result<(), Comma
     if name.trim().is_empty() {
         return Err(CommandError::ValidationFailed(format!(
             "{label}不能为空白字符串"
+        )));
+    }
+    Ok(())
+}
+
+/// 校验轨道未处于冻结状态；冻结轨道禁止修改片段、音符与设备链。
+pub(crate) fn ensure_track_not_frozen(track: &Track) -> Result<(), CommandError> {
+    if track.is_frozen() {
+        return Err(CommandError::ValidationFailed(format!(
+            "轨道「{}」已冻结，请先解冻后再编辑",
+            track.name
         )));
     }
     Ok(())
@@ -98,6 +109,7 @@ pub(crate) fn is_project_mutation(cmd: &str) -> bool {
             | cmd_ids::TRACK_DELETE
             | cmd_ids::TRACK_UPDATE
             | cmd_ids::TRACK_SEND_SET
+            | cmd_ids::TRACK_UNFREEZE
             | cmd_ids::BUS_CREATE
             | cmd_ids::BUS_DELETE
             | cmd_ids::BUS_UPDATE
@@ -151,6 +163,7 @@ pub(crate) fn execute_project_mutation(
         cmd_ids::TRACK_DELETE => track::handle_track_delete(project, args),
         cmd_ids::TRACK_UPDATE => track::handle_track_update(project, args),
         cmd_ids::TRACK_SEND_SET => track::handle_track_send_set(project, args),
+        cmd_ids::TRACK_UNFREEZE => track::handle_track_unfreeze(project, args),
         cmd_ids::BUS_CREATE => track::handle_bus_create(project, args),
         cmd_ids::BUS_DELETE => track::handle_bus_delete(project, args),
         cmd_ids::BUS_UPDATE => track::handle_bus_update(project, args),

@@ -196,6 +196,10 @@ fn query_clip(
             asset_id,
             source_offset_frames,
             gain,
+            fade_in_frames,
+            fade_out_frames,
+            fade_in_curve,
+            fade_out_curve,
         } => Ok(json!({
             "path": args.path,
             "track_id": track.id,
@@ -208,6 +212,10 @@ fn query_clip(
                 "asset_id": asset_id,
                 "source_offset_frames": source_offset_frames,
                 "gain": gain,
+                "fade_in_frames": fade_in_frames,
+                "fade_out_frames": fade_out_frames,
+                "fade_in_curve": fade_in_curve,
+                "fade_out_curve": fade_out_curve,
             }
         })),
         _ => Err(CommandError::InternalError(

@@ -168,3 +168,43 @@ pub struct PresetImportArgs {
     #[serde(default)]
     pub mount_target_id: Option<String>,
 }
+
+/// `midi.import` 参数（运行时路由）：导入标准 MIDI 文件（SMF）到新建或指定轨道。
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MidiImportArgs {
+    /// 源 MIDI 文件本地路径。
+    pub path: String,
+    /// 可选目标 MIDI 轨道 ID；缺省时按 MIDI 轨道自动新建。
+    #[serde(default)]
+    pub target_track_id: Option<TrackId>,
+    /// 是否在导入空工程或按需应用 MIDI 文件的初始速度与拍号；默认 `true`。
+    #[serde(default = "default_true")]
+    pub apply_tempo: bool,
+    /// 可选导入起始音乐刻（960 PPQ）；缺省为 `Tick::ZERO`。
+    #[serde(default)]
+    pub start_tick: Option<Tick>,
+}
+
+/// `midi.export` 参数（运行时路由）：将指定或全部非空 MIDI 轨道导出为标准 MIDI 文件（SMF）。
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MidiExportArgs {
+    /// 输出 MIDI 文件路径。
+    pub output_path: String,
+    /// 可选待导出 MIDI 轨道 ID；缺省时导出全部非空 MIDI 轨道。
+    #[serde(default)]
+    pub track_id: Option<TrackId>,
+}
+
+/// `track.freeze` 参数（运行时路由）：离线预渲染指定轨道并写入冻结快照状态。
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TrackFreezeArgs {
+    /// 目标轨道 ID。
+    pub track_id: TrackId,
+    /// 可选尾音渲染时长（秒，范围 `0.0..=30.0`）；缺省为 `2.0`。
+    #[serde(default)]
+    #[schemars(range(min = 0.0, max = 30.0))]
+    pub tail_seconds: Option<f64>,
+}

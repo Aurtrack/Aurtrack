@@ -9,9 +9,9 @@ use crate::args::{DeviceRebindGroupArgs, DeviceReorderArgs};
 use crate::error::CommandError;
 
 use super::automation::prune_automation_for_device_params;
-use super::device::{find_device, find_device_mut};
+use super::device::{ensure_device_track_not_frozen, find_device, find_device_mut};
 use super::group::next_unique_group_id;
-use super::{ensure_non_empty_name, parse_args};
+use super::{ensure_non_empty_name, ensure_track_not_frozen, parse_args};
 
 /// 处理 `device.rebind_group`：重新绑定节点组设备槽，或克隆当前节点组生成独立单用户副本。
 pub(crate) fn handle_device_rebind_group(
@@ -19,6 +19,7 @@ pub(crate) fn handle_device_rebind_group(
     raw: Value,
 ) -> Result<Value, CommandError> {
     let args: DeviceRebindGroupArgs = parse_args(raw)?;
+    ensure_device_track_not_frozen(project, &args.node_id)?;
     let old_group_id = resolve_node_group_slot_id(project, &args.node_id)?;
 
     let (target_group_id, duplicated) = if args.make_single_user {
@@ -190,6 +191,7 @@ fn find_device_chain_by_target_mut<'a>(
         .iter_mut()
         .find(|track| track.id.as_str() == target_id)
     {
+        ensure_track_not_frozen(track)?;
         return Ok(&mut track.devices);
     }
     if let Some(bus) = project

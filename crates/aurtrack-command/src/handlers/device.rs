@@ -10,7 +10,7 @@ use crate::args::{
 use crate::error::CommandError;
 
 use super::automation::prune_automation_for_device;
-use super::{ensure_non_empty_name, parse_args};
+use super::{ensure_non_empty_name, ensure_track_not_frozen, parse_args};
 
 /// 处理 `device.add_group`：在指定轨道或总线挂载透明节点组设备槽。
 pub(crate) fn handle_device_add_group(
@@ -103,6 +103,7 @@ pub(crate) fn handle_device_remove(
             .iter()
             .position(|slot| *slot.id() == args.device_id)
         {
+            ensure_track_not_frozen(track)?;
             track.devices.remove(pos);
             prune_automation_for_device(&mut project.automation, &args.device_id);
             return Ok(json!({
@@ -148,6 +149,7 @@ pub(crate) fn handle_device_set_param(
         )));
     }
 
+    ensure_device_track_not_frozen(project, &args.device_id)?;
     // 先以只读方式识别目标设备所属节点组并校验参数键，避免与后续可变借用冲突。
     let group_id_for_check = match find_device(project, &args.device_id) {
         Some(DeviceSlot::NodeGroup { group_id, .. }) => Some(group_id.clone()),
@@ -214,6 +216,7 @@ pub(crate) fn handle_device_set_bypass(
     raw: Value,
 ) -> Result<Value, CommandError> {
     let args: DeviceSetBypassArgs = parse_args(raw)?;
+    ensure_device_track_not_frozen(project, &args.device_id)?;
     let Some(slot) = find_device_mut(project, &args.device_id) else {
         return Err(CommandError::NotFound(format!(
             "设备槽 `{}` 不存在",
@@ -243,6 +246,7 @@ pub(crate) fn handle_device_set_polyphony(
     raw: Value,
 ) -> Result<Value, CommandError> {
     let args: DeviceSetPolyphonyArgs = parse_args(raw)?;
+    ensure_device_track_not_frozen(project, &args.device_id)?;
     let Some(slot) = find_device_mut(project, &args.device_id) else {
         return Err(CommandError::NotFound(format!(
             "设备槽 `{}` 不存在",
@@ -278,10 +282,13 @@ fn resolve_device_chain_mut<'a>(
     bus_id: Option<&BusId>,
 ) -> Result<&'a mut Vec<DeviceSlot>, CommandError> {
     match (track_id, bus_id) {
-        (Some(tid), None) => project
-            .find_track_mut(tid)
-            .map(|track| &mut track.devices)
-            .ok_or_else(|| CommandError::NotFound(format!("轨道 `{tid}` 不存在"))),
+        (Some(tid), None) => {
+            let Some(track) = project.find_track_mut(tid) else {
+                return Err(CommandError::NotFound(format!("轨道 `{tid}` 不存在")));
+            };
+            ensure_track_not_frozen(track)?;
+            Ok(&mut track.devices)
+        },
         (None, Some(bid)) => project
             .find_bus_mut(bid)
             .map(|bus| &mut bus.devices)
@@ -315,6 +322,21 @@ fn insert_device(
             Ok(pos)
         },
     }
+}
+
+/// 若设备槽归属于某条轨道，校验该轨道未处于冻结状态。
+pub(super) fn ensure_device_track_not_frozen(
+    project: &Project,
+    device_id: &NodeId,
+) -> Result<(), CommandError> {
+    if let Some(track) = project
+        .tracks
+        .iter()
+        .find(|track| track.devices.iter().any(|slot| slot.id() == device_id))
+    {
+        ensure_track_not_frozen(track)?;
+    }
+    Ok(())
 }
 
 pub(super) fn find_device<'a>(project: &'a Project, device_id: &NodeId) -> Option<&'a DeviceSlot> {
