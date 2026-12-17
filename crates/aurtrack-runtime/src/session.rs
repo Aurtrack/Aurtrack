@@ -12,8 +12,8 @@ use aurtrack_core::{
 };
 use aurtrack_doc::Project;
 use aurtrack_engine::{
-    EngineControl, EngineError, EngineRenderer, LoadedMediaBank, PluginFactory, TelemetryFrame,
-    create_engine_pair,
+    DspBackendFactory, EngineControl, EngineError, EngineRenderer, LoadedMediaBank, PluginFactory,
+    TelemetryFrame, create_engine_pair,
 };
 use aurtrack_host::{ClapGuiRegistry, PluginCapabilities, PluginInfo};
 use aurtrack_io::AudioOutputHandle;
@@ -23,6 +23,7 @@ use serde_json::{Value, json};
 use crate::RuntimeError;
 use crate::audition::AuditionScheduler;
 use crate::config::{EventBus, RuntimeConfig, RuntimeEvent};
+use crate::dsp_backend::CraneliftDspBackendFactory;
 use crate::engine_sync::{build_output_config, compile_empty_session};
 use crate::plugin::ClapPluginFactory;
 use crate::plugin_feedback::ParamFeedbackTracker;
@@ -42,6 +43,7 @@ pub struct RuntimeSession {
     pub(crate) gui_registry: ClapGuiRegistry,
     pub(crate) param_feedback: ParamFeedbackTracker,
     pub(crate) plugin_factory: Box<dyn PluginFactory>,
+    pub(crate) dsp_backend_factory: Arc<dyn DspBackendFactory>,
     pub(crate) plugin_catalog: BTreeMap<(String, String), PluginInfo>,
     pub(crate) clap_capabilities_cache: BTreeMap<(String, String), PluginCapabilities>,
     pub(crate) device_params_cache: BTreeMap<NodeId, Vec<ParameterDescriptor>>,
@@ -84,6 +86,10 @@ impl RuntimeSession {
             gui_registry.clone(),
             config.main_thread_dispatcher.clone(),
         ));
+        let dsp_backend_factory = config
+            .dsp_backend_factory
+            .clone()
+            .unwrap_or_else(|| Arc::new(CraneliftDspBackendFactory));
         let initial_sr = config.default_sample_rate;
         let doc = DocumentSession::new().with_max_history(config.max_history);
         let media_bank = LoadedMediaBank::new(initial_sr);
@@ -133,6 +139,7 @@ impl RuntimeSession {
             gui_registry,
             param_feedback: ParamFeedbackTracker::default(),
             plugin_factory,
+            dsp_backend_factory,
             plugin_catalog: BTreeMap::new(),
             clap_capabilities_cache: BTreeMap::new(),
             device_params_cache: BTreeMap::new(),
@@ -188,6 +195,10 @@ impl RuntimeSession {
 
     pub fn plugin_factory(&self) -> &dyn PluginFactory {
         self.plugin_factory.as_ref()
+    }
+
+    pub fn dsp_backend_factory(&self) -> &dyn DspBackendFactory {
+        self.dsp_backend_factory.as_ref()
     }
 
     /// 订阅运行时事件流（接收端关闭后在下次广播时自动清理）。

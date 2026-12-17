@@ -15,6 +15,7 @@
 mod audition;
 mod commands;
 pub mod config;
+mod dsp_backend;
 mod engine_sync;
 pub mod error;
 mod media;
@@ -27,6 +28,8 @@ mod recording_commit;
 mod recording_io;
 pub mod session;
 
+#[cfg(test)]
+mod dsp_backend_tests;
 #[cfg(test)]
 mod midi_freeze_tests;
 #[cfg(test)]
@@ -44,6 +47,7 @@ pub use aurtrack_doc::PresetSummary;
 pub use aurtrack_host::{ClapGuiHandle, ClapGuiRegistry, GuiEvent, GuiInfo, MainThreadDispatcher};
 pub use aurtrack_io::{InputDeviceInfo, MidiInputPortInfo};
 pub use config::{RuntimeConfig, RuntimeEvent, WaveformTile};
+pub use dsp_backend::CraneliftDspBackendFactory;
 pub use error::RuntimeError;
 pub use plugin::{ClapPluginFactory, capture_clap_state};
 pub use presets::{default_preset_directory, list_user_presets, list_user_presets_in};

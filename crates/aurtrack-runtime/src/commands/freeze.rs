@@ -4,7 +4,7 @@ use aurtrack_command::args::TrackFreezeArgs;
 use aurtrack_command::{CommandError, CommandRequest, CommandResponse, cmd_ids};
 use aurtrack_core::{Frame, SampleRate, Tick, TrackId};
 use aurtrack_doc::{DeviceSlot, Project, TrackFreezeState};
-use aurtrack_engine::{LoadedMediaBank, RenderedAudio, render_track_pre_fader};
+use aurtrack_engine::{LoadedMediaBank, RenderedAudio, render_track_pre_fader_with_dsp_backend};
 use aurtrack_media::{DecodedAudio, WaveformPeaks, encode_wav_f32_bytes, hash_bytes};
 use serde_json::json;
 
@@ -114,10 +114,11 @@ impl RuntimeSession {
             (self.media_bank(), Some(aligned))
         };
         let active_bank = owned_bank.as_ref().unwrap_or(bank);
-        let rendered = render_track_pre_fader(
+        let rendered = render_track_pre_fader_with_dsp_backend(
             project,
             active_bank,
             self.plugin_factory.as_ref(),
+            self.dsp_backend_factory.as_ref(),
             track_id,
             Frame::ZERO,
             plan.total_frames,

@@ -2,6 +2,7 @@ use std::sync::{Arc, mpsc};
 
 use aurtrack_command::DEFAULT_MAX_HISTORY;
 use aurtrack_core::{AssetId, Frame, SampleRate, Tick};
+use aurtrack_engine::DspBackendFactory;
 use aurtrack_host::{MainThreadDispatcher, ScannerConfig};
 use serde::Serialize;
 
@@ -21,6 +22,8 @@ pub struct RuntimeConfig {
     pub scanner_config: ScannerConfig,
     /// 可选宿主 OS UI 主线程派发器；`Some` 时将 CLAP 插件主线程调用与原生 GUI 绑定至该线程。
     pub main_thread_dispatcher: Option<Arc<dyn MainThreadDispatcher>>,
+    /// 可选自定义 DSP 子块后端工厂；`None` 时默认使用 `CraneliftDspBackendFactory`（受环境变量控制）。
+    pub dsp_backend_factory: Option<Arc<dyn DspBackendFactory>>,
 }
 
 impl Default for RuntimeConfig {
@@ -32,6 +35,7 @@ impl Default for RuntimeConfig {
             max_history: DEFAULT_MAX_HISTORY,
             scanner_config: ScannerConfig::default(),
             main_thread_dispatcher: None,
+            dsp_backend_factory: None,
         }
     }
 }
@@ -78,6 +82,12 @@ impl RuntimeConfig {
         dispatcher: Arc<dyn MainThreadDispatcher>,
     ) -> Self {
         self.main_thread_dispatcher = Some(dispatcher);
+        self
+    }
+
+    #[must_use]
+    pub fn with_dsp_backend_factory(mut self, factory: Arc<dyn DspBackendFactory>) -> Self {
+        self.dsp_backend_factory = Some(factory);
         self
     }
 }

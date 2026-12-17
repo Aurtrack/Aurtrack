@@ -255,20 +255,22 @@ impl RuntimeSession {
         target_sr: SampleRate,
     ) -> Result<PreparedSession, RuntimeError> {
         if project.sample_rate == target_sr && self.media_bank.sample_rate() == target_sr {
-            return Ok(PreparedSession::compile(
+            return Ok(PreparedSession::compile_with_dsp_backend(
                 project,
                 &self.media_bank,
                 self.plugin_factory.as_ref(),
+                self.dsp_backend_factory.as_ref(),
             )?);
         }
         let mut adapted = project.clone();
         adapted.sample_rate = target_sr;
         let aligned_bank =
             media::resample_media_bank_for_rate(&adapted, &self.media_bank, target_sr)?;
-        Ok(PreparedSession::compile(
+        Ok(PreparedSession::compile_with_dsp_backend(
             &adapted,
             &aligned_bank,
             self.plugin_factory.as_ref(),
+            self.dsp_backend_factory.as_ref(),
         )?)
     }
 

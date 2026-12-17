@@ -7,7 +7,7 @@ use aurtrack_command::args::{
 use aurtrack_command::{CommandError, CommandRequest, CommandResponse};
 use aurtrack_core::{Frame, SampleRate, Tick};
 use aurtrack_doc::{Project, export_archive, save_folder, validate_project};
-use aurtrack_engine::{RenderedAudio, render_offline};
+use aurtrack_engine::{RenderedAudio, render_offline_with_dsp_backend};
 use aurtrack_media::write_wav_f32;
 use serde_json::{Value, json};
 
@@ -224,10 +224,11 @@ impl RuntimeSession {
         total_frames: u64,
     ) -> Result<RenderedAudio, CommandError> {
         if render_sr == project.sample_rate {
-            return render_offline(
+            return render_offline_with_dsp_backend(
                 project,
                 &self.media_bank,
                 self.plugin_factory.as_ref(),
+                self.dsp_backend_factory.as_ref(),
                 start_frame,
                 total_frames,
             )
@@ -239,10 +240,11 @@ impl RuntimeSession {
         let aligned_bank =
             media::resample_media_bank_for_rate(&overridden, &self.media_bank, render_sr)
                 .map_err(RuntimeError::into_command_error)?;
-        render_offline(
+        render_offline_with_dsp_backend(
             &overridden,
             &aligned_bank,
             self.plugin_factory.as_ref(),
+            self.dsp_backend_factory.as_ref(),
             start_frame,
             total_frames,
         )
