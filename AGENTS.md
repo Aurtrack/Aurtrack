@@ -23,13 +23,13 @@ Aurtrack 是一个免费开源的数字音频工作站（GPL-3.0-or-later），�
   - 音频回调路径禁止堆分配、加锁、日志、阻塞和系统调用；
   - 可变 DSP 运行态归音频线程独占（按稳定 `NodeId` 保活），禁止用 `UnsafeCell` + `unsafe impl Sync` 把可变状态塞进跨线程共享的不可变计划；
   - 实时播放与离线导出共用同一条 `Engine::process_block` 管线，逐位一致。
-- **单一执行后端**：全引擎只保留一套统一的块级编译与执行路径，禁止堆积互不兼容的解释器/VM/死 JIT 代码。
+- **单一 IR 契约**：全引擎只保留一套统一的块级 SSA IR（`aurtrack-dsp::CompiledGraph`），禁止堆积互不兼容的多套图语义或死代码路径；可选的 Cranelift 原生机器码后端（`aurtrack-dsp-jit`，见 ADR 0002）必须直接消费同一份 `CompiledGraph` 并受全预设等价性回归测试约束。
 - **自动生成跨边界契约**：命令与文档 Schema 由 `schemars` 生成，前后端类型与调用签名由 `tauri-specta` 生成，MCP 工具表从命令注册表精确双向映射，禁止手写漂移副本。
 - **双向交付红线**：面向创作者的核心功能，必须同步交付后端命令、可用桌面 UI 与自动化测试；禁止只交 CLI 命令或用原始 JSON 文本框糊弄界面。
 
 ## 代码与文件规模红线（由 CI 自动强制）
 
-- 除 `aurtrack-host`（CLAP FFI）外，所有纯 Rust crate 必须开启 `#![forbid(unsafe_code)]`。
+- 除 `aurtrack-host`（CLAP FFI）与 `aurtrack-dsp-jit`（Cranelift JIT 机器码入口，见 ADR 0002）外，所有纯 Rust crate 必须开启 `#![forbid(unsafe_code)]`；每个 `unsafe` 块必须附带 `// SAFETY:` 不变量说明。
 - 每个 workspace crate 的 `Cargo.toml` 必须包含 `[lints]` 与 `workspace = true`。
 - 禁止在 crate 顶层屏蔽 `clippy::too_many_lines`。
 - 单个源码文件（`.rs` / `.ts` / `.svelte`）上限 **600 行**，超出前必须按职责拆分子模块。

@@ -8,7 +8,7 @@ const ROOT = process.cwd();
 const MAX_LINES = 600;
 const SOURCE_EXTENSIONS = new Set(['.rs', '.ts', '.svelte']);
 const IGNORE_DIRS = new Set(['node_modules', 'target', 'dist', 'build', 'gen', '.git']);
-const UNSAFE_ALLOWED_CRATES = new Set(['aurtrack-host']);
+const UNSAFE_ALLOWED_CRATES = new Set(['aurtrack-host', 'aurtrack-dsp-jit']);
 
 const errors = [];
 
