@@ -8,8 +8,25 @@ import {
   tickToX,
 } from '../math/timelineMath';
 import { isMidiClip } from '../stores/dawHelpers';
+import { evaluateFadeCurve } from '../stores/dawMidiFreeze';
 
 const SANS_FONT = '"Bahnschrift", "Segoe UI", "Microsoft YaHei", sans-serif';
+export const FADE_HANDLE_SIZE = 8;
+const MIN_FADE_HANDLE_CLIP_W = 20;
+
+export type FadeEdge = 'fade-in' | 'fade-out';
+
+export interface FadeHandleHit {
+  clip: ClipDto;
+  edge: FadeEdge;
+}
+
+export interface TimelineFadePreview {
+  trackId: string;
+  clipId: string;
+  edge: FadeEdge;
+  frames: number;
+}
 
 export interface DrawClipArgs {
   ctx: CanvasRenderingContext2D;
@@ -22,12 +39,110 @@ export interface DrawClipArgs {
   pxPerTick: number;
   scrollX: number;
   selected: boolean;
+  frozen?: boolean;
+  hovered?: boolean;
+  activeFadeEdge?: FadeEdge | null;
+  fadeInFrames?: number;
+  fadeOutFrames?: number;
   requestTile: (
     assetId: string,
     level: number,
     startBin: number,
     count: number,
   ) => WaveformTileDto | null;
+}
+
+/** 计算单个片段在时间线画布上的绘制矩形（绘制与淡变手柄命中共用唯一来源）。 */
+export function clipRect(
+  startTick: number,
+  durationTick: number,
+  laneTop: number,
+  clipAreaHeight: number,
+  pxPerTick: number,
+  scrollX: number,
+): { x: number; y: number; w: number; h: number } {
+  return {
+    x: tickToX(startTick, pxPerTick, scrollX),
+    y: laneTop + 3,
+    w: Math.max(8, durationTick * pxPerTick),
+    h: Math.max(18, clipAreaHeight - 6),
+  };
+}
+
+/** 计算片段时长在工程采样率下对应的总帧数（与后端淡变帧单位一致）。 */
+export function clipProjectFrames(durationTick: number, project: ProjectSnapshotDto): number {
+  return Math.max(1, tickToFrame(durationTick, project.tempo_bpm, project.sample_rate));
+}
+
+function fadeHandlePositions(
+  x: number,
+  w: number,
+  fadeInPx: number,
+  fadeOutPx: number,
+): { inLeft: number; outLeft: number } {
+  const half = FADE_HANDLE_SIZE / 2;
+  const maxLeft = x + Math.max(0, w - FADE_HANDLE_SIZE);
+  return {
+    inLeft: Math.max(x, Math.min(maxLeft, x + fadeInPx - half)),
+    outLeft: Math.max(x, Math.min(maxLeft, x + w - fadeOutPx - half)),
+  };
+}
+
+function resolveFadePixels(
+  clip: ClipDto,
+  durationTick: number,
+  clipW: number,
+  project: ProjectSnapshotDto,
+  fadeInOverride?: number,
+  fadeOutOverride?: number,
+): { fadeInPx: number; fadeOutPx: number } {
+  const totalFrames = clipProjectFrames(durationTick, project);
+  const rawIn = Math.max(0, fadeInOverride ?? clip.fade_in_frames ?? 0);
+  const rawOut = Math.max(0, fadeOutOverride ?? clip.fade_out_frames ?? 0);
+  return {
+    fadeInPx: (Math.min(totalFrames, rawIn) / totalFrames) * clipW,
+    fadeOutPx: (Math.min(totalFrames, rawOut) / totalFrames) * clipW,
+  };
+}
+
+/** 命中测试音频片段顶部左右 8×8px 淡入/淡出拖拽手柄（逆序遍历优先命中上层片段）。 */
+export function hitTestFadeHandle(
+  clips: readonly ClipDto[],
+  project: ProjectSnapshotDto,
+  pointerX: number,
+  pointerY: number,
+  laneTop: number,
+  clipAreaHeight: number,
+  pxPerTick: number,
+  scrollX: number,
+  fadePreview?: TimelineFadePreview | null,
+): FadeHandleHit | null {
+  for (let i = clips.length - 1; i >= 0; i -= 1) {
+    const clip = clips[i];
+    if (isMidiClip(clip)) continue;
+    const { x, y, w } = clipRect(
+      clip.start_tick, clip.duration_tick, laneTop, clipAreaHeight, pxPerTick, scrollX,
+    );
+    if (w < MIN_FADE_HANDLE_CLIP_W || pointerY < y || pointerY > y + FADE_HANDLE_SIZE) continue;
+    const previewIn = fadePreview?.clipId === clip.id && fadePreview.edge === 'fade-in'
+      ? fadePreview.frames : undefined;
+    const previewOut = fadePreview?.clipId === clip.id && fadePreview.edge === 'fade-out'
+      ? fadePreview.frames : undefined;
+    const { fadeInPx, fadeOutPx } = resolveFadePixels(
+      clip, clip.duration_tick, w, project, previewIn, previewOut,
+    );
+    const { inLeft, outLeft } = fadeHandlePositions(x, w, fadeInPx, fadeOutPx);
+    const hitIn = pointerX >= inLeft && pointerX <= inLeft + FADE_HANDLE_SIZE;
+    const hitOut = pointerX >= outLeft && pointerX <= outLeft + FADE_HANDLE_SIZE;
+    if (hitIn && hitOut) {
+      const distIn = Math.abs(pointerX - (inLeft + FADE_HANDLE_SIZE / 2));
+      const distOut = Math.abs(pointerX - (outLeft + FADE_HANDLE_SIZE / 2));
+      return { clip, edge: distIn <= distOut ? 'fade-in' : 'fade-out' };
+    }
+    if (hitIn) return { clip, edge: 'fade-in' };
+    if (hitOut) return { clip, edge: 'fade-out' };
+  }
+  return null;
 }
 
 /** 绘制单个蓝图风格片段（MIDI 为深钴蓝配白色音符条，音频为青绿框配双声道高对比波形）。 */
@@ -43,13 +158,15 @@ export function drawTimelineClip(args: DrawClipArgs): void {
     pxPerTick,
     scrollX,
     selected,
+    frozen = false,
+    hovered = false,
+    activeFadeEdge = null,
+    fadeInFrames,
+    fadeOutFrames,
     requestTile,
   } = args;
 
-  const x = tickToX(startTick, pxPerTick, scrollX);
-  const w = Math.max(8, durationTick * pxPerTick);
-  const y = laneTop + 3;
-  const h = Math.max(18, clipAreaHeight - 6);
+  const { x, y, w, h } = clipRect(startTick, durationTick, laneTop, clipAreaHeight, pxPerTick, scrollX);
   const headerH = 15;
   const midi = isMidiClip(clip);
 
@@ -73,18 +190,27 @@ export function drawTimelineClip(args: DrawClipArgs): void {
 
   if (midi) {
     drawMidiMiniNotes(ctx, clip, x, y + headerH + 2, w, h - headerH - 4, pxPerTick);
-  } else if (clip.asset_id) {
-    drawAudioStereoWaveform(
-      ctx,
-      project,
-      clip,
-      durationTick,
-      x,
-      y + headerH + 1,
-      w,
-      h - headerH - 2,
-      requestTile,
+  } else {
+    if (clip.asset_id) {
+      drawAudioStereoWaveform(
+        ctx,
+        project,
+        clip,
+        durationTick,
+        x,
+        y + headerH + 1,
+        w,
+        h - headerH - 2,
+        requestTile,
+      );
+    }
+    const { fadeInPx, fadeOutPx } = resolveFadePixels(
+      clip, durationTick, w, project, fadeInFrames, fadeOutFrames,
     );
+    drawAudioFadeWedges(ctx, clip, x, y, w, h, fadeInPx, fadeOutPx, selected);
+    if (!frozen && w >= MIN_FADE_HANDLE_CLIP_W && (hovered || selected || activeFadeEdge !== null)) {
+      drawFadeHandles(ctx, x, y, w, fadeInPx, fadeOutPx, activeFadeEdge);
+    }
   }
   ctx.restore();
 
@@ -93,6 +219,93 @@ export function drawTimelineClip(args: DrawClipArgs): void {
     : selected ? '#115e59' : '#0f766e';
   ctx.lineWidth = selected ? 2 : 1;
   ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+}
+
+function drawSingleFadeWedge(
+  ctx: CanvasRenderingContext2D,
+  startX: number,
+  topY: number,
+  spanW: number,
+  clipH: number,
+  curve: string | null | undefined,
+  fadeOut: boolean,
+): void {
+  if (spanW < 0.5) return;
+  const steps = Math.max(8, Math.min(48, Math.ceil(spanW / 3)));
+  const sampleY = (u: number): number =>
+    topY + (1 - evaluateFadeCurve(curve, fadeOut ? 1 - u : u)) * clipH;
+
+  ctx.beginPath();
+  ctx.moveTo(startX, topY);
+  ctx.lineTo(startX + spanW, topY);
+  for (let i = steps; i >= 0; i -= 1) {
+    const u = i / steps;
+    ctx.lineTo(startX + u * spanW, sampleY(u));
+  }
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.beginPath();
+  for (let i = 0; i <= steps; i += 1) {
+    const u = i / steps;
+    const px = startX + u * spanW;
+    if (i === 0) ctx.moveTo(px, sampleY(u));
+    else ctx.lineTo(px, sampleY(u));
+  }
+  ctx.stroke();
+}
+
+function drawAudioFadeWedges(
+  ctx: CanvasRenderingContext2D,
+  clip: ClipDto,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  fadeInPx: number,
+  fadeOutPx: number,
+  selected: boolean,
+): void {
+  ctx.fillStyle = selected ? 'rgba(15, 118, 110, 0.28)' : 'rgba(15, 118, 110, 0.2)';
+  ctx.strokeStyle = selected ? '#115e59' : '#0f766e';
+  ctx.lineWidth = 1.5;
+  drawSingleFadeWedge(ctx, x, y, fadeInPx, h, clip.fade_in_curve, false);
+  drawSingleFadeWedge(ctx, x + w - fadeOutPx, y, fadeOutPx, h, clip.fade_out_curve, true);
+}
+
+function drawFadeHandles(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  fadeInPx: number,
+  fadeOutPx: number,
+  activeEdge: FadeEdge | null,
+): void {
+  const { inLeft, outLeft } = fadeHandlePositions(x, w, fadeInPx, fadeOutPx);
+  const drawOne = (left: number, edge: FadeEdge): void => {
+    const active = activeEdge === edge;
+    ctx.fillStyle = active ? '#0284c7' : '#ffffff';
+    ctx.strokeStyle = active ? '#0369a1' : '#0f766e';
+    ctx.lineWidth = 1;
+    ctx.fillRect(left + 0.5, y + 0.5, FADE_HANDLE_SIZE - 1, FADE_HANDLE_SIZE - 1);
+    ctx.strokeRect(left + 0.5, y + 0.5, FADE_HANDLE_SIZE - 1, FADE_HANDLE_SIZE - 1);
+    ctx.fillStyle = active ? '#ffffff' : 'rgba(15, 118, 110, 0.72)';
+    ctx.beginPath();
+    if (edge === 'fade-in') {
+      ctx.moveTo(left + 1.5, y + 1.5);
+      ctx.lineTo(left + FADE_HANDLE_SIZE - 1.5, y + 1.5);
+      ctx.lineTo(left + 1.5, y + FADE_HANDLE_SIZE - 1.5);
+    } else {
+      ctx.moveTo(left + 1.5, y + 1.5);
+      ctx.lineTo(left + FADE_HANDLE_SIZE - 1.5, y + 1.5);
+      ctx.lineTo(left + FADE_HANDLE_SIZE - 1.5, y + FADE_HANDLE_SIZE - 1.5);
+    }
+    ctx.closePath();
+    ctx.fill();
+  };
+  drawOne(inLeft, 'fade-in');
+  drawOne(outLeft, 'fade-out');
 }
 
 function drawMidiMiniNotes(

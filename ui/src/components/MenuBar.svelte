@@ -3,6 +3,7 @@
 
   import type { I18nKey, Locale } from '../lib/i18n';
   import { daw } from '../lib/stores/daw.svelte';
+  import { exportMidiFile, importMidiFile } from '../lib/stores/dawMidiFreeze';
   import { layout } from '../lib/stores/layout.svelte';
   import { presetsStore } from '../lib/stores/presets.svelte';
 
@@ -126,6 +127,12 @@
             <div class="menu-separator"></div>
             <button type="button" class="menu-item" role="menuitem" onclick={() => run(() => void daw.importAudioFile())}>
               <span>{daw.t('menu.importAudio')}</span>
+            </button>
+            <button type="button" class="menu-item" role="menuitem" onclick={() => run(() => void importMidiFile())}>
+              <span>{daw.t('menu.importMidi')}</span>
+            </button>
+            <button type="button" class="menu-item" role="menuitem" onclick={() => run(() => void exportMidiFile())}>
+              <span>{daw.t('menu.exportMidi')}</span>
             </button>
             <button
               type="button"

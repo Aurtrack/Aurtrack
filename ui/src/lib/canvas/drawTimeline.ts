@@ -10,7 +10,7 @@ import {
   type AutomationPointOverride,
   type AutomationPointRef,
 } from './drawAutomation';
-import { drawTimelineClip } from './drawTimelineClips';
+import { drawTimelineClip, type FadeEdge, type TimelineFadePreview } from './drawTimelineClips';
 
 export interface TimelineDragPreview {
   trackId: string;
@@ -39,7 +39,10 @@ export interface TimelineRenderParams {
   scrubbing: boolean;
   selectedTrackId: string | null;
   selectedClipId: string | null;
+  hoveredClipId?: string | null;
+  hoveredFade?: { clipId: string; edge: FadeEdge } | null;
   dragPreview: TimelineDragPreview | null;
+  fadePreview?: TimelineFadePreview | null;
   loopPreview: TimelineLoopPreview | null;
   hoveredPoint: AutomationPointRef | null;
   draggedPoint: AutomationPointRef | null;
@@ -50,7 +53,7 @@ export interface TimelineRenderParams {
   requestTile: (assetId: string, level: number, startBin: number, count: number) => WaveformTileDto | null;
 }
 
-const LANE_LABEL_H = 16;
+export const LANE_LABEL_H = 16;
 const MONO_FONT = '"Cascadia Mono", Consolas, "Microsoft YaHei", monospace';
 const SANS_FONT = '"Bahnschrift", "Segoe UI", "Microsoft YaHei", sans-serif';
 
@@ -58,7 +61,8 @@ const SANS_FONT = '"Bahnschrift", "Segoe UI", "Microsoft YaHei", sans-serif';
 export function drawTimelineCanvas(params: TimelineRenderParams): void {
   const {
     ctx, width, height, project, pxPerTick, scrollX, scrollY, rulerHeight, rows, laneById,
-    playheadTick, scrubbing, selectedTrackId, selectedClipId, dragPreview, loopPreview,
+    playheadTick, scrubbing, selectedTrackId, selectedClipId, hoveredClipId = null,
+    hoveredFade = null, dragPreview, fadePreview = null, loopPreview,
     hoveredPoint, draggedPoint, livePointOverride, hoveredLaneId, emptyText, autoEmptyText, requestTile,
   } = params;
 
@@ -84,7 +88,7 @@ export function drawTimelineCanvas(params: TimelineRenderParams): void {
   const trackById = new Map(project.tracks.map((track) => [track.id, track]));
 
   drawGridAndTrackRows(
-    ctx, width, height, visRows, laneById, selectedTrackId,
+    ctx, width, height, visRows, project.tracks, laneById, selectedTrackId,
     startTick, endTick, barTicks, beatTicks, pxPerTick, scrollX, scrollY, rulerHeight,
   );
 
@@ -131,10 +135,18 @@ export function drawTimelineCanvas(params: TimelineRenderParams): void {
         const start = activeDrag ? activeDrag.startTick : clip.start_tick;
         const duration = activeDrag ? activeDrag.durationTick : clip.duration_tick;
         if (start + duration < startTick || start > endTick) continue;
+        const activeFade = fadePreview && fadePreview.clipId === clip.id ? fadePreview : null;
+        const activeFadeEdge = activeFade
+          ? activeFade.edge
+          : hoveredFade && hoveredFade.clipId === clip.id ? hoveredFade.edge : null;
         drawTimelineClip({
           ctx, project, clip, startTick: start, durationTick: duration,
           laneTop: laneTop + LANE_LABEL_H, clipAreaHeight: Math.max(24, row.height - LANE_LABEL_H),
-          pxPerTick, scrollX, selected: clip.id === selectedClipId, requestTile,
+          pxPerTick, scrollX, selected: clip.id === selectedClipId,
+          frozen: track.frozen, hovered: clip.id === hoveredClipId, activeFadeEdge,
+          fadeInFrames: activeFade?.edge === 'fade-in' ? activeFade.frames : undefined,
+          fadeOutFrames: activeFade?.edge === 'fade-out' ? activeFade.frames : undefined,
+          requestTile,
         });
       }
     }
@@ -157,6 +169,7 @@ function drawGridAndTrackRows(
   width: number,
   height: number,
   visRows: readonly TimelineRowLayout[],
+  tracks: readonly TrackDto[],
   laneById: ReadonlyMap<string, AutomationLaneDto>,
   selectedTrackId: string | null,
   startTick: number,
@@ -178,6 +191,10 @@ function drawGridAndTrackRows(
       ctx.fillStyle = isSel ? '#e4eaf6' : row.trackIndex % 2 === 0 ? '#ffffff' : '#f7f7f4';
     }
     ctx.fillRect(0, top, width, row.height);
+    if (row.kind === 'track' && tracks[row.trackIndex]?.frozen) {
+      ctx.fillStyle = 'rgba(2, 132, 199, 0.04)';
+      ctx.fillRect(0, top, width, row.height);
+    }
 
     ctx.strokeStyle = '#b8c0cb';
     ctx.lineWidth = 1;
@@ -218,7 +235,7 @@ function drawInlineTrackHeader(
   ctx.lineTo(width, laneTop + LANE_LABEL_H - 0.5);
   ctx.stroke();
 
-  ctx.fillStyle = midi ? '#2f5fd0' : '#0f766e';
+  ctx.fillStyle = track.frozen ? '#0284c7' : midi ? '#2f5fd0' : '#0f766e';
   ctx.fillRect(0, laneTop, 3, LANE_LABEL_H);
 
   ctx.font = `700 8px ${MONO_FONT}`;
@@ -242,6 +259,17 @@ function drawInlineTrackHeader(
   if (track.mixer.solo) {
     ctx.fillStyle = '#d97706';
     ctx.fillText('S', statusX, laneTop + LANE_LABEL_H / 2 + 0.5);
+    statusX += 12;
+  }
+  if (track.frozen) {
+    const pillW = 38;
+    ctx.fillStyle = 'rgba(2, 132, 199, 0.14)';
+    ctx.fillRect(statusX, laneTop + 2, pillW, LANE_LABEL_H - 4);
+    ctx.strokeStyle = 'rgba(2, 132, 199, 0.55)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(statusX + 0.5, laneTop + 2.5, pillW - 1, LANE_LABEL_H - 5);
+    ctx.fillStyle = '#0369a1';
+    ctx.fillText('FROZEN', statusX + 4, laneTop + LANE_LABEL_H / 2 + 0.5);
   }
 }
 

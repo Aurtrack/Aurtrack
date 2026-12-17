@@ -36,6 +36,10 @@ function makeClip(id: string, start: number, duration: number): ClipDto {
     asset_id: null,
     source_offset_frames: null,
     gain: null,
+    fade_in_frames: null,
+    fade_out_frames: null,
+    fade_in_curve: null,
+    fade_out_curve: null,
   };
 }
 

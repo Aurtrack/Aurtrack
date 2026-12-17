@@ -2,15 +2,18 @@
   // [01] 时间线独立模块化面板：可变行高轨道与自动化子泳道、播放头擦洗、循环边界、片段编辑与波形瓦片。
 
   import type { AutomationPointOverride, AutomationPointRef } from '../lib/canvas/drawAutomation';
-  import { drawTimelineCanvas } from '../lib/canvas/drawTimeline';
+  import { LANE_LABEL_H, drawTimelineCanvas } from '../lib/canvas/drawTimeline';
+  import {
+    hitTestFadeHandle, type FadeEdge, type TimelineFadePreview,
+  } from '../lib/canvas/drawTimelineClips';
   import {
     beginAutomationPointDrag, commitAutomationPointDrag, handleAutomationContextMenu,
     handleAutomationDoubleClick, hitTestAutomationRow, stepAutomationPointDrag,
     type AutomationPointDrag, type AutomationViewportCtx,
   } from '../lib/canvas/timelineAutomationPointer';
   import {
-    commitBaseTimelineDrag, scrubTickFromX, startClipDrag, startLoopDrag, stepBaseTimelineDrag,
-    type BaseTimelineDrag,
+    commitBaseTimelineDrag, scrubTickFromX, startClipDrag, startFadeDrag, startLoopDrag,
+    stepBaseTimelineDrag, type BaseTimelineDrag,
   } from '../lib/canvas/timelineDrag';
   import {
     DEFAULT_AUTO_LANE_HEIGHT, DEFAULT_TRACK_ROW_HEIGHT, buildTimelineRows,
@@ -41,7 +44,10 @@
   let showExtraLanes = $state(true);
   let hoveredPoint = $state<AutomationPointRef | null>(null);
   let hoveredLaneId = $state<string | null>(null);
+  let hoveredClipId = $state<string | null>(null);
+  let hoveredFade = $state<{ clipId: string; edge: FadeEdge } | null>(null);
   let pendingAutoOverride = $state<AutomationPointOverride | null>(null);
+  let pendingFadeOverride = $state<TimelineFadePreview | null>(null);
 
   const project = $derived(daw.project);
   const gridTicks = $derived(PPQ / 2);
@@ -119,7 +125,9 @@
       rulerHeight: RULER_HEIGHT, rows: layout.rows, laneById: laneMap.laneById,
       playheadTick: telemetry.transportTick, scrubbing,
       selectedTrackId: daw.selectedTrackId, selectedClipId: daw.selectedClipId,
+      hoveredClipId, hoveredFade,
       dragPreview: dragState?.kind === 'clip' ? dragState.preview : null,
+      fadePreview: dragState?.kind === 'fade' ? dragState.preview : pendingFadeOverride,
       loopPreview: dragState?.kind === 'loop' ? dragState.preview : null,
       hoveredPoint, draggedPoint, livePointOverride, hoveredLaneId,
       emptyText: daw.t('timeline.empty'), autoEmptyText: daw.t('automation.empty'),
@@ -170,6 +178,8 @@
     if (!project || dragState) return;
     hoveredPoint = null;
     hoveredLaneId = null;
+    hoveredClipId = null;
+    hoveredFade = null;
     if (hitTestLoopEdge({
       pointerX: x, pointerY: y, rulerHeight: RULER_HEIGHT, loopEnabled: project.loop_enabled,
       loopStartTick: project.loop_start_tick, loopEndTick: project.loop_end_tick, pxPerTick, scrollX,
@@ -189,8 +199,24 @@
       pointerX: x, pointerY: y, rulerHeight: RULER_HEIGHT, playheadTick: telemetry.transportTick, pxPerTick, scrollX,
     })) { hoverCursor = 'col-resize'; return; }
     const track = row ? project.tracks[row.trackIndex] : undefined;
-    const hit = track ? hitTestClip(track.clips, x, pxPerTick, scrollX) : null;
-    hoverCursor = hit ? (hit.region === 'resize-right' ? 'ew-resize' : 'grab') : 'crosshair';
+    if (track && row) {
+      const clipLaneTop = RULER_HEIGHT + row.top - scrollY + LANE_LABEL_H;
+      const clipAreaH = Math.max(24, row.height - LANE_LABEL_H);
+      const fadeHit = track.frozen
+        ? null
+        : hitTestFadeHandle(track.clips, project, x, y, clipLaneTop, clipAreaH, pxPerTick, scrollX);
+      if (fadeHit) {
+        hoveredClipId = fadeHit.clip.id;
+        hoveredFade = { clipId: fadeHit.clip.id, edge: fadeHit.edge };
+        hoverCursor = 'ew-resize';
+        return;
+      }
+      const hit = hitTestClip(track.clips, x, pxPerTick, scrollX);
+      hoveredClipId = hit?.clip.id ?? null;
+      hoverCursor = hit ? (hit.region === 'resize-right' ? 'ew-resize' : 'grab') : 'crosshair';
+      return;
+    }
+    hoverCursor = 'crosshair';
   }
 
   function handlePointerDown(event: PointerEvent): void {
@@ -234,8 +260,20 @@
     }
 
     const track = row ? project.tracks[row.trackIndex] : undefined;
-    if (!track) return;
+    if (!track || !row) return;
     daw.selectTrack(track.id);
+    const clipLaneTop = RULER_HEIGHT + row.top - scrollY + LANE_LABEL_H;
+    const fadeDrag = startFadeDrag(
+      track, project, x, y, clipLaneTop, Math.max(24, row.height - LANE_LABEL_H), pxPerTick, scrollX,
+    );
+    if (fadeDrag) {
+      dragState = fadeDrag;
+      hoveredClipId = fadeDrag.clipId;
+      hoveredFade = { clipId: fadeDrag.clipId, edge: fadeDrag.edge };
+      hoverCursor = 'ew-resize';
+      canvasEl.setPointerCapture(event.pointerId);
+      return;
+    }
     const started = startClipDrag(track, x, pxPerTick, scrollX);
     if (!started) return;
     dragState = started.drag;
@@ -271,7 +309,14 @@
       updateHoverCursor(x, y);
       return;
     }
+    if (active.kind === 'fade' && active.preview.frames !== active.origFrames) {
+      pendingFadeOverride = active.preview;
+      try { await commitBaseTimelineDrag(active, x, event.altKey, pxPerTick, scrollX); } finally { pendingFadeOverride = null; }
+      updateHoverCursor(x, y);
+      return;
+    }
     await commitBaseTimelineDrag(active, x, event.altKey, pxPerTick, scrollX);
+    updateHoverCursor(x, y);
   }
 
   function handleDoubleClick(event: MouseEvent): void {
@@ -306,6 +351,8 @@
     if (dragState) return;
     hoveredPoint = null;
     hoveredLaneId = null;
+    hoveredClipId = null;
+    hoveredFade = null;
     hoverCursor = 'crosshair';
   }
 

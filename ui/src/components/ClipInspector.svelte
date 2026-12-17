@@ -1,11 +1,23 @@
 <script lang="ts">
   // [03] 片段检查器面板：查看与新建当前轨道的 MIDI/音频片段，用 Blender 风格 NumberField 编辑起止、素材偏移与增益。
 
+  import type { I18nKey } from '../lib/i18n';
   import { midiToNoteName } from '../lib/math/pianoRollMath';
   import { formatBarBeatTick, ticksPerBar, ticksPerBeat } from '../lib/math/timelineMath';
   import { daw } from '../lib/stores/daw.svelte';
   import { isAudioTrack, isMidiClip } from '../lib/stores/dawHelpers';
+  import {
+    FADE_CURVES, msToProjectFrames, normalizeFadeCurve, projectFramesToMs, updateClipFades,
+    type FadeCurveName,
+  } from '../lib/stores/dawMidiFreeze';
   import NumberField from './NumberField.svelte';
+
+  const FADE_CURVE_KEYS: Record<FadeCurveName, I18nKey> = {
+    linear: 'clips.fade.linear',
+    equal_power: 'clips.fade.equalPower',
+    exponential: 'clips.fade.exponential',
+    logarithmic: 'clips.fade.logarithmic',
+  };
 
   const project = $derived(daw.project);
   const track = $derived(daw.selectedTrack);
@@ -17,6 +29,7 @@
   const barTicks = $derived(
     project ? ticksPerBar(project.time_sig_num, project.time_sig_den) : 3840,
   );
+  const sampleRate = $derived(project?.sample_rate ?? 48_000);
 
   let clipNameDraft = $state('');
 
@@ -167,6 +180,50 @@
               </div>
             {/if}
           </div>
+
+          {#if !isMidiClip(clip)}
+            {#key clip.id}
+              <div class="fade-section">
+                <div class="grid-2">
+                  <div class="field">
+                    <span class="field-label">{daw.t('clips.fadeIn')}</span>
+                    <NumberField
+                      value={projectFramesToMs(clip.fade_in_frames ?? 0, sampleRate)}
+                      min={0} step={10} precision={1} suffix=" ms" disabled={track.frozen}
+                      onchange={(ms) => void updateClipFades(clip.id, { fade_in_frames: msToProjectFrames(ms, sampleRate) }, track.id)}
+                    />
+                  </div>
+                  <label class="field">
+                    <span class="field-label">{daw.t('clips.fadeCurve')}</span>
+                    <select
+                      class="curve-select" value={normalizeFadeCurve(clip.fade_in_curve)} disabled={track.frozen}
+                      onchange={(e) => void updateClipFades(clip.id, { fade_in_curve: normalizeFadeCurve(e.currentTarget.value) }, track.id)}
+                    >
+                      {#each FADE_CURVES as curve}<option value={curve}>{daw.t(FADE_CURVE_KEYS[curve])}</option>{/each}
+                    </select>
+                  </label>
+                  <div class="field">
+                    <span class="field-label">{daw.t('clips.fadeOut')}</span>
+                    <NumberField
+                      value={projectFramesToMs(clip.fade_out_frames ?? 0, sampleRate)}
+                      min={0} step={10} precision={1} suffix=" ms" disabled={track.frozen}
+                      onchange={(ms) => void updateClipFades(clip.id, { fade_out_frames: msToProjectFrames(ms, sampleRate) }, track.id)}
+                    />
+                  </div>
+                  <label class="field">
+                    <span class="field-label">{daw.t('clips.fadeCurve')}</span>
+                    <select
+                      class="curve-select" value={normalizeFadeCurve(clip.fade_out_curve)} disabled={track.frozen}
+                      onchange={(e) => void updateClipFades(clip.id, { fade_out_curve: normalizeFadeCurve(e.currentTarget.value) }, track.id)}
+                    >
+                      {#each FADE_CURVES as curve}<option value={curve}>{daw.t(FADE_CURVE_KEYS[curve])}</option>{/each}
+                    </select>
+                  </label>
+                </div>
+                {#if track.frozen}<div class="frozen-hint">{daw.t('clips.fade.frozenHint')}</div>{/if}
+              </div>
+            {/key}
+          {/if}
 
           {#if isMidiClip(clip)}
             <div class="notes-summary">
@@ -333,6 +390,33 @@
     font-family: var(--font-mono);
     font-size: 9px;
     color: var(--muted);
+  }
+
+  .fade-section {
+    padding-top: 8px;
+    border-top: 1px dashed var(--line);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .curve-select {
+    height: 24px;
+    padding: 0 5px;
+    font-size: 10px;
+    font-family: var(--font-mono);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    background: var(--surface);
+    color: var(--ink);
+  }
+  .curve-select:disabled { opacity: 0.45; cursor: not-allowed; }
+  .frozen-hint {
+    padding: 3px 6px;
+    font-size: 9px;
+    color: #0369a1;
+    background: rgba(2, 132, 199, 0.08);
+    border: 1px solid rgba(2, 132, 199, 0.35);
   }
 
   .notes-summary {

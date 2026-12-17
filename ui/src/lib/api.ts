@@ -324,6 +324,11 @@ export const dawApi = {
     return unwrapResult(await commands.pickAudioFile());
   },
 
+  async pickMidiFile(saveMode: boolean, defaultName?: string | null): Promise<string | null> {
+    if (!isTauriRuntime()) return null;
+    return unwrapResult(await commands.pickMidiFile(saveMode, defaultName ?? null));
+  },
+
   async pickSaveWavPath(): Promise<string | null> {
     if (!isTauriRuntime()) return null;
     return unwrapResult(await commands.pickSaveWavPath());

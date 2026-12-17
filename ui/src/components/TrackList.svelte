@@ -4,11 +4,13 @@
   import type { TrackDto } from '../lib/bindings';
   import { daw } from '../lib/stores/daw.svelte';
   import { isMidiTrack } from '../lib/stores/dawHelpers';
+  import { toggleTrackFreeze } from '../lib/stores/dawMidiFreeze';
   import { recording } from '../lib/stores/recording.svelte';
   import { meterPercent, telemetry } from '../lib/stores/telemetry.svelte';
 
   let editingTrackId = $state<string | null>(null);
   let nameDraft = $state('');
+  let freezingTrackId = $state<string | null>(null);
 
   const tracks = $derived(daw.project?.tracks ?? []);
 
@@ -27,6 +29,16 @@
 
   function meterWidth(level: number): string {
     return `${meterPercent(level).toFixed(1)}%`;
+  }
+
+  async function handleToggleFreeze(track: TrackDto): Promise<void> {
+    if (freezingTrackId !== null) return;
+    freezingTrackId = track.id;
+    try {
+      await toggleTrackFreeze(track.id, track.frozen);
+    } finally {
+      if (freezingTrackId === track.id) freezingTrackId = null;
+    }
   }
 </script>
 
@@ -65,6 +77,7 @@
         class="track-card"
         class:selected
         class:armed
+        class:frozen={track.frozen}
         class:midi-accent={midi}
         class:audio-accent={!midi}
         role="button"
@@ -78,6 +91,9 @@
           <span class="badge" class:midi class:audio={!midi}>
             {midi ? daw.t('tracks.kind.midi') : daw.t('tracks.kind.audio')}
           </span>
+          {#if track.frozen}
+            <span class="badge frozen-badge">{daw.t('tracks.frozenBadge')}</span>
+          {/if}
 
           {#if editingTrackId === track.id}
             <input
@@ -152,6 +168,7 @@
               class="ms-btn"
               class:is-arm={armed}
               aria-pressed={armed}
+              disabled={track.frozen}
               title={armed ? daw.t('tracks.disarm') : daw.t('tracks.arm')}
               onclick={(e) => {
                 e.stopPropagation();
@@ -159,6 +176,20 @@
               }}
             >
               R
+            </button>
+            <button
+              type="button"
+              class="ms-btn"
+              class:is-frozen={track.frozen}
+              aria-pressed={track.frozen}
+              disabled={freezingTrackId === track.id}
+              title={track.frozen ? daw.t('tracks.unfreeze') : daw.t('tracks.freeze')}
+              onclick={(e) => {
+                e.stopPropagation();
+                void handleToggleFreeze(track);
+              }}
+            >
+              F
             </button>
             <span class="meta mono">
               {daw.t('tracks.clipsCount', { count: track.clips.length })} ·
@@ -271,6 +302,22 @@
     border-left-color: #dc2626;
   }
 
+  .track-card.frozen {
+    border-left-color: #0284c7;
+    background: rgba(2, 132, 199, 0.04);
+  }
+
+  .track-card.frozen.selected {
+    border-left-color: #0284c7;
+    background: rgba(2, 132, 199, 0.1);
+  }
+
+  .frozen-badge {
+    background: rgba(2, 132, 199, 0.12);
+    border-color: #0284c7;
+    color: #0369a1;
+  }
+
   .top-row,
   .bottom-row {
     display: flex;
@@ -358,6 +405,23 @@
     background: #b91c1c;
     border-color: #991b1b;
     color: #ffffff;
+  }
+
+  .ms-btn.is-frozen {
+    background: #0284c7;
+    border-color: #0284c7;
+    color: #ffffff;
+  }
+
+  .ms-btn.is-frozen:hover:not(:disabled) {
+    background: #0369a1;
+    border-color: #0369a1;
+    color: #ffffff;
+  }
+
+  .ms-btn:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
   }
 
   .arm-input-hairline {
