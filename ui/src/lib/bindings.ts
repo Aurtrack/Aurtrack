@@ -62,6 +62,8 @@ export const commands = {
 	pickProjectFolder: (saveMode: boolean, options?: InvokeOptions) => typedError<string | null, string>(__TAURI_INVOKE("pick_project_folder", { saveMode }, options)),
 	/**  选择待导入工程的立体声或单声道音频素材文件。 */
 	pickAudioFile: (options?: InvokeOptions) => typedError<string | null, string>(__TAURI_INVOKE("pick_audio_file", undefined, options)),
+	/**  选择标准 MIDI 文件（`.mid` / `.midi`）的导出保存路径或导入源路径。 */
+	pickMidiFile: (saveMode: boolean, defaultName: string | null, options?: InvokeOptions) => typedError<string | null, string>(__TAURI_INVOKE("pick_midi_file", { saveMode, defaultName }, options)),
 	/**  选择离线渲染立体声 WAV 的导出保存路径。 */
 	pickSaveWavPath: (options?: InvokeOptions) => typedError<string | null, string>(__TAURI_INVOKE("pick_save_wav_path", undefined, options)),
 	/**  选择单文件工程归档（`.aurtrack` / `.zip`）的导出保存路径或导入源路径。 */
@@ -163,6 +165,10 @@ export type ClipDto = {
 	asset_id: string | null,
 	source_offset_frames: number | null,
 	gain: number | null,
+	fade_in_frames: number | null,
+	fade_out_frames: number | null,
+	fade_in_curve: string | null,
+	fade_out_curve: string | null,
 };
 
 /**  桌面前端初始化与增量重同步引导快照。 */
@@ -460,6 +466,8 @@ export type TrackDto = {
 	sends: BusSendDto[],
 	devices: DeviceSlotDto[],
 	clips: ClipDto[],
+	frozen: boolean,
+	freeze_frames: number | null,
 };
 
 /**  走带状态或播放头位置变更事件。 */

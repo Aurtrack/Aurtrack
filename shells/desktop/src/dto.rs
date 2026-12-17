@@ -77,6 +77,10 @@ pub struct ClipDto {
     pub asset_id: Option<String>,
     pub source_offset_frames: Option<f64>,
     pub gain: Option<f32>,
+    pub fade_in_frames: Option<f64>,
+    pub fade_out_frames: Option<f64>,
+    pub fade_in_curve: Option<String>,
+    pub fade_out_curve: Option<String>,
 }
 
 /// 音轨快照。
@@ -93,6 +97,8 @@ pub struct TrackDto {
     pub sends: Vec<BusSendDto>,
     pub devices: Vec<DeviceSlotDto>,
     pub clips: Vec<ClipDto>,
+    pub frozen: bool,
+    pub freeze_frames: Option<f64>,
 }
 
 /// 自定义辅助/子混音总线快照。

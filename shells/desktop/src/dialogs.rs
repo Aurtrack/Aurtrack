@@ -95,7 +95,42 @@ pub async fn pick_preset_path(
     .await
 }
 
+/// 选择标准 MIDI 文件（`.mid` / `.midi`）的导出保存路径或导入源路径。
+#[tauri::command]
+#[specta::specta]
+pub async fn pick_midi_file(
+    save_mode: bool,
+    default_name: Option<String>,
+) -> Result<Option<String>, String> {
+    run_dialog(move || {
+        let dialog = rfd::FileDialog::new()
+            .set_title(if save_mode {
+                "导出标准 MIDI 文件"
+            } else {
+                "导入标准 MIDI 文件"
+            })
+            .add_filter("标准 MIDI 文件", &["mid", "midi"]);
+        if save_mode {
+            let file_name =
+                sanitize_file_name(default_name.as_deref(), "aurtrack", &["mid", "midi"], "mid");
+            dialog.set_file_name(file_name).save_file()
+        } else {
+            dialog.pick_file()
+        }
+    })
+    .await
+}
+
 pub(crate) fn sanitize_preset_file_name(raw: Option<&str>) -> String {
+    sanitize_file_name(raw, "preset", &["aurpreset"], "aurpreset")
+}
+
+fn sanitize_file_name(
+    raw: Option<&str>,
+    fallback_stem: &str,
+    allowed_exts: &[&str],
+    default_ext: &str,
+) -> String {
     let cleaned: String = raw
         .unwrap_or_default()
         .trim()
@@ -110,15 +145,16 @@ pub(crate) fn sanitize_preset_file_name(raw: Option<&str>) -> String {
         .collect();
     let trimmed = cleaned.trim_matches(|ch: char| ch.is_whitespace() || ch == '.');
     if trimmed.is_empty() {
-        return "preset.aurpreset".to_owned();
+        return format!("{fallback_stem}.{default_ext}");
     }
     let has_ext = std::path::Path::new(trimmed)
         .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("aurpreset"));
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| allowed_exts.iter().any(|ok| ext.eq_ignore_ascii_case(ok)));
     if has_ext {
         trimmed.to_owned()
     } else {
-        format!("{trimmed}.aurpreset")
+        format!("{trimmed}.{default_ext}")
     }
 }
 

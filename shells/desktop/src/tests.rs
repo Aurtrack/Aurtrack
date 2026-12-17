@@ -31,6 +31,15 @@ fn normalize_newlines(input: &str) -> String {
     input.replace("\r\n", "\n")
 }
 
+fn assert_contains_all(content: &str, items: &[&str], label: &str) {
+    for item in items {
+        assert!(
+            content.contains(item),
+            "生成的 TypeScript 绑定缺少{label}：{item}"
+        );
+    }
+}
+
 #[test]
 fn headless_startup_seeds_playable_piano_starter_project() {
     let state = match DesktopState::new_headless() {
@@ -52,6 +61,8 @@ fn headless_startup_seeds_playable_piano_starter_project() {
     let track = &bootstrap.project.tracks[0];
     assert_eq!(track.name, "钢琴");
     assert_eq!(track.kind, "midi");
+    assert!(!track.frozen);
+    assert!(track.freeze_frames.is_none());
     assert!(track.output_bus_id.is_none());
     assert_eq!(track.devices.len(), 1);
 
@@ -160,6 +171,8 @@ fn execute_command_roundtrip_updates_snapshot_and_history() {
     assert_eq!(after.project.tracks[0].clips.len(), 1);
     assert_eq!(after.project.tracks[0].clips[0].notes.len(), 1);
     assert_eq!(after.project.tracks[0].clips[0].notes[0].pitch, 60);
+    assert!(after.project.tracks[0].clips[0].fade_in_frames.is_none());
+    assert!(after.project.tracks[0].clips[0].fade_out_curve.is_none());
 
     // 撤销后音符应消失，重做后应准确恢复。
     let undo_raw = match state.execute_command_json("history.undo".to_owned(), "{}", None, None) {
@@ -282,94 +295,87 @@ fn specta_bindings_export_is_valid_typescript() {
     };
     let _ = std::fs::remove_file(&out_path);
 
-    let required_commands = [
-        "getBootstrap",
-        "executeCommand",
-        "previewTrackMixer",
-        "previewBusMixer",
-        "previewMasterMixer",
-        "previewDeviceParam",
-        "auditionNote",
-        "getDeviceParameters",
-        "getWaveformTile",
-        "getNodeCatalog",
-        "getGroupGraph",
-        "loadUiLayout",
-        "saveUiLayout",
-        "listUserPresets",
-        "getPresetDirectory",
-        "listAudioDevices",
-        "selectAudioDevice",
-        "listAudioInputDevices",
-        "selectAudioInputDevice",
-        "listMidiInputs",
-        "selectMidiInput",
-        "setArmedTrack",
-        "getRecordingStatus",
-        "scanPlugins",
-        "openPluginGui",
-        "closePluginGui",
-        "pickProjectFolder",
-        "pickAudioFile",
-        "pickSaveWavPath",
-        "pickArchivePath",
-        "pickPresetPath",
-        "pickPluginFolder",
-    ];
-    for cmd_name in required_commands {
-        assert!(
-            content.contains(cmd_name),
-            "生成的 TypeScript 绑定缺少命令：{cmd_name}"
-        );
-    }
-
-    let required_events = [
-        "projectChangedEvent",
-        "transportChangedEvent",
-        "telemetryEvent",
-    ];
-    for event_name in required_events {
-        assert!(
-            content.contains(event_name),
-            "生成的 TypeScript 绑定缺少事件：{event_name}"
-        );
-    }
-
-    let required_types = [
-        "DesktopBootstrapDto",
-        "ProjectSnapshotDto",
-        "AutomationTargetDto",
-        "AutomationPointDto",
-        "AutomationLaneDto",
-        "TrackDto",
-        "ClipDto",
-        "NoteDto",
-        "DeviceSlotDto",
-        "DeviceParamDto",
-        "WaveformTileDto",
-        "AudioDeviceDto",
-        "InputDeviceDto",
-        "MidiInputPortDto",
-        "RecordingStatusDto",
-        "PluginSummaryDto",
-        "PluginScanResultDto",
-        "PortSpecDto",
-        "NodeTypeInfoDto",
-        "GroupSocketDto",
-        "RepeatCarrySlotDto",
-        "RepeatZoneSpecDto",
-        "NodeParamEntryDto",
-        "GraphNodeDto",
-        "GraphConnectionDto",
-        "NodeGroupDetailDto",
-        "UserPresetDto",
-    ];
-    for dto_name in required_types {
-        assert!(
-            content.contains(dto_name),
-            "生成的 TypeScript 绑定缺少 DTO 类型：{dto_name}"
-        );
-    }
+    assert_contains_all(
+        &content,
+        &[
+            "getBootstrap",
+            "executeCommand",
+            "previewTrackMixer",
+            "previewBusMixer",
+            "previewMasterMixer",
+            "previewDeviceParam",
+            "auditionNote",
+            "getDeviceParameters",
+            "getWaveformTile",
+            "getNodeCatalog",
+            "getGroupGraph",
+            "loadUiLayout",
+            "saveUiLayout",
+            "listUserPresets",
+            "getPresetDirectory",
+            "listAudioDevices",
+            "selectAudioDevice",
+            "listAudioInputDevices",
+            "selectAudioInputDevice",
+            "listMidiInputs",
+            "selectMidiInput",
+            "setArmedTrack",
+            "getRecordingStatus",
+            "scanPlugins",
+            "openPluginGui",
+            "closePluginGui",
+            "pickProjectFolder",
+            "pickAudioFile",
+            "pickMidiFile",
+            "pickSaveWavPath",
+            "pickArchivePath",
+            "pickPresetPath",
+            "pickPluginFolder",
+        ],
+        "命令",
+    );
+    assert_contains_all(
+        &content,
+        &[
+            "projectChangedEvent",
+            "transportChangedEvent",
+            "telemetryEvent",
+        ],
+        "事件",
+    );
+    assert_contains_all(
+        &content,
+        &[
+            "DesktopBootstrapDto",
+            "ProjectSnapshotDto",
+            "AutomationTargetDto",
+            "AutomationPointDto",
+            "AutomationLaneDto",
+            "TrackDto",
+            "ClipDto",
+            "NoteDto",
+            "DeviceSlotDto",
+            "DeviceParamDto",
+            "WaveformTileDto",
+            "AudioDeviceDto",
+            "InputDeviceDto",
+            "MidiInputPortDto",
+            "RecordingStatusDto",
+            "PluginSummaryDto",
+            "PluginScanResultDto",
+            "PortSpecDto",
+            "NodeTypeInfoDto",
+            "GroupSocketDto",
+            "RepeatCarrySlotDto",
+            "RepeatZoneSpecDto",
+            "NodeParamEntryDto",
+            "GraphNodeDto",
+            "GraphConnectionDto",
+            "NodeGroupDetailDto",
+            "UserPresetDto",
+        ],
+        "DTO 类型",
+    );
 
     // 所有 DTO 均避开了 i64/u64/usize 并禁用 serde 双相位拆分，确保前端类型干净无冗余。
     assert!(
@@ -380,21 +386,22 @@ fn specta_bindings_export_is_valid_typescript() {
         !content.contains("_Serialize"),
         "生成的 TypeScript 绑定不应拆分为 _Serialize/_Deserialize 双相位类型"
     );
-    assert!(
-        content.contains("master_peak: [number, number]"),
-        "浮点遥测峰值应映射为纯 number 元组"
-    );
-    assert!(
-        content.contains("export type Result<T, E>"),
-        "生成的 TypeScript 绑定应导出 Result<T, E> 判别联合类型"
-    );
-    assert!(
-        content.contains("typedError<DesktopBootstrapDto, string>"),
-        "命令应以 Result 错误处理模式包装返回"
-    );
-    assert!(
-        content.contains("has_gui: boolean") && content.contains("gui_open: boolean"),
-        "生成的 TypeScript 绑定应包含 has_gui 与 gui_open 布尔字段"
+    assert_contains_all(
+        &content,
+        &[
+            "master_peak: [number, number]",
+            "export type Result<T, E>",
+            "typedError<DesktopBootstrapDto, string>",
+            "has_gui: boolean",
+            "gui_open: boolean",
+            "fade_in_frames: number | null",
+            "fade_out_frames: number | null",
+            "fade_in_curve: string | null",
+            "fade_out_curve: string | null",
+            "frozen: boolean",
+            "freeze_frames: number | null",
+        ],
+        "契约字段",
     );
 }
 
@@ -440,6 +447,9 @@ fn ui_bindings_file_is_in_sync() {
         );
         for symbol in [
             "pickPresetPath",
+            "pickMidiFile",
+            "fade_in_frames",
+            "frozen",
             "listUserPresets",
             "getPresetDirectory",
             "UserPresetDto",
@@ -456,4 +466,41 @@ fn ui_bindings_file_is_in_sync() {
     } else {
         assert_ne!(expected.trim(), "");
     }
+}
+
+#[test]
+fn snapshot_maps_audio_fades_and_track_freeze() {
+    use aurtrack_core::{AssetId, ClipId, Tick};
+    use aurtrack_doc::{Clip, FadeCurve, Project, Track, TrackFreezeState, TrackKind};
+
+    let asset = AssetId::generate();
+    let mut track = Track::new(TrackId::generate(), "冻结轨", TrackKind::Audio);
+    track.clips.push(
+        Clip::new_audio(
+            ClipId::generate(),
+            "声部",
+            Tick(0),
+            Tick(3840),
+            asset.clone(),
+        )
+        .with_fades(1200, 2400, FadeCurve::EqualPower, FadeCurve::Logarithmic),
+    );
+    track.freeze = Some(TrackFreezeState::new(
+        asset,
+        192_000,
+        SampleRate::DEFAULT,
+        96_000,
+    ));
+    let mut project = Project::new("淡变与冻结");
+    project.tracks.push(track);
+
+    let dto = crate::snapshot::project_to_dto(&project, "proj-1");
+    let t = &dto.tracks[0];
+    assert!(t.frozen);
+    assert_eq!(t.freeze_frames, Some(192_000.0));
+    let c = &t.clips[0];
+    assert_eq!(c.fade_in_frames, Some(1200.0));
+    assert_eq!(c.fade_out_frames, Some(2400.0));
+    assert_eq!(c.fade_in_curve.as_deref(), Some("equal_power"));
+    assert_eq!(c.fade_out_curve.as_deref(), Some("logarithmic"));
 }

@@ -250,6 +250,8 @@ fn track_to_dto(
             .map(|slot| device_slot_to_dto(slot, project, gui_state))
             .collect(),
         clips: track.clips.iter().map(clip_to_dto).collect(),
+        frozen: track.is_frozen(),
+        freeze_frames: track.freeze.as_ref().map(|freeze| freeze.frames as f64),
     }
 }
 
@@ -355,45 +357,44 @@ fn device_slot_to_dto(
 }
 
 fn clip_to_dto(clip: &Clip) -> ClipDto {
+    let mut dto = ClipDto {
+        id: clip.id.as_str().to_owned(),
+        name: clip.name.clone(),
+        kind: "midi".to_owned(),
+        start_tick: clip.start.as_i64() as f64,
+        duration_tick: clip.duration.as_i64() as f64,
+        notes: Vec::new(),
+        asset_id: None,
+        source_offset_frames: None,
+        gain: None,
+        fade_in_frames: None,
+        fade_out_frames: None,
+        fade_in_curve: None,
+        fade_out_curve: None,
+    };
     match &clip.content {
-        ClipContent::Midi { notes } => ClipDto {
-            id: clip.id.as_str().to_owned(),
-            name: clip.name.clone(),
-            kind: "midi".to_owned(),
-            start_tick: clip.start.as_i64() as f64,
-            duration_tick: clip.duration.as_i64() as f64,
-            notes: notes.iter().map(note_to_dto).collect(),
-            asset_id: None,
-            source_offset_frames: None,
-            gain: None,
-        },
+        ClipContent::Midi { notes } => dto.notes = notes.iter().map(note_to_dto).collect(),
         ClipContent::Audio {
             asset_id,
             source_offset_frames,
             gain,
-        } => ClipDto {
-            id: clip.id.as_str().to_owned(),
-            name: clip.name.clone(),
-            kind: "audio".to_owned(),
-            start_tick: clip.start.as_i64() as f64,
-            duration_tick: clip.duration.as_i64() as f64,
-            notes: Vec::new(),
-            asset_id: Some(asset_id.as_str().to_owned()),
-            source_offset_frames: Some(*source_offset_frames as f64),
-            gain: Some(gain.linear()),
+            fade_in_frames,
+            fade_out_frames,
+            fade_in_curve,
+            fade_out_curve,
+        } => {
+            "audio".clone_into(&mut dto.kind);
+            dto.asset_id = Some(asset_id.as_str().to_owned());
+            dto.source_offset_frames = Some(*source_offset_frames as f64);
+            dto.gain = Some(gain.linear());
+            dto.fade_in_frames = Some(*fade_in_frames as f64);
+            dto.fade_out_frames = Some(*fade_out_frames as f64);
+            dto.fade_in_curve = Some(fade_in_curve.as_str().to_owned());
+            dto.fade_out_curve = Some(fade_out_curve.as_str().to_owned());
         },
-        _ => ClipDto {
-            id: clip.id.as_str().to_owned(),
-            name: clip.name.clone(),
-            kind: "midi".to_owned(),
-            start_tick: clip.start.as_i64() as f64,
-            duration_tick: clip.duration.as_i64() as f64,
-            notes: Vec::new(),
-            asset_id: None,
-            source_offset_frames: None,
-            gain: None,
-        },
+        _ => {},
     }
+    dto
 }
 
 fn note_to_dto(note: &Note) -> NoteDto {
