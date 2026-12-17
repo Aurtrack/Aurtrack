@@ -71,6 +71,19 @@ impl EvalBuffers {
     ) -> (&[f32; DEFAULT_BLOCK_SIZE], &[f32; DEFAULT_BLOCK_SIZE]) {
         (&self.slots[offset], &self.slots[offset + 1])
     }
+
+    #[inline]
+    pub(crate) fn value_count(&self) -> usize {
+        self.is_scalar.len()
+    }
+
+    #[inline]
+    pub(crate) fn raw_mut_ptrs(&mut self) -> (*mut f32, *mut u8) {
+        (
+            self.slots.as_mut_ptr().cast::<f32>(),
+            self.is_scalar.as_mut_ptr().cast::<u8>(),
+        )
+    }
 }
 
 /// 单个可平滑参数的运行态。
@@ -181,6 +194,16 @@ impl ParamBlockBuffers {
     pub(crate) fn curve(&self, param_id: u32) -> (&[f32; DEFAULT_BLOCK_SIZE], bool) {
         let idx = param_id as usize;
         (&self.curves[idx], self.is_scalar[idx])
+    }
+
+    #[inline]
+    pub(crate) fn curves_ptr(&self) -> *const f32 {
+        self.curves.as_ptr().cast::<f32>()
+    }
+
+    #[inline]
+    pub(crate) fn is_scalar_ptr(&self) -> *const u8 {
+        self.is_scalar.as_ptr().cast::<u8>()
     }
 }
 

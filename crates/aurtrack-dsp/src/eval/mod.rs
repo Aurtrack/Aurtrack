@@ -43,7 +43,7 @@ pub(in crate::eval) fn mono_in<'a>(
     id: ValId,
 ) -> MonoIn<'a> {
     MonoIn {
-        buf: &before[compiled.val_offset(id)],
+        buf: &before[compiled.val_offset_index(id)],
         scalar: flags[id.index()],
     }
 }
@@ -55,7 +55,7 @@ pub(in crate::eval) fn stereo_in<'a>(
     flags: &[bool],
     id: ValId,
 ) -> StereoIn<'a> {
-    let off = compiled.val_offset(id);
+    let off = compiled.val_offset_index(id);
     StereoIn {
         left: &before[off],
         right: &before[off + 1],
@@ -76,19 +76,32 @@ pub(crate) fn evaluate_subblock(
     let any_smoothing = ctx.params.any_smoothing();
 
     for instr in &compiled.instructions {
-        let run_scalar = match instr.rate {
-            EvalRate::Scalar => true,
-            EvalRate::ParamScalar => !any_smoothing,
-            EvalRate::Audio => false,
-        };
-        let is_scalar_out =
-            eval_instruction(compiled, instr, ctx, frames, run_scalar, state, buffers);
-        buffers.mark_scalar(instr.result, is_scalar_out);
+        eval_single_instr(instr, compiled, ctx, state, buffers, frames, any_smoothing);
     }
 
-    let out_offset = compiled.val_offset(compiled.output);
+    let out_offset = compiled.val_offset_index(compiled.output);
     let out_scalar = buffers.is_scalar(compiled.output);
     (out_offset, out_scalar)
+}
+
+/// 按与解释器完全一致的速率判定与语义执行单条 SSA 指令，并写回目标标量复用标志。
+#[inline]
+pub(crate) fn eval_single_instr(
+    instr: &IrInstr,
+    compiled: &CompiledGraph,
+    ctx: &EvalContext<'_>,
+    state: &mut InstanceState,
+    buffers: &mut EvalBuffers,
+    frames: usize,
+    any_smoothing: bool,
+) {
+    let run_scalar = match instr.rate {
+        EvalRate::Scalar => true,
+        EvalRate::ParamScalar => !any_smoothing,
+        EvalRate::Audio => false,
+    };
+    let is_scalar_out = eval_instruction(compiled, instr, ctx, frames, run_scalar, state, buffers);
+    buffers.mark_scalar(instr.result, is_scalar_out);
 }
 
 fn eval_instruction(
@@ -100,7 +113,7 @@ fn eval_instruction(
     state: &mut InstanceState,
     buffers: &mut EvalBuffers,
 ) -> bool {
-    let dst_offset = compiled.val_offset(instr.result);
+    let dst_offset = compiled.val_offset_index(instr.result);
     let (before, after, flags) = buffers.split_eval_view(dst_offset);
     let mut slices = EvalSlices {
         before,

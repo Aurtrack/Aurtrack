@@ -1,5 +1,6 @@
 use std::borrow::Borrow;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use aurtrack_core::{
     BlockProcessor, CoreError, DEFAULT_BLOCK_SIZE, EventBuffer, Frame, GroupId, Latency, NoteEvent,
@@ -10,6 +11,7 @@ use aurtrack_graph::{NodeGraph, NodeGroup};
 use crate::compiler::{compile_graph_ir, compile_group_ir};
 use crate::eval::{EvalContext, VoiceContext, evaluate_subblock};
 use crate::ir::{CompileOptions, CompiledGraph};
+use crate::jit_abi::{SubblockBackend, invoke_backend};
 use crate::math::sanitize_f32;
 use crate::state::{
     EvalBuffers, InstanceState, MAX_POLYPHONY, MIN_POLYPHONY, ParamBlockBuffers, VoiceAllocator,
@@ -27,7 +29,8 @@ enum RuntimeState {
 /// Aurtrack v1 统一的透明节点图立体声块处理器（同时支持复音乐器与立体声效果器）。
 #[derive(Debug)]
 pub struct CompiledGroupProcessor {
-    compiled: CompiledGraph,
+    compiled: Arc<CompiledGraph>,
+    backend: Option<Arc<dyn SubblockBackend>>,
     runtime: RuntimeState,
     buffers: EvalBuffers,
     params: ParamBlockBuffers,
@@ -108,7 +111,8 @@ impl CompiledGroupProcessor {
         let params = ParamBlockBuffers::new(&compiled.parameters, sample_rate);
 
         Ok(Self {
-            compiled,
+            compiled: Arc::new(compiled),
+            backend: None,
             runtime,
             buffers,
             params,
@@ -191,12 +195,25 @@ impl CompiledGroupProcessor {
         }
     }
 
-    pub const fn is_instrument(&self) -> bool {
+    /// 挂载或清除自定义子块求值后端；传入 `None` 时回退为内置安全解释器。
+    #[must_use]
+    pub fn with_backend(mut self, backend: Option<Arc<dyn SubblockBackend>>) -> Self {
+        self.backend = backend;
+        self
+    }
+
+    pub fn is_instrument(&self) -> bool {
         self.compiled.is_instrument
     }
 
-    pub const fn compiled(&self) -> &CompiledGraph {
+    /// 返回共享只读的已编译 SSA 图句柄（便于外部 JIT 后端零深拷贝引用）。
+    pub const fn compiled(&self) -> &Arc<CompiledGraph> {
         &self.compiled
+    }
+
+    /// 查询当前处理器是否已挂载自定义子块求值后端。
+    pub const fn has_custom_backend(&self) -> bool {
+        self.backend.is_some()
     }
 
     fn apply_events_at(&mut self, offset: usize, events: &EventBuffer) {
@@ -260,8 +277,11 @@ impl CompiledGroupProcessor {
                     params: &self.params,
                     voice: None,
                 };
-                let (out_off, out_scalar) =
-                    evaluate_subblock(&self.compiled, &eval_ctx, instance, &mut self.buffers);
+                let (out_off, out_scalar) = if let Some(b) = self.backend.as_deref() {
+                    invoke_backend(b, &self.compiled, &eval_ctx, instance, &mut self.buffers)
+                } else {
+                    evaluate_subblock(&self.compiled, &eval_ctx, instance, &mut self.buffers)
+                };
                 let (src_l, src_r) = self.buffers.stereo_slot(out_off);
                 let mask = if out_scalar { 0 } else { usize::MAX };
                 for i in 0..frames {
@@ -294,12 +314,12 @@ impl CompiledGroupProcessor {
                             note_index: voice.pitch.as_u8(),
                         }),
                     };
-                    let (out_off, out_scalar) = evaluate_subblock(
-                        &self.compiled,
-                        &eval_ctx,
-                        &mut voice.state,
-                        &mut self.buffers,
-                    );
+                    let st = &mut voice.state;
+                    let (out_off, out_scalar) = if let Some(b) = self.backend.as_deref() {
+                        invoke_backend(b, &self.compiled, &eval_ctx, st, &mut self.buffers)
+                    } else {
+                        evaluate_subblock(&self.compiled, &eval_ctx, st, &mut self.buffers)
+                    };
                     let (src_l, src_r) = self.buffers.stereo_slot(out_off);
                     let mix_cfg = VoiceMixConfig {
                         src_scalar: out_scalar,

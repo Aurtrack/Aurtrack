@@ -505,13 +505,20 @@ impl CompiledGraph {
         self.stats
     }
 
+    /// 查询 SSA 值在 `EvalBuffers` 中的起始单通道槽位偏移（越界时返回 `None`）。
     #[inline]
-    pub(crate) fn val_offset(&self, id: ValId) -> usize {
-        self.val_offsets[id.index()]
+    pub fn val_offset(&self, id: ValId) -> Option<usize> {
+        self.val_offsets.get(id.0 as usize).copied()
     }
 
     #[inline]
-    pub(crate) const fn total_buffer_slots(&self) -> usize {
+    pub(crate) fn val_offset_index(&self, id: ValId) -> usize {
+        self.val_offsets[id.index()]
+    }
+
+    /// 返回编译产物在 `EvalBuffers` 中所需的 64 帧单通道缓冲槽总数。
+    #[inline]
+    pub const fn total_buffer_slots(&self) -> usize {
         self.total_buffer_slots
     }
 
