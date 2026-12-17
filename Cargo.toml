@@ -5,6 +5,7 @@ members = [
     "crates/aurtrack-graph",
     "crates/aurtrack-doc",
     "crates/aurtrack-dsp",
+    "crates/aurtrack-dsp-jit",
     "crates/aurtrack-media",
     "crates/aurtrack-host",
     "crates/aurtrack-clap-fixture",

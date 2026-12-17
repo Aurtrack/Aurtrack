@@ -1,0 +1,29 @@
+[package]
+name = "aurtrack-dsp-jit"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish.workspace = true
+description = "Aurtrack v1 基于 Cranelift 的原生 SSA IR JIT 子块求值后端"
+
+[dependencies]
+aurtrack-core = { path = "../aurtrack-core" }
+aurtrack-dsp = { path = "../aurtrack-dsp" }
+thiserror.workspace = true
+
+# Cranelift 0.127 系列最后匹配 workspace rust-version = 1.89（0.128 起要求 1.90）。
+[target.'cfg(any(target_arch = "x86_64", target_arch = "aarch64"))'.dependencies]
+cranelift-codegen = "0.127"
+cranelift-frontend = "0.127"
+cranelift-jit = "0.127"
+cranelift-module = "0.127"
+cranelift-native = "0.127"
+
+[dev-dependencies]
+aurtrack-graph = { path = "../aurtrack-graph" }
+
+[lints]
+workspace = true
