@@ -127,6 +127,10 @@ fn clip_with_fades_updates_audio_and_is_noop_on_midi() -> TestResult {
             fade_out_frames: 960,
             fade_in_curve: FadeCurve::EqualPower,
             fade_out_curve: FadeCurve::Logarithmic,
+            reversed: false,
+            playback_rate: 1.0,
+            pitch_semitones: 0.0,
+            preserve_pitch: false,
         }
     );
 

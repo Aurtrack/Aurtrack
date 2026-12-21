@@ -57,6 +57,36 @@ pub enum TrackKind {
     Audio,
 }
 
+/// 设备槽的侧链调制输入源（引用其他轨道或自定义混音总线，不支持主总线）。
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum SidechainSource {
+    /// 以指定轨道的输出或推子前抽头作为侧链输入。
+    Track {
+        track_id: TrackId,
+        #[serde(default)]
+        pre_fader: bool,
+    },
+    /// 以指定自定义混音总线的输出作为侧链输入。
+    Bus { bus_id: BusId },
+}
+
+impl SidechainSource {
+    /// 构造指向指定轨道的侧链输入源。
+    pub fn track(track_id: TrackId, pre_fader: bool) -> Self {
+        Self::Track {
+            track_id,
+            pre_fader,
+        }
+    }
+
+    /// 构造指向指定自定义混音总线的侧链输入源。
+    pub fn bus(bus_id: BusId) -> Self {
+        Self::Bus { bus_id }
+    }
+}
+
 /// 轨道或总线设备链上的单个处理槽位（统一透明节点组与第三方 CLAP 插件）。
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -74,6 +104,8 @@ pub enum DeviceSlot {
         polyphony: u16,
         #[serde(default)]
         bypassed: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sidechain_source: Option<SidechainSource>,
     },
     /// 第三方 CLAP 乐器或效果器插件槽位，保存参数覆盖与可选的不透明二进制状态。
     ClapPlugin {
@@ -88,6 +120,8 @@ pub enum DeviceSlot {
         state_base64: Option<String>,
         #[serde(default)]
         bypassed: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sidechain_source: Option<SidechainSource>,
     },
 }
 
@@ -101,6 +135,7 @@ impl DeviceSlot {
             asset_ref: None,
             polyphony: DEFAULT_POLYPHONY,
             bypassed: false,
+            sidechain_source: None,
         }
     }
 
@@ -119,6 +154,7 @@ impl DeviceSlot {
             params: BTreeMap::new(),
             state_base64: None,
             bypassed: false,
+            sidechain_source: None,
         }
     }
 
@@ -134,6 +170,34 @@ impl DeviceSlot {
         match self {
             Self::NodeGroup { bypassed, .. } | Self::ClapPlugin { bypassed, .. } => *bypassed,
         }
+    }
+
+    /// 返回设备槽绑定的侧链输入源（未配置时返回 `None`）。
+    pub fn sidechain_source(&self) -> Option<&SidechainSource> {
+        match self {
+            Self::NodeGroup {
+                sidechain_source, ..
+            }
+            | Self::ClapPlugin {
+                sidechain_source, ..
+            } => sidechain_source.as_ref(),
+        }
+    }
+
+    /// 设置或清除设备槽的侧链输入源。
+    #[must_use]
+    pub fn with_sidechain_source(mut self, source: Option<SidechainSource>) -> Self {
+        match &mut self {
+            Self::NodeGroup {
+                sidechain_source, ..
+            }
+            | Self::ClapPlugin {
+                sidechain_source, ..
+            } => {
+                *sidechain_source = source;
+            },
+        }
+        self
     }
 
     #[must_use]

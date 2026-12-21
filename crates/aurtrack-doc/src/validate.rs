@@ -1,8 +1,8 @@
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use aurtrack_core::{
-    AssetId, BusId, ClipId, Gain, MarkerId, MidiPitch, NodeId, NoteId, SampleRate, Tempo, Tick,
+    AssetId, BusId, ClipId, Gain, MidiPitch, NodeId, NoteId, SampleRate, Tempo, Tick,
     TimeSignature, TrackId,
 };
 use aurtrack_graph::validate_group_library;
@@ -13,8 +13,10 @@ use crate::model::{PROJECT_FORMAT_VERSION, Project};
 use crate::store::sanitize_relative_path;
 use crate::track::{ClipContent, DeviceSlot, MediaAsset, Note, Track, TrackKind};
 use crate::validate_automation::validate_automation;
+use crate::validate_routing::validate_routing_and_sidechain;
+use crate::validate_timeline::{validate_markers, validate_tempo_and_time_sig_events};
 
-/// 对工程文档执行完整静态校验：版本、时间与循环、全局 ID 唯一性、引用完整性与节点组库。
+/// 对工程文档执行完整静态校验：版本、时间与循环、全局 ID 唯一性、引用完整性、路由/侧链 DAG、速度/拍号与节点组库。
 pub fn validate_project(project: &Project) -> Result<(), DocError> {
     validate_header_and_loop(project)?;
     validate_assets(project)?;
@@ -27,7 +29,9 @@ pub fn validate_project(project: &Project) -> Result<(), DocError> {
     let mut node_ids = BTreeSet::new();
     validate_master_devices(project, &mut node_ids)?;
     validate_buses(project, &mut bus_ids, &mut node_ids)?;
-    validate_tracks(project, &bus_ids, &mut node_ids)?;
+    let track_ids = validate_tracks(project, &bus_ids, &mut node_ids)?;
+    validate_routing_and_sidechain(project, &track_ids, &bus_ids)?;
+    validate_tempo_and_time_sig_events(project)?;
     validate_automation(project)?;
     validate_markers(project)?;
     Ok(())
@@ -181,67 +185,6 @@ fn validate_buses(
             )?;
         }
     }
-    validate_bus_routing_acyclic(project)
-}
-
-/// 使用 Kahn 拓扑排序校验自定义总线间的输出与发送边是否构成有向无环图（DAG）。
-fn validate_bus_routing_acyclic(project: &Project) -> Result<(), DocError> {
-    let count = project.buses.len();
-    if count == 0 {
-        return Ok(());
-    }
-    let master_id = master_bus_id();
-    let mut id_to_idx = BTreeMap::new();
-    for (idx, bus) in project.buses.iter().enumerate() {
-        id_to_idx.insert(bus.id.as_str(), idx);
-    }
-
-    let mut adj = vec![Vec::<usize>::new(); count];
-    let mut in_degree = vec![0_usize; count];
-
-    for (src_idx, bus) in project.buses.iter().enumerate() {
-        let targets =
-            std::iter::once(&bus.output_bus).chain(bus.sends.iter().map(|send| &send.target));
-        for target in targets {
-            if *target == master_id {
-                continue;
-            }
-            if let Some(&dst_idx) = id_to_idx.get(target.as_str()) {
-                if dst_idx == src_idx {
-                    return Err(DocError::Validation(format!(
-                        "检测到总线路由环路：总线 `{}` 不能将输出或发送指向自身",
-                        bus.id
-                    )));
-                }
-                adj[src_idx].push(dst_idx);
-                in_degree[dst_idx] += 1;
-            }
-        }
-    }
-
-    let mut queue = VecDeque::new();
-    for (idx, &deg) in in_degree.iter().enumerate() {
-        if deg == 0 {
-            queue.push_back(idx);
-        }
-    }
-
-    let mut visited = 0_usize;
-    while let Some(node) = queue.pop_front() {
-        visited += 1;
-        for &next in &adj[node] {
-            in_degree[next] -= 1;
-            if in_degree[next] == 0 {
-                queue.push_back(next);
-            }
-        }
-    }
-
-    if visited != count {
-        return Err(DocError::Validation(
-            "检测到总线路由环路：自定义总线之间的输出与发送必须构成有向无环图（DAG）".to_owned(),
-        ));
-    }
     Ok(())
 }
 
@@ -249,7 +192,7 @@ fn validate_tracks(
     project: &Project,
     bus_ids: &BTreeSet<BusId>,
     node_ids: &mut BTreeSet<NodeId>,
-) -> Result<(), DocError> {
+) -> Result<BTreeSet<TrackId>, DocError> {
     let mut track_ids = BTreeSet::new();
     let mut clip_ids = BTreeSet::new();
     let mut note_ids = BTreeSet::new();
@@ -288,7 +231,7 @@ fn validate_tracks(
         validate_clips(track, project, &mut clip_ids, &mut note_ids)?;
         validate_track_freeze(track, project)?;
     }
-    Ok(())
+    Ok(track_ids)
 }
 
 fn validate_track_freeze(track: &Track, project: &Project) -> Result<(), DocError> {
@@ -350,6 +293,8 @@ fn validate_clips(
                     asset_id,
                     source_offset_frames,
                     gain,
+                    playback_rate,
+                    pitch_semitones,
                     ..
                 },
             ) => {
@@ -366,6 +311,28 @@ fn validate_clips(
                     )));
                 }
                 validate_gain(*gain, &format!("音频片段 {}", clip.id))?;
+                if !playback_rate.is_finite()
+                    || !(ClipContent::MIN_PLAYBACK_RATE..=ClipContent::MAX_PLAYBACK_RATE)
+                        .contains(playback_rate)
+                {
+                    return Err(DocError::Validation(format!(
+                        "音频片段 `{}` 的播放倍速非法：{playback_rate}（须落在 [{}, {}] 之间）",
+                        clip.id,
+                        ClipContent::MIN_PLAYBACK_RATE,
+                        ClipContent::MAX_PLAYBACK_RATE
+                    )));
+                }
+                if !pitch_semitones.is_finite()
+                    || !(ClipContent::MIN_PITCH_SEMITONES..=ClipContent::MAX_PITCH_SEMITONES)
+                        .contains(pitch_semitones)
+                {
+                    return Err(DocError::Validation(format!(
+                        "音频片段 `{}` 的移调半音数非法：{pitch_semitones}（须落在 [{}, {}] 之间）",
+                        clip.id,
+                        ClipContent::MIN_PITCH_SEMITONES,
+                        ClipContent::MAX_PITCH_SEMITONES
+                    )));
+                }
             },
             (TrackKind::Midi, ClipContent::Audio { .. }) => {
                 return Err(DocError::Validation(format!(
@@ -503,47 +470,6 @@ fn validate_device_slot(
                 }
             }
         },
-    }
-    Ok(())
-}
-
-fn validate_markers(project: &Project) -> Result<(), DocError> {
-    let mut marker_ids = BTreeSet::new();
-    for marker in &project.markers {
-        MarkerId::new(marker.id.as_str())?;
-        if !marker_ids.insert(marker.id.clone()) {
-            return Err(DocError::Validation(format!(
-                "段落标记标识重复：{}",
-                marker.id
-            )));
-        }
-        if marker.name.trim().is_empty() {
-            return Err(DocError::Validation(format!(
-                "段落标记 `{}` 的名称不能为空白字符串",
-                marker.id
-            )));
-        }
-        if marker.tick < Tick::ZERO {
-            return Err(DocError::Validation(format!(
-                "段落标记 `{}` 的时间刻不能为负数：{}",
-                marker.id,
-                marker.tick.as_i64()
-            )));
-        }
-        if let Some(color) = &marker.color {
-            let trimmed = color.trim();
-            if trimmed.is_empty()
-                || trimmed.len() > 32
-                || !trimmed
-                    .chars()
-                    .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_'))
-            {
-                return Err(DocError::Validation(format!(
-                    "段落标记 `{}` 的标签色名 `{color}` 非法",
-                    marker.id
-                )));
-            }
-        }
     }
     Ok(())
 }

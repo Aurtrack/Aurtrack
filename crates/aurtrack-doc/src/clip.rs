@@ -4,6 +4,11 @@ use aurtrack_core::{AssetId, ClipId, Gain, MidiPitch, NoteId, Tick, Velocity};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+/// 音频片段默认播放倍速（原速 `1.0`）。
+const fn default_playback_rate() -> f64 {
+    1.0
+}
+
 /// 音频片段淡入与淡出包络曲线形态。
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
@@ -114,10 +119,31 @@ pub enum ClipContent {
         /// 淡出包络曲线形态。
         #[serde(default)]
         fade_out_curve: FadeCurve,
+        /// 是否反向播放该音频片段。
+        #[serde(default)]
+        reversed: bool,
+        /// 音频片段播放倍速（合法范围 `[0.25, 4.0]`，默认 `1.0`）。
+        #[serde(default = "default_playback_rate")]
+        playback_rate: f64,
+        /// 音频片段移调半音数（合法范围 `[-24.0, 24.0]`，默认 `0.0`）。
+        #[serde(default)]
+        pitch_semitones: f64,
+        /// 变速时是否启用保调时间拉伸。
+        #[serde(default)]
+        preserve_pitch: bool,
     },
 }
 
 impl ClipContent {
+    /// 音频片段允许的最小播放倍速。
+    pub const MIN_PLAYBACK_RATE: f64 = 0.25;
+    /// 音频片段允许的最大播放倍速。
+    pub const MAX_PLAYBACK_RATE: f64 = 4.0;
+    /// 音频片段允许的最小移调半音数。
+    pub const MIN_PITCH_SEMITONES: f64 = -24.0;
+    /// 音频片段允许的最大移调半音数。
+    pub const MAX_PITCH_SEMITONES: f64 = 24.0;
+
     pub fn midi(notes: Vec<Note>) -> Self {
         Self::Midi { notes }
     }
@@ -131,6 +157,10 @@ impl ClipContent {
             fade_out_frames: 0,
             fade_in_curve: FadeCurve::default(),
             fade_out_curve: FadeCurve::default(),
+            reversed: false,
+            playback_rate: 1.0,
+            pitch_semitones: 0.0,
+            preserve_pitch: false,
         }
     }
 
@@ -150,6 +180,45 @@ impl ClipContent {
     pub fn with_gain(mut self, clip_gain: Gain) -> Self {
         if let Self::Audio { gain, .. } = &mut self {
             *gain = clip_gain;
+        }
+        self
+    }
+
+    /// 设置音频片段是否反向播放；对 MIDI 片段无效果。
+    #[must_use]
+    pub fn with_reversed(mut self, value: bool) -> Self {
+        if let Self::Audio { reversed, .. } = &mut self {
+            *reversed = value;
+        }
+        self
+    }
+
+    /// 设置音频片段播放倍速（合法范围 `[0.25, 4.0]`）；对 MIDI 片段无效果。
+    #[must_use]
+    pub fn with_playback_rate(mut self, rate: f64) -> Self {
+        if let Self::Audio { playback_rate, .. } = &mut self {
+            *playback_rate = rate;
+        }
+        self
+    }
+
+    /// 设置音频片段移调半音数（合法范围 `[-24.0, 24.0]`）；对 MIDI 片段无效果。
+    #[must_use]
+    pub fn with_pitch_semitones(mut self, semitones: f64) -> Self {
+        if let Self::Audio {
+            pitch_semitones, ..
+        } = &mut self
+        {
+            *pitch_semitones = semitones;
+        }
+        self
+    }
+
+    /// 设置音频片段变速时是否启用保调时间拉伸；对 MIDI 片段无效果。
+    #[must_use]
+    pub fn with_preserve_pitch(mut self, value: bool) -> Self {
+        if let Self::Audio { preserve_pitch, .. } = &mut self {
+            *preserve_pitch = value;
         }
         self
     }

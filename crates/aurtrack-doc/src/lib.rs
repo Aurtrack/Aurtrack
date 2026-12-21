@@ -19,9 +19,12 @@ pub mod mixer;
 pub mod model;
 pub mod schema;
 pub mod store;
+pub mod tempo;
 pub mod track;
 pub mod validate;
 mod validate_automation;
+mod validate_routing;
+mod validate_timeline;
 
 #[cfg(test)]
 mod tests;
@@ -43,8 +46,9 @@ pub use store::{
     load_folder, load_ui_layout, resolve_media_path, save_folder, save_ui_layout,
     verify_media_files,
 };
+pub use tempo::{TempoEvent, TimeSignatureEvent};
 pub use track::{
-    Clip, ClipContent, DEFAULT_POLYPHONY, DeviceSlot, FadeCurve, MediaAsset, Note, Track,
-    TrackFreezeState, TrackKind,
+    Clip, ClipContent, DEFAULT_POLYPHONY, DeviceSlot, FadeCurve, MediaAsset, Note, SidechainSource,
+    Track, TrackFreezeState, TrackKind,
 };
 pub use validate::validate_project;

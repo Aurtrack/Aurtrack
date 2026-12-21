@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 
 use aurtrack_core::{
-    AssetId, AutomationLaneId, BusId, GroupId, MarkerId, SampleRate, Tempo, Tick, TimeSignature,
-    TrackId,
+    AssetId, AutomationLaneId, BusId, GroupId, MarkerId, SampleRate, Tempo, TempoEventId, TempoMap,
+    TempoPoint, Tick, TimeSigEventId, TimeSigPoint, TimeSignature, TrackId,
 };
 use aurtrack_graph::{NodeGroup, builtin_groups};
 use schemars::JsonSchema;
@@ -13,9 +13,10 @@ pub use crate::automation::{
 };
 pub use crate::marker::Marker;
 pub use crate::mixer::{Bus, BusIdExt, BusSend, MASTER_BUS_ID, MixerChannel, master_bus_id};
+pub use crate::tempo::{TempoEvent, TimeSignatureEvent};
 pub use crate::track::{
-    Clip, ClipContent, DEFAULT_POLYPHONY, DeviceSlot, FadeCurve, MediaAsset, Note, Track,
-    TrackFreezeState, TrackKind,
+    Clip, ClipContent, DEFAULT_POLYPHONY, DeviceSlot, FadeCurve, MediaAsset, Note, SidechainSource,
+    Track, TrackFreezeState, TrackKind,
 };
 
 /// Aurtrack v1 工程文档格式版本号。
@@ -58,6 +59,10 @@ pub struct Project {
     pub automation: Vec<AutomationLane>,
     #[serde(default)]
     pub markers: Vec<Marker>,
+    #[serde(default)]
+    pub tempo_events: Vec<TempoEvent>,
+    #[serde(default)]
+    pub time_sig_events: Vec<TimeSignatureEvent>,
 }
 
 impl Project {
@@ -88,6 +93,8 @@ impl Project {
             assets: BTreeMap::new(),
             automation: Vec::new(),
             markers: Vec::new(),
+            tempo_events: Vec::new(),
+            time_sig_events: Vec::new(),
         }
     }
 
@@ -182,9 +189,35 @@ impl Project {
         self
     }
 
+    #[must_use]
+    pub fn with_tempo_event(mut self, event: TempoEvent) -> Self {
+        self.tempo_events.push(event);
+        self.sort_tempo_events();
+        self
+    }
+
+    #[must_use]
+    pub fn with_time_sig_event(mut self, event: TimeSignatureEvent) -> Self {
+        self.time_sig_events.push(event);
+        self.sort_time_sig_events();
+        self
+    }
+
     /// 将工程段落标记按时间 `tick` 升序排列（同刻保持 `id` 稳定序）。
     pub fn sort_markers(&mut self) {
         self.markers
+            .sort_by(|a, b| a.tick.cmp(&b.tick).then_with(|| a.id.cmp(&b.id)));
+    }
+
+    /// 将工程速度事件按时间 `tick` 升序排列（同刻保持 `id` 稳定序）。
+    pub fn sort_tempo_events(&mut self) {
+        self.tempo_events
+            .sort_by(|a, b| a.tick.cmp(&b.tick).then_with(|| a.id.cmp(&b.id)));
+    }
+
+    /// 将工程拍号事件按时间 `tick` 升序排列（同刻保持 `id` 稳定序）。
+    pub fn sort_time_sig_events(&mut self) {
+        self.time_sig_events
             .sort_by(|a, b| a.tick.cmp(&b.tick).then_with(|| a.id.cmp(&b.id)));
     }
 
@@ -221,6 +254,48 @@ impl Project {
 
     pub fn find_marker_mut(&mut self, id: &MarkerId) -> Option<&mut Marker> {
         self.markers.iter_mut().find(|marker| marker.id == *id)
+    }
+
+    pub fn find_tempo_event(&self, id: &TempoEventId) -> Option<&TempoEvent> {
+        self.tempo_events.iter().find(|event| event.id == *id)
+    }
+
+    pub fn find_tempo_event_mut(&mut self, id: &TempoEventId) -> Option<&mut TempoEvent> {
+        self.tempo_events.iter_mut().find(|event| event.id == *id)
+    }
+
+    pub fn find_time_sig_event(&self, id: &TimeSigEventId) -> Option<&TimeSignatureEvent> {
+        self.time_sig_events.iter().find(|event| event.id == *id)
+    }
+
+    pub fn find_time_sig_event_mut(
+        &mut self,
+        id: &TimeSigEventId,
+    ) -> Option<&mut TimeSignatureEvent> {
+        self.time_sig_events
+            .iter_mut()
+            .find(|event| event.id == *id)
+    }
+
+    /// 由工程基础速度/拍号及全部速度、拍号事件预编译可实时查询的 [`TempoMap`]。
+    pub fn compile_tempo_map(&self) -> TempoMap {
+        let tempo_points: Vec<TempoPoint> = self
+            .tempo_events
+            .iter()
+            .map(|ev| TempoPoint::new(ev.tick, ev.bpm, ev.curve))
+            .collect();
+        let time_sig_points: Vec<TimeSigPoint> = self
+            .time_sig_events
+            .iter()
+            .map(|ev| TimeSigPoint::new(ev.tick, ev.signature))
+            .collect();
+        TempoMap::compile(
+            self.tempo,
+            self.time_signature,
+            &tempo_points,
+            &time_sig_points,
+            self.sample_rate,
+        )
     }
 
     /// 按 `blake3` 内容哈希查找已登记的媒体素材。
