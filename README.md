@@ -7,7 +7,7 @@
 
 一个免费开源的立体声数字音频工作站（GPL-3.0-or-later），将**蓝图制图模块化桌面编曲体验**、**极致透明的统一节点图声音内核（Audio Blender）**与**人机同权的无头可编程架构（Desktop / CLI / MCP 同源）**融为一体。
 
-**当前状态：** Milestone 1（立体声 DAW 底座）、Milestone 2.1（统一可视化节点图编辑器）、Milestone 2.2（参数自动化、实时录音与 CLAP 原生窗口）、Milestone 3（`.aurpreset` 预设包、标准 MIDI、淡入淡出、无损轨道冻结与 Cranelift 原生 JIT）、Milestone 4（48 项公开原语与 15 项零黑箱透明预设）与 Milestone 5（片段切割、段落标记、钢琴窗量化/摇摆/音阶高亮/剪贴板与实时 24 段频谱/BS.1770 LUFS 监测）均已完成，Linux / macOS / Windows 跨平台 CI 全绿通过。
+**当前状态：** Milestone 1（立体声 DAW 底座）、Milestone 2.1（统一可视化节点图编辑器）、Milestone 2.2（参数自动化、实时录音与 CLAP 原生窗口）、Milestone 3（`.aurpreset` 预设包、标准 MIDI、淡入淡出、无损轨道冻结与 Cranelift 原生 JIT）、Milestone 4（48 项公开原语与 15 项零黑箱透明预设）、Milestone 5（片段切割、段落标记、钢琴窗量化/摇摆/音阶高亮/剪贴板与实时 24 段频谱/BS.1770 LUFS 监测）与 Milestone 6（母带主总线设备链、多级编组总线 Bus→Bus 路由与实时电平、批量分轨 Stems 导出与 24-bit/32-bit/响度归一化、纯安全 `aurtrack-extension` 扩展层与 `Ctrl+K` 全局快捷指令面板）均已完成，Linux / macOS / Windows 跨平台 CI 全绿通过。
 
 - 许可证：[GPL-3.0-or-later](LICENSE)
 - 参与开发：[CONTRIBUTING.md](CONTRIBUTING.md)
@@ -21,7 +21,8 @@
 - **Blender 风格递归二分多工作区**：内置 5 套工作区预设（`布局 / 编曲 / 混音 / 设备 / 节点`）与 9 个可任意左右/上下拆分及切换的独立面板（`[01] 时间线`、`[02] 轨道`、`[03] 片段`、`[04] 混音台`、`[05] 设备链`、`[06] 走带`、`[07] 钢琴窗`、`[08] 命令日志`、`[09] 节点图`），内置中英双语切换。
 - **立体声多轨编曲、切割标记、淡入淡出、轨道冻结与参数自动化**：时间线支持 MIDI 片段与音频素材轨（WAV / FLAC / MP3）双声道波形渲染、播放头精确片段切割（`S`，音频无缝推进帧偏移 + MIDI 跨切点拆分）、可拖拽工程段落标记（`M` 与快速跳转）、标准 SMF MIDI（`.mid` Format 0/1，960 PPQ）导入导出、音频片段 4 种曲线淡入淡出（含拖拽微句柄）、原地无损轨道冻结/解冻（32-bit float WAV + 前导 PDC 对齐 + 冻结态守卫）、循环区间与流畅播放头拖拽；支持在轨道/总线/主输出下方展开**参数自动化子轨（Automation Lanes）**（`Linear / Smooth / Step` 曲线，手势合并单步撤销，离线逐位一致）；钢琴卷帘支持琴键试听、电脑键盘弹奏、12 根音 × 8 模式音阶参考高亮与调内吸附、网格量化/摇摆/确定性人性化、半音/八度移调与 `Ctrl+C/V/D` 多选剪贴板。
 - **实时录音、外接 MIDI 键盘与原生节拍器**：内置引擎原生零分配节拍器（1200 Hz 重音 / 800 Hz 轻音，支持 `0 / 1 / 2` 小节非阻塞预备拍，离线导出绝不泄漏）；支持通过 `cpal` 录制麦克风/声卡音频（零分配环缓冲、自动重采样、WAV 编码与 `blake3` 去重落盘）及通过 `midir` 接入外接 MIDI 键盘（兼容电脑键盘/钢琴窗）实时弹奏与录制 MIDI 片段，每条轨道支持 `R` 武装与实时输入电平表，整次录音一键单步撤销。
-- **低延迟混音台、实时频谱/LUFS 监测与全图 PDC**：60Hz 立体声峰值电平表、零音频线程开销的 24 段 ISO 对数实时频谱分析仪（31.5 Hz – 16 kHz）、ITU-R BS.1770-4 瞬时/短时/门控综合 LUFS 与立体声相位相关监测表、等功率声像、Mute / Solo、辅助总线发送与自动延迟补偿；拖动推子/旋钮走无锁实时控制通道，松手自动按手势合并为单条撤销记录。
+- **低延迟混音台、母带设备链、多级编组路由与实时频谱/LUFS 监测**：60Hz 轨道/自定义总线/主总线全通道立体声峰值电平表、母带主总线完整透明节点组与 CLAP 设备链、多级 Bus→Bus 子混音 DAG 路由与发送（带环路检测与全图多跳 PDC 自动延迟补偿）、零音频线程开销的 24 段 ISO 对数实时频谱分析仪（31.5 Hz – 16 kHz）、ITU-R BS.1770-4 瞬时/短时/门控综合 LUFS 与立体声相位相关监测表；拖动推子/旋钮走无锁实时控制通道，松手自动按手势合并为单条撤销记录。
+- **母带级多格式导出与批量分轨（Stems）**：支持 `16-bit PCM` / `24-bit PCM` / `32-bit Float` 立体声 WAV 导出、峰值（dBFS）与 ITU-R BS.1770 LUFS 流媒体响度归一化（带安全防削波天花板）、全工程/循环/段落标记快捷区间，以及 `render.stems` 一键按推子前/推子后批量导出轨道、总线与主输出分轨。
 
 ### 统一可视化节点图编辑器（Audio Blender）
 - **双层贯通视图（Geometry Nodes 模式）**：顶层画布直观展示当前轨道/总线的设备链信号流（输入 → 透明节点组 / CLAP 插件 → 总线/主输出）；双击或按 `Tab` 即可钻入任意透明 `NodeGroup` 内部查看与改线，支持嵌套子组面包屑导航。
@@ -39,7 +40,7 @@
 
 ### 文件夹工程与人机同权（CLI / MCP）
 - **文件夹工程与安全归档**：`project.json`（纯音乐/DSP 数据）+ `ui_layout.json`（可选节点排版伴随文件）+ `blake3` 去重 `media/` + 可重建波形峰值 `cache/`，支持一键导出/导入防路径穿越（Zip Slip）的 `.aurtrack.zip` 单文件归档。
-- **81 条高正交统一命令**：桌面 UI、CLI 与 MCP 共用同一套静态命令注册表与 `schemars` 自动 JSON Schema；桌面端通过 256 位随机 Bearer 令牌本地 IPC 即时推送同步，支持 `transaction.batch` 原子批处理单步撤销、`dry_run` 预演及 Peak / RMS / ITU-R BS.1770 LUFS / 三频段客观音频分析。
+- **85 条高正交统一命令与纯安全应用扩展层（`aurtrack-extension` + `Ctrl+K`）**：桌面 UI、CLI 与 MCP 共用同一套静态命令注册表与 `schemars` 自动 JSON Schema，经 256 位随机 Bearer 令牌本地 IPC 即时推送同步，支持 `transaction.batch` 原子批处理单步撤销、`dry_run` 预演及客观音频分析；内置纯安全扩展引擎支持声明式命令宏（`macro`）与带超时/防逃逸/三档权限白名单（`read_only` / `edit_document` / `render_export`）的隔离外部脚本（`process`），随仓附带母带三件套、混音编组模板与和弦进行生成器三大开箱扩展，桌面端按 `Ctrl+K` 随时模糊检索并自动生成参数表单一键执行（单步撤销）。
 
 ## 仓库结构
 
@@ -47,17 +48,18 @@
 crates/
   aurtrack-core/          立体声音频块、强类型 ID、Tick/Frame 时钟与 BlockProcessor 契约
   aurtrack-graph/         统一节点图、48 项公开原语目录（12 分类）、校验器与 15 项零黑箱透明内置预设
-  aurtrack-media/         WAV/FLAC/MP3 解码、WAV 编码、SMF MIDI 读写、重采样、blake3 哈希与波形峰值缓存
-  aurtrack-doc/           工程文件夹模型、自动化、段落标记、淡入淡出/冻结、ui_layout.json、.aurpreset 与 ZIP 归档
+  aurtrack-media/         WAV/FLAC/MP3 解码、16/24/32-bit WAV 编码、SMF MIDI 读写、重采样、blake3 哈希与波形峰值缓存
+  aurtrack-doc/           工程文件夹模型、母带链、多级总线 DAG、自动化、段落标记、淡入淡出/冻结、.aurpreset 与 ZIP 归档
   aurtrack-dsp/           统一块级 SSA 图编译器、优化器（常量折叠/CSE/LICM）、复音参考执行器与零 unsafe JIT ABI
   aurtrack-dsp-jit/       基于 Cranelift 的跨平台原生 JIT 后端（x86_64 / aarch64，独立 unsafe 隔离）
   aurtrack-host/          CLAP 插件宿主（原生 GUI 嵌入、双向参数回流）与独立防崩扫描进程
   aurtrack-clap-fixture/  仓内真实 CLAP 测试夹具（含纯安全 GUI 夹具 + 复音合成器）
-  aurtrack-engine/        立体声多轨调度、自动化、淡入淡出/冻结渲染、24 段 FFT/LUFS 实时监测、PDC 与离线分析
+  aurtrack-engine/        立体声多轨调度、多级总线/母带链、多跳 PDC、分轨渲染、归一化、24 段 FFT/LUFS 实时监测与分析
   aurtrack-io/            基于 cpal 的跨平台音频输入/输出流与基于 midir 的外接 MIDI 输入
-  aurtrack-command/       81 条高正交统一命令注册表、有界撤销/重做、手势合并、事务与路径查询
+  aurtrack-command/       85 条高正交统一命令注册表、有界撤销/重做、手势合并、事务与路径查询
+  aurtrack-extension/     纯安全应用扩展引擎（extension.json 清单校验、权限白名单、Macro/Process 双执行器与三大内置扩展）
   aurtrack-ipc/           127.0.0.1 本机令牌鉴权会话服务端与自动重连客户端
-  aurtrack-runtime/       运行时组合根、事件广播、桌面实时预览平面与《兰花草》E2E 回归
+  aurtrack-runtime/       运行时组合根、分轨导出、扩展调度、事件广播、桌面实时预览平面与《兰花草》E2E 回归
   aurtrack-cli/           无头命令行工具（支持桌面 IPC、`--local` 与 `--stdin` JSONL）
   aurtrack-mcp/           MCP JSON-RPC 2.0 适配器（注册表精确映射，零手工 Schema 漂移）
 shells/
@@ -132,3 +134,4 @@ cargo run -p aurtrack-mcp -- --help
 - **M3（已完成）**：`.aurpreset` 透明预设包与统一预设浏览器、标准 SMF MIDI（`.mid`）导入导出、音频剪辑 4 曲线淡入淡出、原地无损轨道冻结/解冻（32-bit float + PDC 对齐）、以及基于同一套块级 SSA IR 的跨平台 Cranelift 原生 JIT 后端（`aurtrack-dsp-jit`，`x86_64` / `aarch64`，76 条统一命令）。
 - **M4（已完成）**：48 项公开 DSP 原语（新增 PolyBLEP 方波/PWM、PolyBLAMP 三角波、全 7 模式 RBJ 均衡/滤波、`math.tanh`、包络跟随器、立体声软拐点压缩器与 M/S 立体声宽度及 `Dynamics` 分类）、15 项零黑箱内置透明预设（新增三段 EQ、平行压缩器、温暖饱和器、PWM 主音、4 阶 `RepeatZone` 宽声场铺底与合成底鼓）、旧工程内置预设自动补全与 Cranelift JIT 全量同步回归。
 - **M5（已完成）**：时间线片段精确切割（`clip.split`）与工程段落标记（`marker.*` + `/markers` 查询）、钢琴窗专业编曲工具（`note.quantize` 量化/摇摆/确定性人性化、12 根音 × 8 模式音阶参考高亮与调内吸附、移调与 `Ctrl+C/V/D` 多选剪贴板）、以及零音频线程开销的 24 段 ISO 对数实时频谱分析仪与 ITU-R BS.1770-4 LUFS / 立体声相位相关监测表（81 条统一命令）。
+- **M6（已完成）**：母带主总线设备链（`master_devices`）、多级编组总线路由（Bus→Bus DAG + 环路检测 + 多跳 PDC + `bus.send_set` + 60Hz 总线实时电平表）、母带级多格式与批量分轨导出（16/24/32-bit WAV、Peak / BS.1770 LUFS 归一化与 `render.stems`），以及纯安全应用扩展层 `aurtrack-extension`（清单/权限白名单、Macro & 超时隔离 Process、三大内置开箱扩展、`extension.list/run` 与全局 `Ctrl+K` 快捷指令面板，85 条统一命令）。
