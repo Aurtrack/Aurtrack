@@ -63,6 +63,18 @@ pub struct ClipUpdateArgs {
     /// 仅音频片段有效：更新淡出包络曲线形态。
     #[serde(default)]
     pub fade_out_curve: Option<FadeCurve>,
+    /// 仅音频片段有效：设置是否反向播放音频片段。
+    #[serde(default)]
+    pub reversed: Option<bool>,
+    /// 仅音频片段有效：设置音频片段播放倍速（合法范围 `[0.25, 4.0]`）。
+    #[serde(default)]
+    pub playback_rate: Option<f64>,
+    /// 仅音频片段有效：设置音频片段移调半音数（合法范围 `[-24.0, 24.0]`）。
+    #[serde(default)]
+    pub pitch_semitones: Option<f64>,
+    /// 仅音频片段有效：设置变速时是否启用保调时间拉伸。
+    #[serde(default)]
+    pub preserve_pitch: Option<bool>,
 }
 
 /// 写入单个 MIDI 音符的输入结构（`start` 相对于所属片段起点，单位 960 PPQ `Tick`）。

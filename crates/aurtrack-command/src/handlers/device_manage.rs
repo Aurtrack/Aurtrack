@@ -5,7 +5,7 @@ use aurtrack_doc::{DeviceSlot, MASTER_BUS_ID, Project};
 use aurtrack_graph::{NodeGroup, SocketType};
 use serde_json::{Value, json};
 
-use crate::args::{DeviceRebindGroupArgs, DeviceReorderArgs};
+use crate::args::{DeviceRebindGroupArgs, DeviceReorderArgs, DeviceSetSidechainArgs};
 use crate::error::CommandError;
 
 use super::automation::prune_automation_for_device_params;
@@ -92,6 +92,42 @@ pub(crate) fn handle_device_reorder(
         "node_id": args.node_id,
         "old_index": old_index,
         "new_index": args.new_index,
+    }))
+}
+
+/// 处理 `device.set_sidechain`：为轨道、自定义总线或主总线上的设备槽绑定或清除侧链输入源。
+pub(crate) fn handle_device_set_sidechain(
+    project: &mut Project,
+    raw: Value,
+) -> Result<Value, CommandError> {
+    let args: DeviceSetSidechainArgs = parse_args(raw)?;
+    ensure_device_track_not_frozen(project, &args.device_id)?;
+    let Some(slot) = find_device_mut(project, &args.device_id) else {
+        return Err(CommandError::NotFound(format!(
+            "设备槽 `{}` 不存在",
+            args.device_id
+        )));
+    };
+    let assigned = match slot {
+        DeviceSlot::NodeGroup {
+            sidechain_source, ..
+        }
+        | DeviceSlot::ClapPlugin {
+            sidechain_source, ..
+        } => {
+            *sidechain_source = args.source;
+            sidechain_source.as_ref()
+        },
+        _ => {
+            return Err(CommandError::InternalError(
+                "遇到未支持的设备槽变体".to_owned(),
+            ));
+        },
+    };
+
+    Ok(json!({
+        "device_id": args.device_id,
+        "sidechain_source": assigned,
     }))
 }
 

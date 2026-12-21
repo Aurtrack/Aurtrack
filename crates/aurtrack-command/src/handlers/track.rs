@@ -1,5 +1,8 @@
 use aurtrack_core::{BusId, Gain, Pan, TrackId};
-use aurtrack_doc::{Bus, BusSend, MASTER_BUS_ID, MixerChannel, Project, Track, master_bus_id};
+use aurtrack_doc::{
+    Bus, BusSend, DeviceSlot, MASTER_BUS_ID, MixerChannel, Project, SidechainSource, Track,
+    master_bus_id,
+};
 use serde_json::{Value, json};
 
 use crate::args::{
@@ -63,6 +66,7 @@ pub(crate) fn handle_track_delete(
     };
     let removed = project.tracks.remove(pos);
     prune_automation_for_track(&mut project.automation, &args.track_id, &removed.devices);
+    clear_sidechain_for_track(project, &args.track_id);
     Ok(json!({
         "track_id": args.track_id,
         "deleted": true,
@@ -243,6 +247,7 @@ pub(crate) fn handle_bus_delete(project: &mut Project, raw: Value) -> Result<Val
     };
     let removed = project.buses.remove(pos);
     prune_automation_for_bus(&mut project.automation, &args.bus_id, &removed.devices);
+    clear_sidechain_for_bus(project, &args.bus_id);
 
     if args.reassign_to_master {
         let master = master_bus_id();
@@ -413,5 +418,52 @@ fn apply_direct_mixer_fields(
     }
     if let Some(value) = solo {
         channel.solo = value;
+    }
+}
+
+/// 级联清除所有剩余轨道、总线与主总线设备上指向已删除轨道的侧链引用。
+fn clear_sidechain_for_track(project: &mut Project, deleted_track_id: &TrackId) {
+    clear_matching_sidechains(project, |source| {
+        matches!(
+            source,
+            SidechainSource::Track { track_id, .. } if track_id == deleted_track_id
+        )
+    });
+}
+
+/// 级联清除所有轨道、剩余总线与主总线设备上指向已删除总线的侧链引用。
+fn clear_sidechain_for_bus(project: &mut Project, deleted_bus_id: &BusId) {
+    clear_matching_sidechains(project, |source| {
+        matches!(
+            source,
+            SidechainSource::Bus { bus_id } if bus_id == deleted_bus_id
+        )
+    });
+}
+
+fn clear_matching_sidechains(project: &mut Project, predicate: impl Fn(&SidechainSource) -> bool) {
+    let all_devices = project
+        .tracks
+        .iter_mut()
+        .flat_map(|track| track.devices.iter_mut())
+        .chain(
+            project
+                .buses
+                .iter_mut()
+                .flat_map(|bus| bus.devices.iter_mut()),
+        )
+        .chain(project.master_devices.iter_mut());
+    for slot in all_devices {
+        match slot {
+            DeviceSlot::NodeGroup {
+                sidechain_source, ..
+            }
+            | DeviceSlot::ClapPlugin {
+                sidechain_source, ..
+            } if sidechain_source.as_ref().is_some_and(&predicate) => {
+                *sidechain_source = None;
+            },
+            _ => {},
+        }
     }
 }

@@ -26,7 +26,8 @@ pub struct ProjectQueryArgs {
     /// 支持路径：`/tracks`、`/tracks/{id}`、`/tracks/{id}/clips`、`/tracks/{id}/clips/{cid}`、
     /// `/buses`、`/buses/{id}`、`/master_devices`、`/master_devices/{id}`、
     /// `/groups`、`/groups/{gid}`、`/assets`、`/assets/{aid}`、
-    /// `/automation`、`/automation/{id}`、`/markers`、`/markers/{id}`。
+    /// `/automation`、`/automation/{id}`、`/markers`、`/markers/{id}`、
+    /// `/tempo_events`、`/tempo_events/{id}`、`/time_sig_events`、`/time_sig_events/{id}`。
     pub path: String,
     /// 列表或 MIDI 音符分页起始偏移，默认 `0`。
     #[serde(default)]

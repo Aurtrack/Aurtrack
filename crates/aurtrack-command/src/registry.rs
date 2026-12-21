@@ -36,6 +36,7 @@ pub mod cmd_ids {
     pub const DEVICE_SET_POLYPHONY: &str = "device.set_polyphony";
     pub const DEVICE_REBIND_GROUP: &str = "device.rebind_group";
     pub const DEVICE_REORDER: &str = "device.reorder";
+    pub const DEVICE_SET_SIDECHAIN: &str = "device.set_sidechain";
 
     pub const GROUP_DUPLICATE: &str = "group.duplicate";
     pub const GROUP_SET_GRAPH: &str = "group.set_graph";
@@ -66,6 +67,11 @@ pub mod cmd_ids {
     pub const MARKER_CREATE: &str = "marker.create";
     pub const MARKER_UPDATE: &str = "marker.update";
     pub const MARKER_DELETE: &str = "marker.delete";
+
+    pub const TEMPO_CREATE: &str = "tempo.create";
+    pub const TEMPO_UPDATE: &str = "tempo.update";
+    pub const TEMPO_DELETE: &str = "tempo.delete";
+    pub const TIMESIG_SET: &str = "timesig.set";
 
     pub const AUTOMATION_LANE_CREATE: &str = "automation.lane_create";
     pub const AUTOMATION_LANE_DELETE: &str = "automation.lane_delete";

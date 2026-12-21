@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use aurtrack_core::{AssetId, BusId, GroupId, NodeId, TrackId};
+use aurtrack_doc::SidechainSource;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -126,4 +127,15 @@ pub struct DeviceReorderArgs {
     pub node_id: NodeId,
     /// 移动后的目标下标（须满足 `new_index < devices.len()`）。
     pub new_index: usize,
+}
+
+/// `device.set_sidechain` 参数：为轨道、自定义总线或主总线上的设备槽绑定或清除侧链输入源。
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DeviceSetSidechainArgs {
+    /// 目标设备槽稳定 ID（可在任意轨道、自定义总线或主总线设备链中定位）。
+    pub device_id: NodeId,
+    /// 侧链输入源；缺省或传入 `null` 时清除当前侧链绑定。
+    #[serde(default)]
+    pub source: Option<SidechainSource>,
 }

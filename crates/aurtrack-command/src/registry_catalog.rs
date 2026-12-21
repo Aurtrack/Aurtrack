@@ -8,8 +8,9 @@ use crate::args::{
     ClipSplitArgs, ClipUpdateArgs, EmptyArgs, MarkerCreateArgs, MarkerDeleteArgs, MarkerUpdateArgs,
     NoteAddArgs, NoteDeleteArgs, NoteQuantizeArgs, NoteUpdateArgs, ProjectCreateArgs,
     ProjectExportArchiveArgs, ProjectImportArchiveArgs, ProjectOpenArgs, ProjectQueryArgs,
-    ProjectSaveArgs, ProjectUpdateArgs, SystemDescribeArgs, SystemNodeTypesArgs, TrackCreateArgs,
-    TrackDeleteArgs, TrackSendSetArgs, TrackUnfreezeArgs, TrackUpdateArgs, TransactionBatchArgs,
+    ProjectSaveArgs, ProjectUpdateArgs, SystemDescribeArgs, SystemNodeTypesArgs, TempoCreateArgs,
+    TempoDeleteArgs, TempoUpdateArgs, TimeSigSetArgs, TrackCreateArgs, TrackDeleteArgs,
+    TrackSendSetArgs, TrackUnfreezeArgs, TrackUpdateArgs, TransactionBatchArgs,
 };
 use crate::protocol::{CommandRoute as Route, CommandSpec, UndoPolicy as Undo};
 use crate::registry::cmd_ids;
@@ -81,7 +82,7 @@ const CORE_HEAD_COMMANDS: &[CommandSpec] = &[
         Route::Document,
         Undo::None,
         ProjectQueryArgs,
-        "按寻址路径与分页查询轨道、片段、总线、主总线设备、节点组、媒体素材、自动化通道或段落标记"
+        "按寻址路径与分页查询轨道、片段、总线、主总线设备、节点组、媒体素材、自动化通道、段落标记或速度/拍号事件"
     ),
     entry!(
         cmd_ids::PROJECT_UPDATE,
@@ -220,7 +221,7 @@ const CORE_TAIL_COMMANDS: &[CommandSpec] = &[
         Route::Document,
         Undo::CoalesceByGesture,
         ClipUpdateArgs,
-        "更新片段名称、时间范围或音频偏移增益与淡入淡出"
+        "更新片段名称、时间范围或音频偏移、增益、淡入淡出、反向、倍速与移调参数"
     ),
     entry!(
         cmd_ids::CLIP_SPLIT,
@@ -285,6 +286,38 @@ const CORE_TAIL_COMMANDS: &[CommandSpec] = &[
         Undo::Snapshot,
         MarkerDeleteArgs,
         "删除指定的工程时间线段落标记"
+    ),
+    entry!(
+        cmd_ids::TEMPO_CREATE,
+        "aurtrack_tempo_create",
+        Route::Document,
+        Undo::Snapshot,
+        TempoCreateArgs,
+        "在指定音乐刻新建工程速度变更事件（支持阶跃与线性斜坡）"
+    ),
+    entry!(
+        cmd_ids::TEMPO_UPDATE,
+        "aurtrack_tempo_update",
+        Route::Document,
+        Undo::CoalesceByGesture,
+        TempoUpdateArgs,
+        "更新工程速度变更事件的时间刻、速度或过渡曲线（支持手势合并撤销）"
+    ),
+    entry!(
+        cmd_ids::TEMPO_DELETE,
+        "aurtrack_tempo_delete",
+        Route::Document,
+        Undo::Snapshot,
+        TempoDeleteArgs,
+        "按 ID 删除指定的工程速度变更事件"
+    ),
+    entry!(
+        cmd_ids::TIMESIG_SET,
+        "aurtrack_timesig_set",
+        Route::Document,
+        Undo::Snapshot,
+        TimeSigSetArgs,
+        "在指定音乐刻新增、原地更新或移除工程拍号变更事件"
     ),
     entry!(
         cmd_ids::HISTORY_UNDO,

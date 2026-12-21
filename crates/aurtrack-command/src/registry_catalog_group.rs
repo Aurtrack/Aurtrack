@@ -4,10 +4,10 @@ use schemars::{JsonSchema, schema_for};
 use crate::args::{
     DeviceAddClapArgs, DeviceAddGroupArgs, DeviceRebindGroupArgs, DeviceRemoveArgs,
     DeviceReorderArgs, DeviceSetBypassArgs, DeviceSetParamArgs, DeviceSetPolyphonyArgs,
-    GroupAddNodeArgs, GroupAddRepeatZoneArgs, GroupConnectArgs, GroupDisconnectArgs,
-    GroupDuplicateArgs, GroupDuplicateNodesArgs, GroupRemoveNodesArgs, GroupResetBuiltinArgs,
-    GroupSetConnectionMutedArgs, GroupSetGraphArgs, GroupSetInterfaceArgs, GroupSetNodeBypassArgs,
-    GroupSetNodeParamArgs, GroupUnwrapNodeArgs, GroupWrapSelectionArgs,
+    DeviceSetSidechainArgs, GroupAddNodeArgs, GroupAddRepeatZoneArgs, GroupConnectArgs,
+    GroupDisconnectArgs, GroupDuplicateArgs, GroupDuplicateNodesArgs, GroupRemoveNodesArgs,
+    GroupResetBuiltinArgs, GroupSetConnectionMutedArgs, GroupSetGraphArgs, GroupSetInterfaceArgs,
+    GroupSetNodeBypassArgs, GroupSetNodeParamArgs, GroupUnwrapNodeArgs, GroupWrapSelectionArgs,
 };
 use crate::protocol::{CommandRoute as Route, CommandSpec, UndoPolicy as Undo};
 use crate::registry::cmd_ids;
@@ -94,6 +94,14 @@ pub(crate) const DEVICE_AND_GROUP_COMMANDS: &[CommandSpec] = &[
         Undo::Snapshot,
         DeviceReorderArgs,
         "调整轨道或总线设备链中指定设备槽的排列顺序"
+    ),
+    entry!(
+        cmd_ids::DEVICE_SET_SIDECHAIN,
+        "aurtrack_device_set_sidechain",
+        Route::Document,
+        Undo::Snapshot,
+        DeviceSetSidechainArgs,
+        "为轨道、自定义总线或主总线上的设备槽绑定或清除侧链输入源"
     ),
     entry!(
         cmd_ids::GROUP_DUPLICATE,

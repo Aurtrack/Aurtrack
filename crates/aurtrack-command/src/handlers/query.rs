@@ -1,8 +1,12 @@
 use std::path::Path;
 
-use aurtrack_core::{AssetId, AutomationLaneId, BusId, ClipId, GroupId, MarkerId, NodeId, TrackId};
+use aurtrack_core::{
+    AssetId, AutomationLaneId, BusId, ClipId, GroupId, MarkerId, NodeId, TempoEventId,
+    TimeSigEventId, TrackId,
+};
 use aurtrack_doc::{ClipContent, MASTER_BUS_ID, Project, Track};
 use aurtrack_graph::NodeGroup;
+use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::args::{EmptyArgs, ProjectQueryArgs};
@@ -47,13 +51,18 @@ pub(crate) fn handle_project_query(project: &Project, raw: Value) -> Result<Valu
         ["assets", asset_id] => query_asset(project, asset_id, &args),
         ["automation"] => query_automation(project, &args),
         ["automation", lane_id] => query_automation_lane(project, lane_id, &args),
-        ["markers"] => query_markers(project, &args),
+        ["markers"] => query_slice(&project.markers, &args),
         ["markers", marker_id] => query_marker(project, marker_id, &args),
+        ["tempo_events"] => query_slice(&project.tempo_events, &args),
+        ["tempo_events", event_id] => query_tempo_event(project, event_id, &args),
+        ["time_sig_events"] => query_slice(&project.time_sig_events, &args),
+        ["time_sig_events", event_id] => query_time_sig_event(project, event_id, &args),
         _ => Err(CommandError::InvalidArgs(format!(
             "不支持的查询路径 `{}`，可用路径：/tracks、/tracks/{{id}}、/tracks/{{id}}/clips、\
              /tracks/{{id}}/clips/{{cid}}、/buses、/buses/{{id}}、/master_devices、\
              /master_devices/{{id}}、/groups、/groups/{{gid}}、/assets、/assets/{{aid}}、\
-             /automation、/automation/{{id}}、/markers、/markers/{{id}}",
+             /automation、/automation/{{id}}、/markers、/markers/{{id}}、\
+             /tempo_events、/tempo_events/{{id}}、/time_sig_events、/time_sig_events/{{id}}",
             args.path
         ))),
     }
@@ -74,7 +83,7 @@ fn parse_query_path(path: &str) -> Result<Vec<&str>, CommandError> {
         .collect();
     if segments.is_empty() {
         return Err(CommandError::InvalidArgs(
-            "查询路径不能为空，请指定如 /tracks、/buses、/master_devices、/groups、/assets、/automation 或 /markers"
+            "查询路径不能为空，请指定如 /tracks、/buses、/master_devices、/groups、/assets、/automation、/markers、/tempo_events 或 /time_sig_events"
                 .to_owned(),
         ));
     }
@@ -200,6 +209,10 @@ fn query_clip(
             fade_out_frames,
             fade_in_curve,
             fade_out_curve,
+            reversed,
+            playback_rate,
+            pitch_semitones,
+            preserve_pitch,
         } => Ok(json!({
             "path": args.path,
             "track_id": track.id,
@@ -216,6 +229,10 @@ fn query_clip(
                 "fade_out_frames": fade_out_frames,
                 "fade_in_curve": fade_in_curve,
                 "fade_out_curve": fade_out_curve,
+                "reversed": reversed,
+                "playback_rate": playback_rate,
+                "pitch_semitones": pitch_semitones,
+                "preserve_pitch": preserve_pitch,
             }
         })),
         _ => Err(CommandError::InternalError(
@@ -274,20 +291,7 @@ fn query_bus(
 }
 
 fn query_master_devices(project: &Project, args: &ProjectQueryArgs) -> Result<Value, CommandError> {
-    let total = project.master_devices.len();
-    let (start, end, limit) = page_bounds(total, args)?;
-    let mut items = Vec::with_capacity(end - start);
-    for device in &project.master_devices[start..end] {
-        items.push(to_json(device)?);
-    }
-
-    Ok(json!({
-        "path": args.path,
-        "total": total,
-        "offset": args.offset,
-        "limit": limit,
-        "items": items,
-    }))
+    query_slice(&project.master_devices, args)
 }
 
 fn query_master_device(
@@ -430,12 +434,12 @@ fn query_automation_lane(
     }))
 }
 
-fn query_markers(project: &Project, args: &ProjectQueryArgs) -> Result<Value, CommandError> {
-    let total = project.markers.len();
+fn query_slice<T: Serialize>(slice: &[T], args: &ProjectQueryArgs) -> Result<Value, CommandError> {
+    let total = slice.len();
     let (start, end, limit) = page_bounds(total, args)?;
     let mut items = Vec::with_capacity(end - start);
-    for marker in &project.markers[start..end] {
-        items.push(to_json(marker)?);
+    for item in &slice[start..end] {
+        items.push(to_json(item)?);
     }
 
     Ok(json!({
@@ -461,6 +465,40 @@ fn query_marker(
     Ok(json!({
         "path": args.path,
         "marker": to_json(marker)?,
+    }))
+}
+
+fn query_tempo_event(
+    project: &Project,
+    raw_event_id: &str,
+    args: &ProjectQueryArgs,
+) -> Result<Value, CommandError> {
+    let event_id = TempoEventId::new(raw_event_id)?;
+    let Some(event) = project.find_tempo_event(&event_id) else {
+        return Err(CommandError::NotFound(format!(
+            "速度事件 `{event_id}` 不存在"
+        )));
+    };
+    Ok(json!({
+        "path": args.path,
+        "tempo_event": to_json(event)?,
+    }))
+}
+
+fn query_time_sig_event(
+    project: &Project,
+    raw_event_id: &str,
+    args: &ProjectQueryArgs,
+) -> Result<Value, CommandError> {
+    let event_id = TimeSigEventId::new(raw_event_id)?;
+    let Some(event) = project.find_time_sig_event(&event_id) else {
+        return Err(CommandError::NotFound(format!(
+            "拍号事件 `{event_id}` 不存在"
+        )));
+    };
+    Ok(json!({
+        "path": args.path,
+        "time_sig_event": to_json(event)?,
     }))
 }
 

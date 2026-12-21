@@ -129,7 +129,12 @@ pub(crate) fn handle_clip_update(project: &mut Project, raw: Value) -> Result<Va
         || args.fade_out_frames.is_some()
         || args.fade_in_curve.is_some()
         || args.fade_out_curve.is_some();
-    if args.source_offset_frames.is_some() || args.gain.is_some() || has_fade_args {
+    let has_warp_args = args.reversed.is_some()
+        || args.playback_rate.is_some()
+        || args.pitch_semitones.is_some()
+        || args.preserve_pitch.is_some();
+    if args.source_offset_frames.is_some() || args.gain.is_some() || has_fade_args || has_warp_args
+    {
         match &mut clip.content {
             ClipContent::Audio {
                 source_offset_frames,
@@ -138,6 +143,10 @@ pub(crate) fn handle_clip_update(project: &mut Project, raw: Value) -> Result<Va
                 fade_out_frames,
                 fade_in_curve,
                 fade_out_curve,
+                reversed,
+                playback_rate,
+                pitch_semitones,
+                preserve_pitch,
                 ..
             } => {
                 if let Some(offset) = args.source_offset_frames {
@@ -158,6 +167,24 @@ pub(crate) fn handle_clip_update(project: &mut Project, raw: Value) -> Result<Va
                 if let Some(curve) = args.fade_out_curve {
                     *fade_out_curve = curve;
                 }
+                if let Some(rev) = args.reversed {
+                    *reversed = rev;
+                }
+                if let Some(rate) = args.playback_rate {
+                    *playback_rate = rate;
+                }
+                if let Some(semitones) = args.pitch_semitones {
+                    *pitch_semitones = semitones;
+                }
+                if let Some(preserve) = args.preserve_pitch {
+                    *preserve_pitch = preserve;
+                }
+            },
+            ClipContent::Midi { .. } if has_warp_args => {
+                return Err(CommandError::InvalidArgs(format!(
+                    "MIDI 片段 `{}` 不支持 reversed、playback_rate、pitch_semitones 或 preserve_pitch 等音频专用参数",
+                    clip.id
+                )));
             },
             ClipContent::Midi { .. } if has_fade_args => {
                 return Err(CommandError::ValidationFailed(

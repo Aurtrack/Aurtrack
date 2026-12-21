@@ -24,7 +24,10 @@ mod registry_catalog_group;
 mod registry_catalog_runtime;
 mod session_history;
 
-pub use args::{BusSendSetArgs, ExtensionListArgs, ExtensionRunArgs, RenderStemsArgs};
+pub use args::{
+    BusSendSetArgs, DeviceSetSidechainArgs, ExtensionListArgs, ExtensionRunArgs, RenderStemsArgs,
+    TempoCreateArgs, TempoDeleteArgs, TempoUpdateArgs, TimeSigSetArgs,
+};
 pub use error::{CommandError, ErrorBody};
 pub use protocol::{
     CommandRequest, CommandResponse, CommandRoute, CommandSpec, ErrorResponse, UndoPolicy,

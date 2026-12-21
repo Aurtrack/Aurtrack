@@ -14,6 +14,7 @@ pub(crate) mod marker;
 pub(crate) mod project;
 pub(crate) mod query;
 pub(crate) mod summary;
+pub(crate) mod tempo;
 pub(crate) mod track;
 
 use aurtrack_doc::{MixerChannel, Project, Track, project_json_schema};
@@ -124,6 +125,7 @@ pub(crate) fn is_project_mutation(cmd: &str) -> bool {
             | cmd_ids::DEVICE_SET_POLYPHONY
             | cmd_ids::DEVICE_REBIND_GROUP
             | cmd_ids::DEVICE_REORDER
+            | cmd_ids::DEVICE_SET_SIDECHAIN
             | cmd_ids::GROUP_DUPLICATE
             | cmd_ids::GROUP_SET_GRAPH
             | cmd_ids::GROUP_ADD_NODE
@@ -150,6 +152,10 @@ pub(crate) fn is_project_mutation(cmd: &str) -> bool {
             | cmd_ids::MARKER_CREATE
             | cmd_ids::MARKER_UPDATE
             | cmd_ids::MARKER_DELETE
+            | cmd_ids::TEMPO_CREATE
+            | cmd_ids::TEMPO_UPDATE
+            | cmd_ids::TEMPO_DELETE
+            | cmd_ids::TIMESIG_SET
             | cmd_ids::AUTOMATION_LANE_CREATE
             | cmd_ids::AUTOMATION_LANE_DELETE
             | cmd_ids::AUTOMATION_LANE_SET_ENABLED
@@ -184,6 +190,7 @@ pub(crate) fn execute_project_mutation(
         cmd_ids::DEVICE_SET_POLYPHONY => device::handle_device_set_polyphony(project, args),
         cmd_ids::DEVICE_REBIND_GROUP => device_manage::handle_device_rebind_group(project, args),
         cmd_ids::DEVICE_REORDER => device_manage::handle_device_reorder(project, args),
+        cmd_ids::DEVICE_SET_SIDECHAIN => device_manage::handle_device_set_sidechain(project, args),
         cmd_ids::GROUP_DUPLICATE => group::handle_group_duplicate(project, args),
         cmd_ids::GROUP_SET_GRAPH => group::handle_group_set_graph(project, args),
         cmd_ids::GROUP_ADD_NODE => group_nodes::handle_group_add_node(project, args),
@@ -212,6 +219,10 @@ pub(crate) fn execute_project_mutation(
         cmd_ids::MARKER_CREATE => marker::handle_marker_create(project, args),
         cmd_ids::MARKER_UPDATE => marker::handle_marker_update(project, args),
         cmd_ids::MARKER_DELETE => marker::handle_marker_delete(project, args),
+        cmd_ids::TEMPO_CREATE => tempo::handle_tempo_create(project, args),
+        cmd_ids::TEMPO_UPDATE => tempo::handle_tempo_update(project, args),
+        cmd_ids::TEMPO_DELETE => tempo::handle_tempo_delete(project, args),
+        cmd_ids::TIMESIG_SET => tempo::handle_timesig_set(project, args),
         cmd_ids::AUTOMATION_LANE_CREATE => automation::handle_automation_lane_create(project, args),
         cmd_ids::AUTOMATION_LANE_DELETE => automation::handle_automation_lane_delete(project, args),
         cmd_ids::AUTOMATION_LANE_SET_ENABLED => {

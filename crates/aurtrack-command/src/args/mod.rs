@@ -5,6 +5,7 @@ pub mod group;
 pub mod marker;
 pub mod project;
 pub mod runtime;
+pub mod tempo;
 pub mod track;
 
 use aurtrack_core::{Gain, Pan};
@@ -25,6 +26,7 @@ pub use self::clip::{
 pub use self::device::{
     DeviceAddClapArgs, DeviceAddGroupArgs, DeviceRebindGroupArgs, DeviceRemoveArgs,
     DeviceReorderArgs, DeviceSetBypassArgs, DeviceSetParamArgs, DeviceSetPolyphonyArgs,
+    DeviceSetSidechainArgs,
 };
 pub use self::group::{
     GroupAddNodeArgs, GroupAddRepeatZoneArgs, GroupConnectArgs, GroupDisconnectArgs,
@@ -44,6 +46,7 @@ pub use self::runtime::{
     TransportMetronomeSetArgs, TransportPlayArgs, TransportSeekArgs, TransportStateArgs,
     TransportStopArgs,
 };
+pub use self::tempo::{TempoCreateArgs, TempoDeleteArgs, TempoUpdateArgs, TimeSigSetArgs};
 pub use self::track::{
     BusCreateArgs, BusDeleteArgs, BusSendSetArgs, BusUpdateArgs, TrackCreateArgs, TrackDeleteArgs,
     TrackSendSetArgs, TrackUnfreezeArgs, TrackUpdateArgs,

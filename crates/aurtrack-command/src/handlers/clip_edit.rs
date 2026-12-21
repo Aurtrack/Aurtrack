@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use aurtrack_core::{ClipId, NoteId, SampleRate, Tempo, Tick, Velocity};
+use aurtrack_core::{ClipId, NoteId, Tick, Velocity};
 use aurtrack_doc::{Clip, ClipContent, Note, Project};
 use serde_json::{Value, json};
 
@@ -52,8 +52,12 @@ pub(crate) fn handle_clip_split(project: &mut Project, raw: Value) -> Result<Val
 
     let split_offset = Tick(args.split_tick.as_i64() - clip_start.as_i64());
     let right_duration = Tick(clip_duration.as_i64() - split_offset.as_i64());
-    let tempo = project.tempo;
-    let sample_rate = project.sample_rate;
+    let tempo_map = project.compile_tempo_map();
+    let start_frame = tempo_map.tick_to_frame(clip_start).as_i64();
+    let split_frame = tempo_map.tick_to_frame(args.split_tick).as_i64();
+    let end_frame = tempo_map.tick_to_frame(clip_end).as_i64();
+    let left_frames = split_frame.saturating_sub(start_frame).max(0) as u64;
+    let right_frames = end_frame.saturating_sub(split_frame).max(0) as u64;
 
     let Some(track) = project.find_track_mut(&args.track_id) else {
         return Err(CommandError::NotFound(format!(
@@ -74,8 +78,7 @@ pub(crate) fn handle_clip_split(project: &mut Project, raw: Value) -> Result<Val
         args.split_tick,
         split_offset,
         right_duration,
-        tempo,
-        sample_rate,
+        (left_frames, right_frames),
     )?;
     track.clips.insert(clip_pos + 1, right_clip);
 
@@ -95,8 +98,7 @@ fn split_clip_content(
     split_tick: Tick,
     split_offset: Tick,
     right_duration: Tick,
-    tempo: Tempo,
-    sample_rate: SampleRate,
+    (left_frames, right_frames): (u64, u64),
 ) -> Result<Clip, CommandError> {
     left_clip.duration = split_offset;
     let right_name = left_clip.name.clone();
@@ -110,21 +112,40 @@ fn split_clip_content(
             fade_out_frames,
             fade_in_curve,
             fade_out_curve,
+            reversed,
+            playback_rate,
+            pitch_semitones,
+            preserve_pitch,
         } => {
-            let left_frames = split_offset.to_frame(tempo, sample_rate).as_i64().max(0) as u64;
-            let right_frames = right_duration.to_frame(tempo, sample_rate).as_i64().max(0) as u64;
             let orig_fade_in = *fade_in_frames;
             let orig_fade_out = *fade_out_frames;
             let in_curve = *fade_in_curve;
             let out_curve = *fade_out_curve;
-            let right_offset = source_offset_frames.saturating_add(left_frames);
+            let orig_offset = *source_offset_frames;
+            let is_reversed = *reversed;
+            let rate = *playback_rate;
+            let semitones = *pitch_semitones;
+            let keep_pitch = *preserve_pitch;
 
+            let (left_offset, right_offset) = if is_reversed {
+                let right_src = ((right_frames as f64) * rate).round().max(0.0) as u64;
+                (orig_offset.saturating_add(right_src), orig_offset)
+            } else {
+                let left_src = ((left_frames as f64) * rate).round().max(0.0) as u64;
+                (orig_offset, orig_offset.saturating_add(left_src))
+            };
+
+            *source_offset_frames = left_offset;
             *fade_in_frames = orig_fade_in.min(left_frames);
             *fade_out_frames = 0;
 
             let right_content = ClipContent::audio(asset_id.clone())
                 .with_source_offset_frames(right_offset)
-                .with_gain(*gain);
+                .with_gain(*gain)
+                .with_reversed(is_reversed)
+                .with_playback_rate(rate)
+                .with_pitch_semitones(semitones)
+                .with_preserve_pitch(keep_pitch);
             Ok(Clip::new(
                 right_clip_id,
                 right_name,
