@@ -95,6 +95,8 @@ define_id!(ParamId, "参数稳定标识。", "prm");
 define_id!(AutomationLaneId, "自动化通道稳定标识。", "aml");
 define_id!(AutomationPointId, "自动化控制点稳定标识。", "amp");
 define_id!(MarkerId, "工程段落标记稳定标识。", "mrk");
+define_id!(TempoEventId, "速度事件稳定标识。", "tmp");
+define_id!(TimeSigEventId, "拍号事件稳定标识。", "tsg");
 
 #[cfg(test)]
 mod tests {
@@ -111,12 +113,18 @@ mod tests {
         let lane = AutomationLaneId::generate();
         let point = AutomationPointId::generate();
         let marker = MarkerId::generate();
+        let tempo = TempoEventId::generate();
+        let time_sig = TimeSigEventId::generate();
         assert!(lane.as_str().starts_with("aml-"));
         assert!(point.as_str().starts_with("amp-"));
         assert!(marker.as_str().starts_with("mrk-"));
+        assert!(tempo.as_str().starts_with("tmp-"));
+        assert!(time_sig.as_str().starts_with("tsg-"));
         assert_eq!(lane.as_str().len(), 4 + 26);
         assert_eq!(point.as_str().len(), 4 + 26);
         assert_eq!(marker.as_str().len(), 4 + 26);
+        assert_eq!(tempo.as_str().len(), 4 + 26);
+        assert_eq!(time_sig.as_str().len(), 4 + 26);
     }
 
     #[test]

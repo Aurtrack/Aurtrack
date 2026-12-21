@@ -115,6 +115,19 @@ pub trait BlockProcessor: Send {
         events: &EventBuffer,
     ) -> Result<(), CoreError>;
 
+    /// 带可选外部侧链输入的立体声块处理入口；未重写时忽略侧链并委托给 `process`。
+    fn process_with_sidechain(
+        &mut self,
+        context: &ProcessContext,
+        input: StereoSlice<'_>,
+        sidechain: Option<StereoSlice<'_>>,
+        output: StereoSliceMut<'_>,
+        events: &EventBuffer,
+    ) -> Result<(), CoreError> {
+        let _ = sidechain;
+        self.process(context, input, output, events)
+    }
+
     /// 保存当前实时处理器状态（供 CLAP 插件工程持久化）。
     fn save_state(&mut self) -> Result<Option<Vec<u8>>, CoreError> {
         Ok(None)
@@ -122,6 +135,52 @@ pub trait BlockProcessor: Send {
 
     /// 恢复处理器状态（在控制线程或停播准备阶段调用）。
     fn load_state(&mut self, _data: &[u8]) -> Result<(), CoreError> {
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct GainCopyProcessor;
+
+    impl BlockProcessor for GainCopyProcessor {
+        fn prepare(&mut self, _sr: SampleRate, _max_frames: usize) -> Result<(), CoreError> {
+            Ok(())
+        }
+
+        fn reset(&mut self) {}
+
+        fn process(
+            &mut self,
+            _context: &ProcessContext,
+            input: StereoSlice<'_>,
+            mut output: StereoSliceMut<'_>,
+            _events: &EventBuffer,
+        ) -> Result<(), CoreError> {
+            output.copy_from(input);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn default_process_with_sidechain_delegates_to_process() -> Result<(), CoreError> {
+        let mut proc = GainCopyProcessor;
+        let ctx = ProcessContext::new(SampleRate::DEFAULT, 2, Frame::ZERO, Tempo::DEFAULT, true);
+        let (in_l, in_r) = ([0.25_f32, -0.5], [0.75_f32, 0.125]);
+        let (sc_l, sc_r) = ([1.0_f32, 1.0], [1.0_f32, 1.0]);
+        let (mut out_l, mut out_r) = ([0.0_f32; 2], [0.0_f32; 2]);
+        let events = EventBuffer::with_capacity(0, 0);
+        proc.process_with_sidechain(
+            &ctx,
+            StereoSlice::new(&in_l, &in_r)?,
+            Some(StereoSlice::new(&sc_l, &sc_r)?),
+            StereoSliceMut::new(&mut out_l, &mut out_r)?,
+            &events,
+        )?;
+        assert_eq!(out_l, in_l);
+        assert_eq!(out_r, in_r);
         Ok(())
     }
 }

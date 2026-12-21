@@ -14,6 +14,7 @@ pub mod error;
 pub mod event;
 pub mod ids;
 pub mod processor;
+pub mod tempo_map;
 pub mod time;
 pub mod units;
 
@@ -25,8 +26,9 @@ pub use error::CoreError;
 pub use event::{EventBuffer, NoteEvent, ParamEvent};
 pub use ids::{
     AssetId, AutomationLaneId, AutomationPointId, BusId, ClipId, GroupId, MarkerId, NodeId, NoteId,
-    ParamId, TrackId,
+    ParamId, TempoEventId, TimeSigEventId, TrackId,
 };
 pub use processor::{BlockProcessor, ParameterDescriptor, ParameterUnit, ProcessContext};
+pub use tempo_map::{BarBeatPosition, TempoCurve, TempoMap, TempoPoint, TimeSigPoint};
 pub use time::{Frame, Latency, SampleRate, TICKS_PER_QUARTER, Tempo, Tick, TimeSignature};
 pub use units::{Gain, MidiPitch, NormalizedValue, Pan, Velocity, safe_clamp_f32, safe_clamp_f64};
