@@ -94,6 +94,7 @@ define_id!(BusId, "混音总线稳定标识。", "bus");
 define_id!(ParamId, "参数稳定标识。", "prm");
 define_id!(AutomationLaneId, "自动化通道稳定标识。", "aml");
 define_id!(AutomationPointId, "自动化控制点稳定标识。", "amp");
+define_id!(MarkerId, "工程段落标记稳定标识。", "mrk");
 
 #[cfg(test)]
 mod tests {
@@ -109,10 +110,13 @@ mod tests {
 
         let lane = AutomationLaneId::generate();
         let point = AutomationPointId::generate();
+        let marker = MarkerId::generate();
         assert!(lane.as_str().starts_with("aml-"));
         assert!(point.as_str().starts_with("amp-"));
+        assert!(marker.as_str().starts_with("mrk-"));
         assert_eq!(lane.as_str().len(), 4 + 26);
         assert_eq!(point.as_str().len(), 4 + 26);
+        assert_eq!(marker.as_str().len(), 4 + 26);
     }
 
     #[test]
