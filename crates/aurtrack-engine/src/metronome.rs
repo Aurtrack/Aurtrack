@@ -1,13 +1,14 @@
 //! 零堆分配的引擎内置节拍器状态机与合成器。
 //!
 //! 继承 crate 根 `#![forbid(unsafe_code)]`，全部状态驻留内联字段，
-//! 适用于音频线程实时块渲染及暂停态录前预备拍（count-in）单次触发。
+//! 基于预编译 `TempoMap` 支持任意速度斜坡与拍号切换，适用于音频线程实时块渲染及
+//! 暂停态录前预备拍（count-in）单次触发。
 
 #![forbid(unsafe_code)]
 
 use std::f32::consts::TAU;
 
-use aurtrack_core::{SampleRate, TICKS_PER_QUARTER, Tempo, TimeSignature, safe_clamp_f32};
+use aurtrack_core::{Frame, SampleRate, TempoMap, Tick, safe_clamp_f32};
 
 /// 节拍器默认线性输出增益（`0.0..=1.0`）。
 pub const DEFAULT_METRONOME_GAIN: f32 = 0.35;
@@ -24,6 +25,9 @@ const CLICK_DURATION_SECONDS: f32 = 0.024;
 /// 指数包络衰减常数（末采样衰减至 `e^-6 ≈ 0.0025`）。
 const DECAY_EXPONENT: f32 = -6.0;
 
+/// 向前微调搜索的音乐刻回退量，用于消除 `frame_to_tick` 舍入导致的拍边界漏检。
+const SEARCH_BACKTRACK_TICKS: i64 = 4;
+
 /// 零堆分配实时节拍器运行态。
 ///
 /// 默认禁用（`enabled = false`），确保离线渲染 `render_offline` 绝不混入滴答音。
@@ -38,7 +42,7 @@ pub struct MetronomeState {
     env: f32,
     env_decay: f32,
     active_samples: u32,
-    last_beat_index: Option<i64>,
+    last_beat_tick: Option<i64>,
 }
 
 impl MetronomeState {
@@ -53,7 +57,7 @@ impl MetronomeState {
             env: 0.0,
             env_decay: 0.0,
             active_samples: 0,
-            last_beat_index: None,
+            last_beat_tick: None,
         }
     }
 
@@ -92,24 +96,22 @@ impl MetronomeState {
         self.active_samples = duration;
     }
 
-    /// 清除最近触发的拍序号（在 `Seek`、`Stop` 或循环回绕时调用，确保重入拍点稳定发声）。
+    /// 清除最近触发的拍刻（在 `Seek`、`Stop` 或循环回绕时调用，确保重入拍点稳定发声）。
     pub fn reset_cursor(&mut self) {
-        self.last_beat_index = None;
+        self.last_beat_tick = None;
     }
 
-    /// 将节拍器点击音叠加到已清洗的立体声输出切片中（全程零堆分配）。
+    /// 按预编译 `TempoMap` 将节拍器点击音叠加到已清洗的立体声输出切片中（全程零堆分配）。
     ///
     /// 即使 `is_playing == false` 或 `enabled == false`，仍会继续渲染尚未衰减完毕的
     /// `active_samples`，以便 `TriggerMetronomeClick` 在录前预备拍中完整发声；
     /// 当既不追踪拍点也无残留衰减时直接返回，保持原输出逐位不变。
-    #[allow(clippy::too_many_arguments)]
     pub fn process_segment(
         &mut self,
         seg_start: i64,
         seg_len: usize,
         is_playing: bool,
-        tempo: Tempo,
-        time_sig: TimeSignature,
+        tempo_map: &TempoMap,
         out_left: &mut [f32],
         out_right: &mut [f32],
     ) {
@@ -117,53 +119,79 @@ impl MetronomeState {
         if len == 0 {
             return;
         }
-        let frames_per_beat = self.frames_per_beat(tempo, time_sig);
-        let track_beats = self.enabled && is_playing && frames_per_beat > 0.0;
-        if !track_beats && self.active_samples == 0 {
+        let seg_end = seg_start.saturating_add(len as i64);
+        let track_beats = self.enabled && is_playing && seg_end > 0;
+        if !track_beats {
+            self.render_click_range(0, len, out_left, out_right);
             return;
         }
 
-        let beats_per_bar = i64::from(time_sig.numerator.max(1));
-        for i in 0..len {
-            if track_beats {
-                let frame = seg_start.saturating_add(i as i64);
-                if frame >= 0 {
-                    let beat_idx = (frame as f64 / frames_per_beat).floor() as i64;
-                    if self.last_beat_index != Some(beat_idx) {
-                        self.last_beat_index = Some(beat_idx);
-                        self.trigger_click(beat_idx.rem_euclid(beats_per_bar) == 0);
-                    }
-                }
-            }
-            if self.active_samples > 0 {
-                let raw = (self.phase * TAU).sin() * self.env * self.gain;
-                let sample = safe_clamp_f32(raw, -1.0, 1.0);
-                out_left[i] = safe_clamp_f32(out_left[i] + sample, -1.0, 1.0);
-                out_right[i] = safe_clamp_f32(out_right[i] + sample, -1.0, 1.0);
-                self.phase += self.phase_inc;
-                if self.phase >= 1.0 {
-                    self.phase -= 1.0;
-                }
-                self.env *= self.env_decay;
-                self.active_samples -= 1;
-            }
+        let mut sample_cursor = 0_usize;
+        if self.last_beat_tick.is_none() && seg_start >= 0 {
+            let (cur_tick, is_downbeat) = beat_at_or_before(tempo_map, seg_start);
+            self.last_beat_tick = Some(cur_tick.as_i64());
+            self.trigger_click(is_downbeat);
         }
+
+        let search_frame = seg_start.max(0);
+        let start_tick = tempo_map.frame_to_tick(Frame(search_frame));
+        let mut cursor = Tick(
+            start_tick
+                .as_i64()
+                .saturating_sub(SEARCH_BACKTRACK_TICKS)
+                .max(0),
+        );
+        let max_steps = len.saturating_add(8);
+
+        for _ in 0..max_steps {
+            let (beat_tick, is_downbeat) = tempo_map.beat_at_or_after(cursor);
+            let beat_frame = tempo_map.tick_to_frame(beat_tick).as_i64();
+            if beat_frame >= seg_end {
+                break;
+            }
+            if beat_frame >= seg_start {
+                let offset = (beat_frame - seg_start) as usize;
+                if offset > sample_cursor {
+                    self.render_click_range(sample_cursor, offset, out_left, out_right);
+                    sample_cursor = offset;
+                }
+                if self.last_beat_tick != Some(beat_tick.as_i64()) {
+                    self.last_beat_tick = Some(beat_tick.as_i64());
+                    self.trigger_click(is_downbeat);
+                }
+            }
+            let next_cursor = Tick(beat_tick.as_i64().saturating_add(1));
+            if next_cursor <= cursor {
+                break;
+            }
+            cursor = next_cursor;
+        }
+
+        self.render_click_range(sample_cursor, len, out_left, out_right);
     }
 
-    fn frames_per_beat(&self, tempo: Tempo, time_sig: TimeSignature) -> f64 {
-        let bpm = tempo.as_f64();
-        if !bpm.is_finite() || bpm <= 0.0 {
-            return 0.0;
+    fn render_click_range(
+        &mut self,
+        start: usize,
+        end: usize,
+        out_left: &mut [f32],
+        out_right: &mut [f32],
+    ) {
+        if self.active_samples == 0 || start >= end {
+            return;
         }
-        let denom = i64::from(time_sig.denominator.max(1));
-        let ticks_per_beat = ((TICKS_PER_QUARTER * 4) / denom).max(1);
-        let value = (ticks_per_beat as f64 / TICKS_PER_QUARTER as f64)
-            * (60.0 / bpm)
-            * f64::from(self.effective_sample_rate());
-        if value.is_finite() && value > 0.0 {
-            value
-        } else {
-            0.0
+        let max_samples = (end - start).min(self.active_samples as usize);
+        for i in start..(start + max_samples) {
+            let raw = (self.phase * TAU).sin() * self.env * self.gain;
+            let sample = safe_clamp_f32(raw, -1.0, 1.0);
+            out_left[i] = safe_clamp_f32(out_left[i] + sample, -1.0, 1.0);
+            out_right[i] = safe_clamp_f32(out_right[i] + sample, -1.0, 1.0);
+            self.phase += self.phase_inc;
+            if self.phase >= 1.0 {
+                self.phase -= 1.0;
+            }
+            self.env *= self.env_decay;
+            self.active_samples -= 1;
         }
     }
 
@@ -175,6 +203,28 @@ impl MetronomeState {
             SampleRate::DEFAULT.as_f32()
         }
     }
+}
+
+/// 查询位于或早于 `frame` 的最近拍边界 `(beat_tick, is_bar_downbeat)`（零分配）。
+fn beat_at_or_before(tempo_map: &TempoMap, frame: i64) -> (Tick, bool) {
+    if frame <= 0 {
+        return (Tick::ZERO, true);
+    }
+    let mut tick = tempo_map.frame_to_tick(Frame(frame)).max(Tick::ZERO);
+    for _ in 0..4 {
+        let pos = tempo_map.bar_beat_at_tick(tick);
+        let beat_tick = Tick(tick.as_i64().saturating_sub(pos.tick_in_beat).max(0));
+        if tempo_map.tick_to_frame(beat_tick).as_i64() <= frame || beat_tick.as_i64() == 0 {
+            let (next_tick, next_downbeat) =
+                tempo_map.beat_at_or_after(Tick(beat_tick.as_i64().saturating_add(1)));
+            if tempo_map.tick_to_frame(next_tick).as_i64() <= frame {
+                return (next_tick, next_downbeat);
+            }
+            return (beat_tick, pos.beat == 1);
+        }
+        tick = Tick(beat_tick.as_i64().saturating_sub(1));
+    }
+    (Tick::ZERO, true)
 }
 
 impl Default for MetronomeState {

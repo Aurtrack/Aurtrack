@@ -64,6 +64,20 @@ static GLOBAL: CountingAlloc = CountingAlloc;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
+fn begin_counting() {
+    ALLOC_COUNT.store(0, Ordering::SeqCst);
+    DEALLOC_COUNT.store(0, Ordering::SeqCst);
+    COUNTING_ENABLED.store(true, Ordering::SeqCst);
+}
+
+fn finish_counting() -> (usize, usize) {
+    COUNTING_ENABLED.store(false, Ordering::SeqCst);
+    (
+        ALLOC_COUNT.load(Ordering::SeqCst),
+        DEALLOC_COUNT.load(Ordering::SeqCst),
+    )
+}
+
 /// 构造多轨循环工程：透明物理钢琴 + 透明减法合成器 + 轨道延迟效果器 + 辅助总线延迟 + 混音台。
 ///
 /// 刻意设置循环终点为 `Tick(173)`（120 BPM / 48 kHz 下为 4325 帧，4325 % 64 = 37），
@@ -71,38 +85,33 @@ type TestResult = Result<(), Box<dyn std::error::Error>>;
 fn build_multitrack_loop_project() -> Result<(Project, NodeId, TrackId), Box<dyn std::error::Error>>
 {
     let fx_bus_id = BusId::new("bus-delay-send")?;
-    let bus_delay_node = NodeId::new("nde-bus-delay")?;
     let delay_bus = Bus::new(fx_bus_id.clone(), "DelaySend")
         .with_mixer(MixerChannel::new().with_gain(Gain::new(0.6)))
         .with_device(
-            DeviceSlot::node_group(bus_delay_node, GroupId::new(PRESET_FX_DELAY)?)
-                .with_node_param("time_ms", 65.0)
-                .with_node_param("feedback", 0.35)
-                .with_node_param("mix", 0.5),
+            DeviceSlot::node_group(
+                NodeId::new("nde-bus-delay")?,
+                GroupId::new(PRESET_FX_DELAY)?,
+            )
+            .with_node_param("time_ms", 65.0)
+            .with_node_param("feedback", 0.35)
+            .with_node_param("mix", 0.5),
         );
 
+    let mk_note = |id: &str, pitch: u8, start: i64, dur: i64, vel: f32| {
+        Ok::<_, Box<dyn std::error::Error>>(
+            Note::new(
+                NoteId::new(id)?,
+                MidiPitch::new(pitch)?,
+                Tick(start),
+                Tick(dur),
+            )
+            .with_velocity(Velocity::new(vel)),
+        )
+    };
     let piano_notes = vec![
-        Note::new(
-            NoteId::new("nte-p1")?,
-            MidiPitch::new(60)?,
-            Tick(0),
-            Tick(80),
-        )
-        .with_velocity(Velocity::new(0.85)),
-        Note::new(
-            NoteId::new("nte-p2")?,
-            MidiPitch::new(64)?,
-            Tick(40),
-            Tick(90),
-        )
-        .with_velocity(Velocity::new(0.8)),
-        Note::new(
-            NoteId::new("nte-p3")?,
-            MidiPitch::new(67)?,
-            Tick(90),
-            Tick(70),
-        )
-        .with_velocity(Velocity::new(0.75)),
+        mk_note("nte-p1", 60, 0, 80, 0.85)?,
+        mk_note("nte-p2", 64, 40, 90, 0.8)?,
+        mk_note("nte-p3", 67, 90, 70, 0.75)?,
     ];
     let piano_clip = Clip::new_midi(
         ClipId::new("clp-piano")?,
@@ -133,20 +142,8 @@ fn build_multitrack_loop_project() -> Result<(Project, NodeId, TrackId), Box<dyn
         .with_clip(piano_clip);
 
     let synth_notes = vec![
-        Note::new(
-            NoteId::new("nte-s1")?,
-            MidiPitch::new(48)?,
-            Tick(0),
-            Tick(150),
-        )
-        .with_velocity(Velocity::new(0.75)),
-        Note::new(
-            NoteId::new("nte-s2")?,
-            MidiPitch::new(55)?,
-            Tick(85),
-            Tick(80),
-        )
-        .with_velocity(Velocity::new(0.7)),
+        mk_note("nte-s1", 48, 0, 150, 0.75)?,
+        mk_note("nte-s2", 55, 85, 80, 0.7)?,
     ];
     let synth_clip = Clip::new_midi(
         ClipId::new("clp-synth")?,
@@ -204,9 +201,7 @@ fn realtime_zero_alloc_multitrack_loop_200_blocks() -> TestResult {
     let mut telemetry_count = 0_usize;
 
     // 启动严格堆分配/释放计数：200 个 64 帧循环块叠加节拍器、手势调参与遥测拉取必须 0 分配、0 释放。
-    ALLOC_COUNT.store(0, Ordering::SeqCst);
-    DEALLOC_COUNT.store(0, Ordering::SeqCst);
-    COUNTING_ENABLED.store(true, Ordering::SeqCst);
+    begin_counting();
 
     let mut observed_frame = Frame::ZERO;
     for block_idx in 0..200_usize {
@@ -232,8 +227,7 @@ fn realtime_zero_alloc_multitrack_loop_200_blocks() -> TestResult {
             renderer.process_block(slice);
         }
         for idx in 0..DEFAULT_BLOCK_SIZE {
-            let l = out_left[idx];
-            let r = out_right[idx];
+            let (l, r) = (out_left[idx], out_right[idx]);
             if !l.is_finite() || !r.is_finite() {
                 all_finite = false;
             }
@@ -245,28 +239,18 @@ fn realtime_zero_alloc_multitrack_loop_200_blocks() -> TestResult {
         observed_frame = ctrl.current_frame_relaxed();
     }
 
-    COUNTING_ENABLED.store(false, Ordering::SeqCst);
-    let allocs = ALLOC_COUNT.load(Ordering::SeqCst);
-    let deallocs = DEALLOC_COUNT.load(Ordering::SeqCst);
-
+    let (allocs, deallocs) = finish_counting();
     assert!(all_finite, "200 个循环块输出样本必须全部有限");
     assert!(
         max_peak > 0.05,
-        "多轨钢琴+合成器+延迟循环工程应产生清晰信号，实测峰值 {max_peak}"
+        "多轨工程应产生清晰信号，实测峰值 {max_peak}"
     );
     assert_eq!(telemetry_count, 200, "每块应产出一帧无锁遥测数据");
-    assert_eq!(
-        observed_frame,
-        renderer.transport_frame(),
-        "共享原子走带游标应与渲染器末帧严格一致"
-    );
-    assert_eq!(
-        allocs, 0,
-        "音频线程 200 块循环渲染期间发生堆分配：{allocs} 次"
-    );
+    assert_eq!(observed_frame, renderer.transport_frame());
+    assert_eq!(allocs, 0, "音频线程 200 块循环渲染发生堆分配：{allocs} 次");
     assert_eq!(
         deallocs, 0,
-        "音频线程 200 块循环渲染期间发生堆释放：{deallocs} 次"
+        "音频线程 200 块循环渲染发生堆释放：{deallocs} 次"
     );
     Ok(())
 }
@@ -281,7 +265,6 @@ fn realtime_and_offline_render_are_bit_exact_with_loop_enabled() -> TestResult {
     let media = LoadedMediaBank::new(project.sample_rate);
     let total_frames = 200 * DEFAULT_BLOCK_SIZE;
 
-    // 路径 1：实时 EngineRenderer 按 64 帧块连续渲染（启用非对齐循环边界）。
     let session = PreparedSession::compile(&project, &media, &NoopPluginFactory)?;
     let (mut ctrl, mut renderer) = create_engine_pair(session, project.sample_rate);
     ctrl.play()?;
@@ -296,7 +279,6 @@ fn realtime_and_offline_render_are_bit_exact_with_loop_enabled() -> TestResult {
         pos = end;
     }
 
-    // 路径 2：离线 render_offline 渲染同一多轨循环工程。
     let offline = render_offline(
         &project,
         &media,
@@ -307,33 +289,14 @@ fn realtime_and_offline_render_are_bit_exact_with_loop_enabled() -> TestResult {
 
     assert_eq!(offline.sample_rate, project.sample_rate);
     assert_eq!(offline.frames(), total_frames);
+    assert!(offline.analysis.peak_left > 0.05 && offline.analysis.peak_right > 0.05);
     assert!(
-        offline.analysis.peak_left > 0.05 && offline.analysis.peak_right > 0.05,
-        "多轨循环工程离线渲染左右声道均应有清晰信号：{:?}",
-        offline.analysis
-    );
-    assert!(
-        offline.analysis.integrated_lufs > -60.0 && offline.analysis.integrated_lufs.is_finite(),
-        "离线渲染响度体检值异常：{}",
-        offline.analysis.integrated_lufs
+        offline.analysis.integrated_lufs > -60.0 && offline.analysis.integrated_lufs.is_finite()
     );
 
-    // 逐样本逐位严格比对（to_bits 确保连符号零与最低有效位均完全一致）。
     for idx in 0..total_frames {
-        assert_eq!(
-            rt_left[idx].to_bits(),
-            offline.left[idx].to_bits(),
-            "左声道第 {idx} 帧实时 ({}) 与离线 ({}) 不一致",
-            rt_left[idx],
-            offline.left[idx]
-        );
-        assert_eq!(
-            rt_right[idx].to_bits(),
-            offline.right[idx].to_bits(),
-            "右声道第 {idx} 帧实时 ({}) 与离线 ({}) 不一致",
-            rt_right[idx],
-            offline.right[idx]
-        );
+        assert_eq!(rt_left[idx].to_bits(), offline.left[idx].to_bits());
+        assert_eq!(rt_right[idx].to_bits(), offline.right[idx].to_bits());
     }
     Ok(())
 }
@@ -413,15 +376,11 @@ fn realtime_zero_alloc_with_active_automation_and_swap() -> TestResult {
     let mut out_right = [0.0_f32; DEFAULT_BLOCK_SIZE];
     let mut pending_swap = Some(swap_session);
 
-    ALLOC_COUNT.store(0, Ordering::SeqCst);
-    DEALLOC_COUNT.store(0, Ordering::SeqCst);
-    COUNTING_ENABLED.store(true, Ordering::SeqCst);
-
+    begin_counting();
     for block_idx in 0..200_usize {
         if block_idx == 64
             && let Some(next) = pending_swap.take()
         {
-            // `swap_session` 在控制线程侧执行 `Box::new` 封装；暂停计数仅统计音频线程 `process_block`。
             COUNTING_ENABLED.store(false, Ordering::SeqCst);
             let _ = ctrl.swap_session(next);
             COUNTING_ENABLED.store(true, Ordering::SeqCst);
@@ -431,9 +390,7 @@ fn realtime_zero_alloc_with_active_automation_and_swap() -> TestResult {
         }
     }
 
-    COUNTING_ENABLED.store(false, Ordering::SeqCst);
-    let allocs = ALLOC_COUNT.load(Ordering::SeqCst);
-    let deallocs = DEALLOC_COUNT.load(Ordering::SeqCst);
+    let (allocs, deallocs) = finish_counting();
     assert_eq!(allocs, 0, "自动化实时渲染与热替换期间发生堆分配：{allocs}");
     assert_eq!(
         deallocs, 0,
@@ -454,7 +411,6 @@ fn realtime_zero_alloc_with_master_devices_and_submix_bus_routing() -> TestResul
     let submix_bus_id = BusId::new("bus-submix")?;
     let master_fx_id = NodeId::new("nde-master-delay")?;
 
-    // 上游子混音总线输出至主总线并向原 delay 总线发送；所有轨道经子混音汇聚，主总线挂载透明节点组效果器。
     let submix_bus = Bus::new(submix_bus_id.clone(), "Submix")
         .with_mixer(MixerChannel::new().with_gain(Gain::new(0.85)))
         .with_send(BusSend::new(fx_bus_id.clone(), Gain::new(0.25)));
@@ -498,10 +454,7 @@ fn realtime_zero_alloc_with_master_devices_and_submix_bus_routing() -> TestResul
     let mut pending_swap = Some(swap_session);
     let mut saw_bus_peaks = false;
 
-    ALLOC_COUNT.store(0, Ordering::SeqCst);
-    DEALLOC_COUNT.store(0, Ordering::SeqCst);
-    COUNTING_ENABLED.store(true, Ordering::SeqCst);
-
+    begin_counting();
     for block_idx in 0..160_usize {
         if block_idx == 32 {
             let _ = ctrl.set_device_param(&master_fx_id, master_mix_param, 0.35);
@@ -524,9 +477,7 @@ fn realtime_zero_alloc_with_master_devices_and_submix_bus_routing() -> TestResul
         }
     }
 
-    COUNTING_ENABLED.store(false, Ordering::SeqCst);
-    let allocs = ALLOC_COUNT.load(Ordering::SeqCst);
-    let deallocs = DEALLOC_COUNT.load(Ordering::SeqCst);
+    let (allocs, deallocs) = finish_counting();
     assert!(saw_bus_peaks, "遥测帧应同时汇报两条总线的非零电平峰值");
     assert_eq!(
         allocs, 0,

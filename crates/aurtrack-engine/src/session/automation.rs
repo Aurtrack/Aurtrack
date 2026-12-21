@@ -1,4 +1,4 @@
-use aurtrack_core::NodeId;
+use aurtrack_core::{NodeId, TempoMap};
 use aurtrack_doc::{AutomationTarget, DeviceSlot, Project, Track};
 
 use super::{CompiledDevice, CompiledTrack, PreparedSession};
@@ -12,11 +12,11 @@ pub(super) fn attach_project_automation(project: &Project, session: &mut Prepare
     if project.automation.is_empty() {
         return;
     }
-    let tempo = project.tempo;
-    let sample_rate = project.sample_rate;
 
     for lane in &project.automation {
-        let Some(compiled) = CompiledAutomationLane::compile(lane, tempo, sample_rate) else {
+        let Some(compiled) =
+            CompiledAutomationLane::compile_with_tempo_map(lane, &session.tempo_map)
+        else {
             continue;
         };
         bind_compiled_lane(project, session, &lane.target, compiled);
@@ -48,13 +48,12 @@ pub(super) fn attach_project_automation(project: &Project, session: &mut Prepare
 pub(super) fn attach_track_device_automation(
     project: &Project,
     doc_track: &Track,
+    tempo_map: &TempoMap,
     compiled_track: &mut CompiledTrack,
 ) {
     if project.automation.is_empty() || compiled_track.devices.is_empty() {
         return;
     }
-    let tempo = project.tempo;
-    let sample_rate = project.sample_rate;
 
     for lane in &project.automation {
         let AutomationTarget::DeviceParam {
@@ -74,7 +73,7 @@ pub(super) fn attach_track_device_automation(
         else {
             continue;
         };
-        let Some(compiled) = CompiledAutomationLane::compile(lane, tempo, sample_rate) else {
+        let Some(compiled) = CompiledAutomationLane::compile_with_tempo_map(lane, tempo_map) else {
             continue;
         };
         insert_device_param_lane(slot, device, param_key, compiled);

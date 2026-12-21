@@ -1,16 +1,16 @@
-use std::cmp::Reverse;
-use std::collections::{BTreeMap, BinaryHeap};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use aurtrack_core::{
     AssetId, BlockProcessor, BusId, DEFAULT_BLOCK_SIZE, Frame, GroupId, NodeId, NoteEvent,
-    ParamEvent, StereoBlock, TrackId, safe_clamp_f32,
+    ParamEvent, StereoBlock, TempoMap, TempoPoint, TimeSigPoint, TrackId, safe_clamp_f32,
 };
 use aurtrack_doc::{Bus, DeviceSlot, FadeCurve, MASTER_BUS_ID, Project, Track, validate_project};
 use aurtrack_dsp::{MAX_POLYPHONY, MIN_POLYPHONY, compile_group};
 
 use super::automation::{attach_project_automation, attach_track_device_automation};
-use super::events::compile_track_events;
+use super::dag::plan_routing_dag;
+use super::events::{StretchCache, compile_track_events};
 use super::pdc_plan::{RawBus, RawSend, RawTrack, resolve_global_pdc};
 use super::signature::{hash_clap_slot, hash_node_group_slot};
 use super::{
@@ -26,6 +26,7 @@ struct CompileDeps<'a> {
     media: &'a LoadedMediaBank,
     plugins: &'a dyn PluginFactory,
     dsp_backend: &'a dyn DspBackendFactory,
+    device_taps: &'a BTreeMap<NodeId, usize>,
 }
 
 pub(super) fn compile_session(
@@ -35,19 +36,24 @@ pub(super) fn compile_session(
     dsp_backend: &dyn DspBackendFactory,
 ) -> Result<PreparedSession, EngineError> {
     validate_project(project)?;
-
-    let deps = CompileDeps {
-        media,
-        plugins,
-        dsp_backend,
-    };
+    ensure_media_sample_rate(project, media)?;
 
     let sample_rate = project.sample_rate;
     let tempo = project.tempo;
-    ensure_media_sample_rate(project, media)?;
+    let tempo_map = project.compile_tempo_map();
+    let tempo_points: Vec<TempoPoint> = project
+        .tempo_events
+        .iter()
+        .map(|ev| TempoPoint::new(ev.tick, ev.bpm, ev.curve))
+        .collect();
+    let time_sig_points: Vec<TimeSigPoint> = project
+        .time_sig_events
+        .iter()
+        .map(|ev| TimeSigPoint::new(ev.tick, ev.signature))
+        .collect();
 
-    let loop_start = project.loop_start.to_frame(tempo, sample_rate);
-    let loop_end = project.loop_end.to_frame(tempo, sample_rate);
+    let loop_start = tempo_map.tick_to_frame(project.loop_start);
+    let loop_end = tempo_map.tick_to_frame(project.loop_end);
     if project.loop_enabled && loop_end <= loop_start {
         return Err(EngineError::InvalidConfig(format!(
             "循环帧区间非法：起帧 {} 不小于终帧 {}",
@@ -55,41 +61,59 @@ pub(super) fn compile_session(
             loop_end.as_i64()
         )));
     }
-    let total_frames = project.total_ticks().to_frame(tempo, sample_rate);
+    let total_ticks = project.total_ticks();
+    let total_frames = tempo_map.tick_to_frame(total_ticks);
 
-    let (bus_topo_order, bus_index_map) = toposort_buses(project)?;
+    let dag = plan_routing_dag(project)?;
+    let deps = CompileDeps {
+        media,
+        plugins,
+        dsp_backend,
+        device_taps: &dag.device_taps,
+    };
 
     let any_bus_solo = project.buses.iter().any(|bus| bus.mixer.solo);
     let mut raw_buses = Vec::with_capacity(project.buses.len());
-    for &project_idx in &bus_topo_order {
-        let bus = &project.buses[project_idx];
+    for (project_idx, bus) in project.buses.iter().enumerate() {
         raw_buses.push(compile_bus(
             bus,
             project_idx,
             project,
             deps,
-            &bus_index_map,
+            &dag.bus_index_map,
+            dag.bus_post_taps[project_idx],
             any_bus_solo,
         )?);
     }
 
     let any_track_solo = project.tracks.iter().any(|track| track.mixer.solo);
+    let mut stretch_cache: StretchCache = BTreeMap::new();
     let mut raw_tracks = Vec::with_capacity(project.tracks.len());
-    for track in &project.tracks {
+    for (track_idx, track) in project.tracks.iter().enumerate() {
         raw_tracks.push(compile_track(
             track,
             project,
             deps,
-            &bus_index_map,
+            &dag.bus_index_map,
+            &tempo_map,
+            &mut stretch_cache,
+            dag.track_pre_taps[track_idx],
+            dag.track_post_taps[track_idx],
             any_track_solo,
         )?);
     }
 
-    let master_devices = compile_device_chain(&project.master_devices, project, deps)?;
-    let master_chain_latency = sum_active_latency(&master_devices);
-
-    let (tracks, buses, total_pdc_latency) =
-        resolve_global_pdc(raw_tracks, raw_buses, master_chain_latency);
+    let mut master_devices = compile_device_chain(&project.master_devices, project, deps)?;
+    let (tracks, buses, total_pdc_latency) = resolve_global_pdc(
+        raw_tracks,
+        raw_buses,
+        &mut master_devices,
+        &dag.exec_order,
+        &dag.tap_keys,
+    );
+    let sidechain_taps = (0..dag.tap_keys.len())
+        .map(|_| StereoBlock::with_capacity(DEFAULT_BLOCK_SIZE))
+        .collect();
     let master_audible = !project.master.muted;
     let master_mixer = ChannelMixerState::new(project.master, master_audible, sample_rate);
 
@@ -97,7 +121,13 @@ pub(super) fn compile_session(
         sample_rate,
         tempo,
         time_signature: project.time_signature,
+        tempo_map,
+        tempo_points,
+        time_sig_points,
         loop_enabled: project.loop_enabled,
+        loop_start_tick: project.loop_start,
+        loop_end_tick: project.loop_end,
+        total_ticks,
         loop_start,
         loop_end,
         total_frames,
@@ -108,6 +138,8 @@ pub(super) fn compile_session(
         master_devices,
         buses,
         tracks,
+        exec_order: dag.exec_order,
+        sidechain_taps,
     };
     attach_project_automation(project, &mut session);
     Ok(session)
@@ -122,7 +154,7 @@ pub(crate) fn compile_isolated_track(
     plugins: &dyn PluginFactory,
     dsp_backend: &dyn DspBackendFactory,
     track_id: &TrackId,
-) -> Result<(CompiledTrack, u32), EngineError> {
+) -> Result<(CompiledTrack, u32, TempoMap), EngineError> {
     validate_project(project)?;
     ensure_media_sample_rate(project, media)?;
 
@@ -132,15 +164,20 @@ pub(crate) fn compile_isolated_track(
         )));
     };
 
+    let empty_taps = BTreeMap::new();
     let deps = CompileDeps {
         media,
         plugins,
         dsp_backend,
+        device_taps: &empty_taps,
     };
     let sample_rate = project.sample_rate;
+    let tempo_map = project.compile_tempo_map();
     let devices = compile_device_chain(&track.devices, project, deps)?;
     let chain_latency = sum_active_latency(&devices);
-    let (note_events, audio_clips) = compile_track_events(track, project, media, sample_rate)?;
+    let mut stretch_cache: StretchCache = BTreeMap::new();
+    let (note_events, audio_clips) =
+        compile_track_events(track, project, media, &tempo_map, &mut stretch_cache)?;
     let empty_note = NoteEvent::AllNotesOff { sample_offset: 0 };
 
     let mut compiled = CompiledTrack {
@@ -158,12 +195,14 @@ pub(crate) fn compile_isolated_track(
         devices,
         note_events,
         audio_clips,
+        pre_fader_tap_idx: None,
+        post_fader_tap_idx: None,
         audition_queue: [empty_note; MAX_AUDITION_EVENTS],
         audition_len: 0,
         pending_all_notes_off: false,
     };
-    attach_track_device_automation(project, track, &mut compiled);
-    Ok((compiled, chain_latency))
+    attach_track_device_automation(project, track, &tempo_map, &mut compiled);
+    Ok((compiled, chain_latency, tempo_map))
 }
 
 fn ensure_media_sample_rate(project: &Project, media: &LoadedMediaBank) -> Result<(), EngineError> {
@@ -177,73 +216,14 @@ fn ensure_media_sample_rate(project: &Project, media: &LoadedMediaBank) -> Resul
     Ok(())
 }
 
-/// 对自定义总线执行确定性 Kahn 拓扑排序（上游子混音总线严格排在下游目标总线之前）。
-///
-/// 同层无依赖总线通过最小堆按原 `project.buses` 下标升序输出，返回 `(原下标拓扑序, BusId -> 拓扑下标)`。
-fn toposort_buses(project: &Project) -> Result<(Vec<usize>, BTreeMap<BusId, usize>), EngineError> {
-    let count = project.buses.len();
-    if count == 0 {
-        return Ok((Vec::new(), BTreeMap::new()));
-    }
-    let mut proj_idx_by_id = BTreeMap::new();
-    for (idx, bus) in project.buses.iter().enumerate() {
-        proj_idx_by_id.insert(bus.id.as_str(), idx);
-    }
-
-    let mut adj = vec![Vec::<usize>::new(); count];
-    let mut in_degree = vec![0_usize; count];
-
-    for (src_idx, bus) in project.buses.iter().enumerate() {
-        let targets =
-            std::iter::once(&bus.output_bus).chain(bus.sends.iter().map(|send| &send.target));
-        for target in targets {
-            if target.as_str() == MASTER_BUS_ID {
-                continue;
-            }
-            if let Some(&dst_idx) = proj_idx_by_id.get(target.as_str()) {
-                adj[src_idx].push(dst_idx);
-                in_degree[dst_idx] += 1;
-            }
-        }
-    }
-
-    let mut ready = BinaryHeap::new();
-    for (idx, &deg) in in_degree.iter().enumerate() {
-        if deg == 0 {
-            ready.push(Reverse(idx));
-        }
-    }
-
-    let mut topo_order = Vec::with_capacity(count);
-    while let Some(Reverse(node)) = ready.pop() {
-        topo_order.push(node);
-        for &next in &adj[node] {
-            in_degree[next] -= 1;
-            if in_degree[next] == 0 {
-                ready.push(Reverse(next));
-            }
-        }
-    }
-
-    if topo_order.len() != count {
-        return Err(EngineError::InvalidConfig(
-            "检测到总线路由环路：无法为自定义总线构建无环执行序".to_owned(),
-        ));
-    }
-
-    let mut bus_index_map = BTreeMap::new();
-    for (topo_idx, &project_idx) in topo_order.iter().enumerate() {
-        bus_index_map.insert(project.buses[project_idx].id.clone(), topo_idx);
-    }
-    Ok((topo_order, bus_index_map))
-}
-
+#[allow(clippy::too_many_arguments)]
 fn compile_bus(
     bus: &Bus,
     project_index: usize,
     project: &Project,
     deps: CompileDeps<'_>,
     bus_index_map: &BTreeMap<BusId, usize>,
+    post_fader_tap_idx: Option<usize>,
     any_bus_solo: bool,
 ) -> Result<RawBus, EngineError> {
     let devices = compile_device_chain(&bus.devices, project, deps)?;
@@ -274,6 +254,7 @@ fn compile_bus(
         sends: Vec::with_capacity(raw_sends.len()),
         send_gain_auto: vec![None; raw_sends.len()],
         devices,
+        post_fader_tap_idx,
         buffer: StereoBlock::with_capacity(DEFAULT_BLOCK_SIZE),
     };
     Ok(RawBus {
@@ -283,11 +264,16 @@ fn compile_bus(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn compile_track(
     track: &Track,
     project: &Project,
     deps: CompileDeps<'_>,
     bus_index_map: &BTreeMap<BusId, usize>,
+    tempo_map: &TempoMap,
+    stretch_cache: &mut StretchCache,
+    pre_fader_tap_idx: Option<usize>,
+    post_fader_tap_idx: Option<usize>,
     any_track_solo: bool,
 ) -> Result<RawTrack, EngineError> {
     let (devices, chain_latency, note_events, audio_clips, is_frozen) =
@@ -305,6 +291,8 @@ fn compile_track(
                 fade_out_frames: 0,
                 fade_in_curve: FadeCurve::Linear,
                 fade_out_curve: FadeCurve::Linear,
+                reversed: false,
+                effective_rate: 1.0,
                 audio: Arc::clone(decoded),
             };
             (Vec::new(), 0, Vec::new(), vec![stem], true)
@@ -312,7 +300,7 @@ fn compile_track(
             let devices = compile_device_chain(&track.devices, project, deps)?;
             let chain_latency = sum_active_latency(&devices);
             let (note_events, audio_clips) =
-                compile_track_events(track, project, deps.media, project.sample_rate)?;
+                compile_track_events(track, project, deps.media, tempo_map, stretch_cache)?;
             (devices, chain_latency, note_events, audio_clips, false)
         };
     let output_bus = resolve_bus_target(&track.output_bus, bus_index_map)?;
@@ -346,6 +334,8 @@ fn compile_track(
         devices,
         note_events,
         audio_clips,
+        pre_fader_tap_idx,
+        post_fader_tap_idx,
         audition_queue: [empty_note; MAX_AUDITION_EVENTS],
         audition_len: 0,
         pending_all_notes_off: false,
@@ -388,6 +378,7 @@ fn compile_device_slot(
     project: &Project,
     deps: CompileDeps<'_>,
 ) -> Result<CompiledDevice, EngineError> {
+    let sidechain_tap_idx = deps.device_taps.get(slot.id()).copied();
     match slot {
         DeviceSlot::NodeGroup {
             id,
@@ -396,6 +387,7 @@ fn compile_device_slot(
             asset_ref,
             polyphony,
             bypassed,
+            sidechain_source: _,
         } => compile_node_group_slot(
             id,
             group_id,
@@ -403,6 +395,7 @@ fn compile_device_slot(
             asset_ref.as_ref(),
             *polyphony,
             *bypassed,
+            sidechain_tap_idx,
             project,
             deps,
         ),
@@ -421,6 +414,7 @@ fn compile_device_slot(
             params,
             state_base64.as_deref(),
             *bypassed,
+            sidechain_tap_idx,
             project,
             deps.plugins,
         ),
@@ -438,6 +432,7 @@ fn compile_node_group_slot(
     asset_ref: Option<&AssetId>,
     polyphony: u16,
     bypassed: bool,
+    sidechain_tap_idx: Option<usize>,
     project: &Project,
     deps: CompileDeps<'_>,
 ) -> Result<CompiledDevice, EngineError> {
@@ -484,6 +479,8 @@ fn compile_node_group_slot(
         bypassed,
         latency,
         processor: Box::new(proc),
+        sidechain_tap_idx,
+        sidechain_pdc: PdcDelayLine::new(0),
         target_params,
         param_automation: Vec::new(),
         pending_initial_params: false,
@@ -500,6 +497,7 @@ fn compile_clap_slot(
     params: &BTreeMap<u32, f64>,
     state_base64: Option<&str>,
     bypassed: bool,
+    sidechain_tap_idx: Option<usize>,
     project: &Project,
     plugins: &dyn PluginFactory,
 ) -> Result<CompiledDevice, EngineError> {
@@ -531,6 +529,8 @@ fn compile_clap_slot(
         bypassed,
         latency,
         processor: proc,
+        sidechain_tap_idx,
+        sidechain_pdc: PdcDelayLine::new(0),
         target_params,
         param_automation: Vec::new(),
         pending_initial_params,

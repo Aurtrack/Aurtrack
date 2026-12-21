@@ -3,6 +3,7 @@ mod backend_factory_tests;
 mod fades_freeze_tests;
 mod m6_routing_master_tests;
 mod m6_stem_normalize_tests;
+mod m7_engine_tests;
 mod metering_tests;
 mod metronome_tests;
 mod mixer_pdc_tests;

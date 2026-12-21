@@ -143,10 +143,9 @@ pub fn render_track_pre_fader_with_dsp_backend(
     let out_frames = usize::try_from(total_frames)
         .map_err(|_| EngineError::Render("单轨预渲染总帧数超出平台内存索引上限".to_owned()))?;
 
-    let (mut track, chain_latency) =
+    let (mut track, chain_latency, tempo_map) =
         compile_isolated_track(project, media, plugins, dsp_backend, track_id)?;
     let sample_rate = project.sample_rate;
-    let tempo = project.tempo;
     let latency = u64::from(chain_latency);
     let render_len = total_frames
         .checked_add(latency)
@@ -182,13 +181,16 @@ pub fn render_track_pre_fader_with_dsp_backend(
 
         collect_track_notes(&mut track, cursor, seg_len, true, &mut scratch.track_notes);
 
-        let ctx = ProcessContext::new(sample_rate, seg_len, cursor, tempo, true);
+        let live_tempo = tempo_map.bpm_at_frame(cursor);
+        let ctx = ProcessContext::new(sample_rate, seg_len, cursor, live_tempo, true);
         let a_is_current = run_device_chain(
             &mut track.devices,
             &ctx,
             &scratch.track_notes,
+            &[],
             &mut scratch.work_a,
             &mut scratch.work_b,
+            &mut scratch.scratch_sidechain,
             &mut scratch.device_events,
         );
         let post_fx = if a_is_current {

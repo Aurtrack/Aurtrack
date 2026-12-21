@@ -1,6 +1,6 @@
 use aurtrack_core::{
     DEFAULT_BLOCK_SIZE, EventBuffer, Frame, NoteEvent, ProcessContext, SampleRate, StereoBlock,
-    Tempo, TimeSignature,
+    Tempo,
 };
 use aurtrack_doc::TrackKind;
 
@@ -9,7 +9,7 @@ use super::scheduler::{collect_track_notes, mix_audio_clips, run_device_chain};
 use crate::control::{MAX_TELEMETRY_BUSES, MAX_TELEMETRY_TRACKS};
 use crate::metronome::MetronomeState;
 use crate::mixer::{ChannelAutomation, sanitize_sample};
-use crate::session::{CompiledBus, CompiledTrack, PreparedSession};
+use crate::session::{CompiledBus, CompiledTrack, ExecStep, PreparedSession};
 
 /// 单子段预分配事件容量上限，音频线程只清零复用，绝不扩容。
 const TRACK_NOTE_BUFFER_CAPACITY: usize = 256;
@@ -21,6 +21,7 @@ pub(crate) struct ScratchBuffers {
     pub(crate) work_a: StereoBlock,
     pub(crate) work_b: StereoBlock,
     pub(super) scratch_send: StereoBlock,
+    pub(crate) scratch_sidechain: StereoBlock,
     pub(super) master_buf: StereoBlock,
     pub(crate) track_notes: Vec<NoteEvent>,
     pub(crate) device_events: EventBuffer,
@@ -32,6 +33,7 @@ impl ScratchBuffers {
             work_a: StereoBlock::with_capacity(DEFAULT_BLOCK_SIZE),
             work_b: StereoBlock::with_capacity(DEFAULT_BLOCK_SIZE),
             scratch_send: StereoBlock::with_capacity(DEFAULT_BLOCK_SIZE),
+            scratch_sidechain: StereoBlock::with_capacity(DEFAULT_BLOCK_SIZE),
             master_buf: StereoBlock::with_capacity(DEFAULT_BLOCK_SIZE),
             track_notes: Vec::with_capacity(TRACK_NOTE_BUFFER_CAPACITY),
             device_events: EventBuffer::with_capacity(
@@ -47,7 +49,6 @@ impl ScratchBuffers {
 pub(super) struct SegmentSpec {
     pub(super) sample_rate: SampleRate,
     pub(super) tempo: Tempo,
-    pub(super) time_signature: TimeSignature,
     pub(super) seg_start: Frame,
     pub(super) seg_len: usize,
     pub(super) is_playing: bool,
@@ -125,17 +126,41 @@ pub(super) fn render_segment(
         let _ = bus.buffer.set_frames(spec.seg_len);
         bus.buffer.clear();
     }
-
-    for (track_idx, track) in session.tracks.iter_mut().enumerate() {
-        let track_peak = process_single_track(track, &mut session.buses, scratch, spec);
-        peaks.merge_track(track_idx, track_peak);
+    for tap in &mut session.sidechain_taps {
+        let _ = tap.set_frames(spec.seg_len);
+        tap.clear();
     }
 
-    for bus_idx in 0..session.buses.len() {
-        let (head, downstream_buses) = session.buses.split_at_mut(bus_idx + 1);
-        let bus = &mut head[bus_idx];
-        let bus_peak = process_single_bus(bus, bus_idx + 1, downstream_buses, scratch, spec);
-        peaks.merge_bus(bus.project_index, bus_peak);
+    // 按统一轨道/总线/侧链 DAG 拓扑序推进执行，确保所有侧链抽头与上游总线均先于消费者就绪。
+    for step_idx in 0..session.exec_order.len() {
+        match session.exec_order[step_idx] {
+            ExecStep::Track(track_idx) => {
+                let track_peak = process_single_track(
+                    &mut session.tracks[track_idx],
+                    &mut session.buses,
+                    &mut session.sidechain_taps,
+                    scratch,
+                    spec,
+                );
+                peaks.merge_track(track_idx, track_peak);
+            },
+            ExecStep::Bus(bus_idx) => {
+                let (before, rest) = session.buses.split_at_mut(bus_idx);
+                let Some((bus, after)) = rest.split_first_mut() else {
+                    continue;
+                };
+                let bus_peak = process_single_bus(
+                    bus,
+                    before,
+                    after,
+                    bus_idx + 1,
+                    &mut session.sidechain_taps,
+                    scratch,
+                    spec,
+                );
+                peaks.merge_bus(bus.project_index, bus_peak);
+            },
+        }
     }
 
     let master_peak = finalize_master_output(session, scratch, spec, out_left, out_right);
@@ -145,8 +170,7 @@ pub(super) fn render_segment(
         spec.seg_start.as_i64(),
         spec.seg_len,
         spec.is_playing,
-        spec.tempo,
-        spec.time_signature,
+        &session.tempo_map,
         out_left,
         out_right,
     );
@@ -155,6 +179,7 @@ pub(super) fn render_segment(
 fn process_single_track(
     track: &mut CompiledTrack,
     buses: &mut [CompiledBus],
+    sidechain_taps: &mut [StereoBlock],
     scratch: &mut ScratchBuffers,
     spec: SegmentSpec,
 ) -> (f32, f32) {
@@ -194,8 +219,10 @@ fn process_single_track(
         &mut track.devices,
         &ctx,
         &scratch.track_notes,
+        sidechain_taps,
         &mut scratch.work_a,
         &mut scratch.work_b,
+        &mut scratch.scratch_sidechain,
         &mut scratch.device_events,
     );
 
@@ -209,6 +236,7 @@ fn process_single_track(
         track,
         post_fx,
         &mut scratch.scratch_send,
+        sidechain_taps,
         buses,
         &mut scratch.master_buf,
         spec,
@@ -219,6 +247,7 @@ fn route_track_outputs(
     track: &mut CompiledTrack,
     post_fx: &mut StereoBlock,
     scratch_send: &mut StereoBlock,
+    sidechain_taps: &mut [StereoBlock],
     buses: &mut [CompiledBus],
     master_buf: &mut StereoBlock,
     spec: SegmentSpec,
@@ -231,11 +260,10 @@ fn route_track_outputs(
         .flatten();
     let solo_allows = !spec.any_track_solo || track.mixer.solo;
 
-    let mut targets = BusTargets {
-        buses,
-        bus_index_offset: 0,
-        master_buf,
-    };
+    // 推子前侧链抽头：采集设备链后、混音台推子前的干净立体声信号。
+    capture_sidechain_tap(track.pre_fader_tap_idx, post_fx, sidechain_taps, seg_len);
+
+    let mut targets = BusTargets::all(buses, master_buf);
 
     // 推子前发送：忽略轨道推子增益与声像，仅受轨级 Mute/Solo 门控并走独立 PDC 延迟线。
     let pre_fader_audible = if active_mute_auto.is_some() {
@@ -279,6 +307,9 @@ fn route_track_outputs(
         )
     };
 
+    // 推子后侧链抽头：采集混音台后、主输出 PDC 延迟前的信号（供各下游消费者按需独立对齐）。
+    capture_sidechain_tap(track.post_fader_tap_idx, post_fx, sidechain_taps, seg_len);
+
     // 推子后发送：使用推子后信号并走各自独立 PDC 延迟线。
     route_sends_for_stage(
         SendStage {
@@ -312,8 +343,10 @@ fn route_track_outputs(
 
 fn process_single_bus(
     bus: &mut CompiledBus,
-    bus_index_offset: usize,
-    downstream_buses: &mut [CompiledBus],
+    before_buses: &mut [CompiledBus],
+    after_buses: &mut [CompiledBus],
+    after_offset: usize,
+    sidechain_taps: &mut [StereoBlock],
     scratch: &mut ScratchBuffers,
     spec: SegmentSpec,
 ) -> (f32, f32) {
@@ -336,8 +369,10 @@ fn process_single_bus(
         &mut bus.devices,
         &ctx,
         &[],
+        sidechain_taps,
         &mut scratch.work_a,
         &mut scratch.work_b,
+        &mut scratch.scratch_sidechain,
         &mut scratch.device_events,
     );
 
@@ -359,11 +394,8 @@ fn process_single_bus(
         bus,
         bus_out,
         scratch_send,
-        &mut BusTargets {
-            buses: downstream_buses,
-            bus_index_offset,
-            master_buf,
-        },
+        sidechain_taps,
+        &mut BusTargets::around_bus(before_buses, after_buses, after_offset, master_buf),
         spec,
     )
 }
@@ -372,6 +404,7 @@ fn route_bus_outputs(
     bus: &mut CompiledBus,
     bus_out: &mut StereoBlock,
     scratch_send: &mut StereoBlock,
+    sidechain_taps: &mut [StereoBlock],
     targets: &mut BusTargets<'_>,
     spec: SegmentSpec,
 ) -> (f32, f32) {
@@ -415,6 +448,9 @@ fn route_bus_outputs(
         bus.mixer
             .apply_with_automation(bus_l, bus_r, seg_start, spec.any_bus_solo, bus_auto)
     };
+
+    // 总线推子后侧链抽头：采集总线推子后、输出 PDC 延迟前的信号。
+    capture_sidechain_tap(bus.post_fader_tap_idx, bus_out, sidechain_taps, seg_len);
 
     // 推子后发送：使用推子后总线信号并走各自独立 PDC 延迟线。
     route_sends_for_stage(
@@ -474,8 +510,10 @@ fn finalize_master_output(
             &mut session.master_devices,
             &ctx,
             &[],
+            &session.sidechain_taps,
             &mut scratch.work_a,
             &mut scratch.work_b,
+            &mut scratch.scratch_sidechain,
             &mut scratch.device_events,
         );
         if a_is_current {
@@ -509,4 +547,27 @@ fn finalize_master_output(
         out_right[idx] = sanitize_sample(src_r[idx]);
     }
     peak
+}
+
+fn capture_sidechain_tap(
+    tap_idx: Option<usize>,
+    source: &StereoBlock,
+    sidechain_taps: &mut [StereoBlock],
+    seg_len: usize,
+) {
+    let Some(idx) = tap_idx else {
+        return;
+    };
+    let Some(tap) = sidechain_taps.get_mut(idx) else {
+        return;
+    };
+    let _ = tap.set_frames(seg_len);
+    let src_l = source.left();
+    let src_r = source.right();
+    let mut dst_slice = tap.as_slice_mut();
+    let (dst_l, dst_r) = dst_slice.channels_mut();
+    for i in 0..seg_len {
+        dst_l[i] = sanitize_sample(src_l[i]);
+        dst_r[i] = sanitize_sample(src_r[i]);
+    }
 }

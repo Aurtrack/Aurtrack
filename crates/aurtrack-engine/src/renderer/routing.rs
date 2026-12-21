@@ -15,11 +15,50 @@ pub(super) struct SendStage<'a> {
     pub(super) mute_auto: Option<&'a CompiledAutomationLane>,
 }
 
-/// 轨道或上游总线写入下游自定义总线与主总线缓冲的目标集合（零分配切片视图）。
+/// 轨道或总线写入其他自定义总线与主总线缓冲的目标集合（零分配、任意拓扑序安全切片视图）。
 pub(super) struct BusTargets<'a> {
-    pub(super) buses: &'a mut [CompiledBus],
-    pub(super) bus_index_offset: usize,
+    before: &'a mut [CompiledBus],
+    after: &'a mut [CompiledBus],
+    after_offset: usize,
     pub(super) master_buf: &'a mut StereoBlock,
+}
+
+impl<'a> BusTargets<'a> {
+    /// 为轨道构造覆盖全部自定义总线与主总线的目标视图。
+    pub(super) fn all(buses: &'a mut [CompiledBus], master_buf: &'a mut StereoBlock) -> Self {
+        let len = buses.len();
+        Self {
+            before: buses,
+            after: &mut [],
+            after_offset: len,
+            master_buf,
+        }
+    }
+
+    /// 为指定总线构造排除自身下标、覆盖其余全部自定义总线与主总线的目标视图。
+    pub(super) fn around_bus(
+        before: &'a mut [CompiledBus],
+        after: &'a mut [CompiledBus],
+        after_offset: usize,
+        master_buf: &'a mut StereoBlock,
+    ) -> Self {
+        Self {
+            before,
+            after,
+            after_offset,
+            master_buf,
+        }
+    }
+
+    fn bus_mut(&mut self, bus_idx: usize) -> Option<&mut CompiledBus> {
+        if bus_idx < self.before.len() {
+            self.before.get_mut(bus_idx)
+        } else {
+            bus_idx
+                .checked_sub(self.after_offset)
+                .and_then(|rel| self.after.get_mut(rel))
+        }
+    }
 }
 
 /// 轨道或总线单条发送的门控与自动化上下文（仅借用，零堆分配）。
@@ -142,9 +181,7 @@ pub(super) fn accumulate_to_target(
             add_scaled_stereo(dst_l, dst_r, src_left, src_right, gain, seg_len);
         },
         BusTarget::Bus(bus_idx) => {
-            if let Some(rel_idx) = bus_idx.checked_sub(targets.bus_index_offset)
-                && let Some(bus) = targets.buses.get_mut(rel_idx)
-            {
+            if let Some(bus) = targets.bus_mut(bus_idx) {
                 let mut bus_slice = bus.buffer.as_slice_mut();
                 let (dst_l, dst_r) = bus_slice.channels_mut();
                 add_scaled_stereo(dst_l, dst_r, src_left, src_right, gain, seg_len);

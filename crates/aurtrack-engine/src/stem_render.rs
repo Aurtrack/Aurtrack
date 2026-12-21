@@ -1,7 +1,9 @@
 use std::collections::BTreeSet;
 
-use aurtrack_core::{BusId, Frame, NodeId, SampleRate, TrackId};
-use aurtrack_doc::{AutomationTarget, Bus, MixerChannel, Project, master_bus_id, validate_project};
+use aurtrack_core::{BusId, Frame, SampleRate, TrackId};
+use aurtrack_doc::{
+    AutomationTarget, Bus, MixerChannel, Project, SidechainSource, master_bus_id, validate_project,
+};
 
 use crate::mixer::sanitize_sample;
 use crate::render::{
@@ -100,9 +102,9 @@ pub fn apply_normalization(
 /// 使用指定 DSP 子块后端工厂按分轨类型执行离线渲染。
 ///
 /// - `StemKind::Master`：委托完整工程离线渲染。
-/// - `StemKind::Track(id)` 且 `pre_fader == true`：委托零延迟对齐的单轨推子前渲染。
-/// - `StemKind::Track(id)` 且 `pre_fader == false`：构建仅含该轨并直连单位增益主总线的隔离工程后离线渲染。
-/// - `StemKind::Bus(id)`：计算馈入该总线的全部上游总线与轨道闭包，屏蔽无关输出与发送后离线渲染。
+/// - `StemKind::Track(id)` 且 `pre_fader == true`（无侧链依赖时）：委托零延迟对齐的单轨推子前渲染。
+/// - `StemKind::Track(id)`：构建隔离工程并自动保留侧链源轨道/总线（经静音汇流总线隔离防止串音）后离线渲染。
+/// - `StemKind::Bus(id)`：计算馈入该总线的全部上游总线、轨道与侧链依赖闭包，屏蔽无关输出后离线渲染。
 #[allow(clippy::too_many_arguments)]
 pub fn render_stem_with_dsp_backend(
     project: &Project,
@@ -123,18 +125,22 @@ pub fn render_stem_with_dsp_backend(
             start,
             total_frames,
         ),
-        StemKind::Track(track_id) if pre_fader => render_track_pre_fader_with_dsp_backend(
-            project,
-            media,
-            plugins,
-            dsp_backend,
-            track_id,
-            start,
-            total_frames,
-        ),
+        StemKind::Track(track_id)
+            if pre_fader && !track_has_active_sidechain(project, track_id) =>
+        {
+            render_track_pre_fader_with_dsp_backend(
+                project,
+                media,
+                plugins,
+                dsp_backend,
+                track_id,
+                start,
+                total_frames,
+            )
+        },
         StemKind::Track(track_id) => {
             validate_project(project)?;
-            let isolated = build_isolated_track_project(project, track_id)?;
+            let isolated = build_isolated_track_project(project, track_id, pre_fader)?;
             render_offline_with_dsp_backend(
                 &isolated,
                 media,
@@ -157,6 +163,16 @@ pub fn render_stem_with_dsp_backend(
             )
         },
     }
+}
+
+fn track_has_active_sidechain(project: &Project, track_id: &TrackId) -> bool {
+    project.find_track(track_id).is_some_and(|track| {
+        !track.is_frozen()
+            && track
+                .devices
+                .iter()
+                .any(|slot| slot.sidechain_source().is_some())
+    })
 }
 
 fn compute_stereo_peak(left: &[f32], right: &[f32]) -> f64 {
@@ -219,33 +235,102 @@ fn checked_positive_f32(value: f64) -> Option<f32> {
 fn build_isolated_track_project(
     project: &Project,
     track_id: &TrackId,
+    pre_fader: bool,
 ) -> Result<Project, EngineError> {
-    let Some(source_track) = project.find_track(track_id) else {
+    if project.find_track(track_id).is_none() {
         return Err(EngineError::InvalidConfig(format!(
             "找不到要导出分轨的轨道：{track_id}"
         )));
-    };
+    }
 
-    let mut isolated_track = source_track.clone();
-    isolated_track.output_bus = master_bus_id();
-    isolated_track.sends.clear();
+    let mut seed_tracks = BTreeSet::new();
+    seed_tracks.insert(track_id.clone());
+    let (included_tracks, included_buses) =
+        collect_stem_closure(project, seed_tracks, BTreeSet::new());
 
-    let device_ids: BTreeSet<NodeId> = isolated_track
-        .devices
-        .iter()
-        .map(|slot| slot.id().clone())
-        .collect();
+    let all_bus_ids: BTreeSet<BusId> = project.buses.iter().map(|b| b.id.clone()).collect();
+    let sink_bus_id = allocate_sink_bus_id(&all_bus_ids)?;
+    let mut needs_sink = false;
+
+    let mut isolated_buses = Vec::new();
+    let mut included_devices = BTreeSet::new();
+    for bus in &project.buses {
+        if !included_buses.contains(&bus.id) {
+            continue;
+        }
+        let mut cloned = bus.clone();
+        cloned.mixer.solo = false;
+        cloned
+            .sends
+            .retain(|send| included_buses.contains(&send.target));
+        if !included_buses.contains(&cloned.output_bus) {
+            cloned.output_bus = sink_bus_id.clone();
+            needs_sink = true;
+        }
+        for slot in &cloned.devices {
+            included_devices.insert(slot.id().clone());
+        }
+        isolated_buses.push(cloned);
+    }
+
+    let mut isolated_tracks = Vec::new();
+    for track in &project.tracks {
+        if !included_tracks.contains(&track.id) {
+            continue;
+        }
+        let mut cloned = track.clone();
+        cloned.mixer.solo = false;
+        if cloned.id == *track_id {
+            cloned.output_bus = master_bus_id();
+            cloned.sends.clear();
+            if pre_fader {
+                cloned.mixer = MixerChannel::default();
+            }
+        } else {
+            // 侧链源轨道经静音汇流总线隔离：其音频绝不串入分轨输出，但侧链抽头仍正常驱动闪避。
+            cloned
+                .sends
+                .retain(|send| included_buses.contains(&send.target));
+            if !included_buses.contains(&cloned.output_bus) {
+                cloned.output_bus = sink_bus_id.clone();
+                needs_sink = true;
+            }
+        }
+        for slot in &cloned.devices {
+            included_devices.insert(slot.id().clone());
+        }
+        isolated_tracks.push(cloned);
+    }
+
+    if needs_sink {
+        let sink_bus =
+            Bus::new(sink_bus_id, "StemSink").with_mixer(MixerChannel::new().with_muted(true));
+        isolated_buses.push(sink_bus);
+    }
 
     let mut isolated = project.clone();
     isolated.master = MixerChannel::default();
     isolated.master_devices.clear();
-    isolated.buses.clear();
-    isolated.tracks = vec![isolated_track];
+    isolated.buses = isolated_buses;
+    isolated.tracks = isolated_tracks;
     isolated.automation.retain(|lane| match &lane.target {
         AutomationTarget::TrackGain { track_id: id }
         | AutomationTarget::TrackPan { track_id: id }
-        | AutomationTarget::TrackMute { track_id: id } => id == track_id,
-        AutomationTarget::DeviceParam { device_id, .. } => device_ids.contains(device_id),
+        | AutomationTarget::TrackMute { track_id: id } => {
+            included_tracks.contains(id) && !(pre_fader && id == track_id)
+        },
+        AutomationTarget::TrackSendGain {
+            track_id: id,
+            target_bus_id: send_target,
+        } => id != track_id && included_tracks.contains(id) && included_buses.contains(send_target),
+        AutomationTarget::BusGain { bus_id }
+        | AutomationTarget::BusPan { bus_id }
+        | AutomationTarget::BusMute { bus_id } => included_buses.contains(bus_id),
+        AutomationTarget::BusSendGain {
+            bus_id,
+            target_bus_id: send_target,
+        } => included_buses.contains(bus_id) && included_buses.contains(send_target),
+        AutomationTarget::DeviceParam { device_id, .. } => included_devices.contains(device_id),
         _ => false,
     });
     Ok(isolated)
@@ -262,8 +347,12 @@ fn build_isolated_bus_project(
         )));
     }
 
-    let included_buses = collect_upstream_buses(project, target_bus_id);
-    let sink_bus_id = allocate_sink_bus_id(&included_buses)?;
+    let mut seed_buses = BTreeSet::new();
+    seed_buses.insert(target_bus_id.clone());
+    let (included_tracks, included_buses) =
+        collect_stem_closure(project, BTreeSet::new(), seed_buses);
+    let all_bus_ids: BTreeSet<BusId> = project.buses.iter().map(|b| b.id.clone()).collect();
+    let sink_bus_id = allocate_sink_bus_id(&all_bus_ids)?;
     let mut needs_sink = false;
 
     let mut isolated_buses = Vec::new();
@@ -295,14 +384,8 @@ fn build_isolated_bus_project(
     }
 
     let mut isolated_tracks = Vec::new();
-    let mut included_tracks = BTreeSet::new();
     for track in &project.tracks {
-        let feeds_bus = included_buses.contains(&track.output_bus)
-            || track
-                .sends
-                .iter()
-                .any(|send| included_buses.contains(&send.target));
-        if !feeds_bus {
+        if !included_tracks.contains(&track.id) {
             continue;
         }
         let mut cloned = track.clone();
@@ -316,7 +399,6 @@ fn build_isolated_bus_project(
         for slot in &cloned.devices {
             included_devices.insert(slot.id().clone());
         }
-        included_tracks.insert(cloned.id.clone());
         isolated_tracks.push(cloned);
     }
 
@@ -358,28 +440,73 @@ fn build_isolated_bus_project(
     Ok(isolated)
 }
 
-fn collect_upstream_buses(project: &Project, target_bus_id: &BusId) -> BTreeSet<BusId> {
-    let mut included = BTreeSet::new();
-    included.insert(target_bus_id.clone());
-
+/// 计算指定分轨种子集合的全部上游路由与侧链传递依赖闭包。
+fn collect_stem_closure(
+    project: &Project,
+    mut included_tracks: BTreeSet<TrackId>,
+    mut included_buses: BTreeSet<BusId>,
+) -> (BTreeSet<TrackId>, BTreeSet<BusId>) {
     loop {
         let mut changed = false;
         for bus in &project.buses {
-            if included.contains(&bus.id) {
-                continue;
+            if included_buses.contains(&bus.id) {
+                for slot in &bus.devices {
+                    changed |= insert_sidechain_dep(
+                        slot.sidechain_source(),
+                        &mut included_tracks,
+                        &mut included_buses,
+                    );
+                }
+            } else {
+                let feeds_included = included_buses.contains(&bus.output_bus)
+                    || bus
+                        .sends
+                        .iter()
+                        .any(|send| included_buses.contains(&send.target));
+                if feeds_included && included_buses.insert(bus.id.clone()) {
+                    changed = true;
+                }
             }
-            let feeds_included = included.contains(&bus.output_bus)
-                || bus.sends.iter().any(|send| included.contains(&send.target));
-            if feeds_included {
-                included.insert(bus.id.clone());
-                changed = true;
+        }
+        for track in &project.tracks {
+            if included_tracks.contains(&track.id) {
+                if !track.is_frozen() {
+                    for slot in &track.devices {
+                        changed |= insert_sidechain_dep(
+                            slot.sidechain_source(),
+                            &mut included_tracks,
+                            &mut included_buses,
+                        );
+                    }
+                }
+            } else {
+                let feeds_included = included_buses.contains(&track.output_bus)
+                    || track
+                        .sends
+                        .iter()
+                        .any(|send| included_buses.contains(&send.target));
+                if feeds_included && included_tracks.insert(track.id.clone()) {
+                    changed = true;
+                }
             }
         }
         if !changed {
             break;
         }
     }
-    included
+    (included_tracks, included_buses)
+}
+
+fn insert_sidechain_dep(
+    source: Option<&SidechainSource>,
+    included_tracks: &mut BTreeSet<TrackId>,
+    included_buses: &mut BTreeSet<BusId>,
+) -> bool {
+    match source {
+        Some(SidechainSource::Track { track_id, .. }) => included_tracks.insert(track_id.clone()),
+        Some(SidechainSource::Bus { bus_id }) => included_buses.insert(bus_id.clone()),
+        _ => false,
+    }
 }
 
 fn allocate_sink_bus_id(existing: &BTreeSet<BusId>) -> Result<BusId, EngineError> {
@@ -398,6 +525,6 @@ fn allocate_sink_bus_id(existing: &BTreeSet<BusId>) -> Result<BusId, EngineError
         }
     }
     Err(EngineError::Render(
-        "无法为总线分轨隔离工程分配唯一静音汇流总线标识".to_owned(),
+        "无法为分轨隔离工程分配唯一静音汇流总线标识".to_owned(),
     ))
 }

@@ -1,19 +1,25 @@
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use aurtrack_core::{AssetId, Frame, SampleRate, Tempo, Tick, Velocity, safe_clamp_f32};
+use aurtrack_core::{AssetId, Frame, SampleRate, TempoMap, Tick, Velocity, safe_clamp_f32};
 use aurtrack_doc::{ClipContent, Note, Project, Track, TrackKind};
+use aurtrack_media::{DecodedAudio, transform_audio_preserve_pitch};
 
 use super::{ScheduledAudioClip, ScheduledNoteEvent};
 use crate::{EngineError, LoadedMediaBank};
 
-/// 将单条轨道上的 MIDI 音符与音频切片换算为精确采样帧 `Frame(i64)` 并排序。
+/// 编译期保调时间拉伸/移调结果缓存（按素材 ID 与标准化倍速/半音位模式去重复用）。
+pub(super) type StretchCache = BTreeMap<(AssetId, u64, u64), Arc<DecodedAudio>>;
+
+/// 将单条轨道上的 MIDI 音符与音频切片按 `TempoMap` 换算为精确采样帧 `Frame(i64)` 并排序。
 pub(super) fn compile_track_events(
     track: &Track,
     project: &Project,
     media: &LoadedMediaBank,
-    target_sample_rate: SampleRate,
+    tempo_map: &TempoMap,
+    stretch_cache: &mut StretchCache,
 ) -> Result<(Vec<ScheduledNoteEvent>, Vec<ScheduledAudioClip>), EngineError> {
-    let tempo = project.tempo;
+    let target_sample_rate = tempo_map.sample_rate();
     let mut note_events = Vec::new();
     let mut audio_clips = Vec::new();
     let mut next_note_id = 1_u32;
@@ -25,8 +31,7 @@ pub(super) fn compile_track_events(
                     clip.start,
                     clip.end(),
                     notes,
-                    tempo,
-                    target_sample_rate,
+                    tempo_map,
                     &mut next_note_id,
                     &mut note_events,
                 );
@@ -41,23 +46,36 @@ pub(super) fn compile_track_events(
                     fade_out_frames,
                     fade_in_curve,
                     fade_out_curve,
+                    reversed,
+                    playback_rate,
+                    pitch_semitones,
+                    preserve_pitch,
                 },
             ) => {
                 let Some(audio) = media.get(asset_id) else {
                     return Err(EngineError::MissingAsset(asset_id.clone()));
                 };
-                let start_frame = clip.start.to_frame(tempo, target_sample_rate);
-                let end_frame = clip.end().to_frame(tempo, target_sample_rate);
+                let start_frame = tempo_map.tick_to_frame(clip.start);
+                let end_frame = tempo_map.tick_to_frame(clip.end());
                 let clip_len = end_frame
                     .as_i64()
                     .saturating_sub(start_frame.as_i64())
                     .max(0) as u64;
-                let source_offset = scale_source_offset(
+                let base_offset = scale_source_offset(
                     *source_offset_frames,
                     project,
                     asset_id,
                     target_sample_rate,
                 );
+                let (resolved_audio, source_offset, effective_rate) = resolve_clip_audio(
+                    asset_id,
+                    audio,
+                    base_offset,
+                    *playback_rate,
+                    *pitch_semitones,
+                    *preserve_pitch,
+                    stretch_cache,
+                )?;
                 let (fade_in, fade_out) = clamp_fade_lengths(
                     *fade_in_frames,
                     *fade_out_frames,
@@ -76,7 +94,9 @@ pub(super) fn compile_track_events(
                     fade_out_frames: fade_out,
                     fade_in_curve: *fade_in_curve,
                     fade_out_curve: *fade_out_curve,
-                    audio: Arc::clone(audio),
+                    reversed: *reversed,
+                    effective_rate,
+                    audio: resolved_audio,
                 });
             },
             _ => {},
@@ -90,12 +110,58 @@ pub(super) fn compile_track_events(
     Ok((note_events, audio_clips))
 }
 
+fn resolve_clip_audio(
+    asset_id: &AssetId,
+    audio: &Arc<DecodedAudio>,
+    base_offset: usize,
+    playback_rate: f64,
+    pitch_semitones: f64,
+    preserve_pitch: bool,
+    stretch_cache: &mut StretchCache,
+) -> Result<(Arc<DecodedAudio>, usize, f64), EngineError> {
+    if preserve_pitch && ((playback_rate - 1.0).abs() > 1e-4 || pitch_semitones.abs() > 1e-4) {
+        let key = (
+            asset_id.clone(),
+            canonical_f64_bits(playback_rate),
+            canonical_f64_bits(pitch_semitones),
+        );
+        let stretched = if let Some(cached) = stretch_cache.get(&key) {
+            Arc::clone(cached)
+        } else {
+            // 统一传入 `reversed = false`，由音频线程切片倒序逻辑处理，保证裁剪/拆分片段原地倒放。
+            let transformed =
+                transform_audio_preserve_pitch(audio, playback_rate, pitch_semitones, false)?;
+            let arc = Arc::new(transformed);
+            stretch_cache.insert(key, Arc::clone(&arc));
+            arc
+        };
+        let scaled_offset = ((base_offset as f64) / playback_rate).round().max(0.0) as usize;
+        return Ok((stretched, scaled_offset, 1.0));
+    }
+
+    let raw_rate = playback_rate * 2.0_f64.powf(pitch_semitones / 12.0);
+    let effective_rate = if raw_rate.is_finite() && raw_rate > 0.0 {
+        raw_rate
+    } else {
+        1.0
+    };
+    Ok((Arc::clone(audio), base_offset, effective_rate))
+}
+
+#[inline]
+fn canonical_f64_bits(value: f64) -> u64 {
+    if value == 0.0 {
+        0.0_f64.to_bits()
+    } else {
+        value.to_bits()
+    }
+}
+
 fn collect_clip_notes(
     clip_start: Tick,
     clip_end: Tick,
     notes: &[Note],
-    tempo: Tempo,
-    sample_rate: SampleRate,
+    tempo_map: &TempoMap,
     next_note_id: &mut u32,
     out: &mut Vec<ScheduledNoteEvent>,
 ) {
@@ -105,8 +171,8 @@ fn collect_clip_notes(
             continue;
         }
         let abs_end = abs_start.saturating_add(note.duration).min(clip_end);
-        let start_frame = abs_start.to_frame(tempo, sample_rate);
-        let raw_end_frame = abs_end.to_frame(tempo, sample_rate);
+        let start_frame = tempo_map.tick_to_frame(abs_start);
+        let raw_end_frame = tempo_map.tick_to_frame(abs_end);
         let end_frame = if raw_end_frame > start_frame {
             raw_end_frame
         } else {

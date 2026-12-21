@@ -3,7 +3,7 @@
 //! 全部控制点在控制线程编译期由 960 PPQ `Tick` 换算为精确音频帧 `Frame(i64)` 并按帧严格升序去重；
 //! 音频线程仅对只读切片执行二分查找与多项式插值，严格零堆分配、零 `libm` 漂移、零 panic。
 
-use aurtrack_core::{EventBuffer, ParamEvent, SampleRate, Tempo};
+use aurtrack_core::{EventBuffer, ParamEvent, SampleRate, Tempo, TempoMap, TimeSignature};
 use aurtrack_doc::{AutomationCurve, AutomationLane};
 
 /// 已换算至精确音频帧的单个自动化控制点。
@@ -37,10 +37,18 @@ pub struct CompiledAutomationLane {
 }
 
 impl CompiledAutomationLane {
-    /// 将文档层 `AutomationLane` 编译为按采样帧严格排序的只读通道。
+    /// 将文档层 `AutomationLane` 按恒定速度编译为按采样帧严格排序的只读通道。
     ///
     /// 若通道处于禁用状态（`enabled == false`）或不含任何有效有限控制点，返回 `None`。
     pub fn compile(lane: &AutomationLane, tempo: Tempo, sample_rate: SampleRate) -> Option<Self> {
+        let tempo_map = TempoMap::constant(tempo, TimeSignature::default(), sample_rate);
+        Self::compile_with_tempo_map(lane, &tempo_map)
+    }
+
+    /// 按工程预编译的 `TempoMap` 将文档层 `AutomationLane` 编译为按采样帧严格排序的只读通道。
+    ///
+    /// 若通道处于禁用状态（`enabled == false`）或不含任何有效有限控制点，返回 `None`。
+    pub fn compile_with_tempo_map(lane: &AutomationLane, tempo_map: &TempoMap) -> Option<Self> {
         if !lane.enabled || lane.points.is_empty() {
             return None;
         }
@@ -50,7 +58,7 @@ impl CompiledAutomationLane {
             if !point.value.is_finite() {
                 continue;
             }
-            let frame = point.tick.to_frame(tempo, sample_rate).as_i64();
+            let frame = tempo_map.tick_to_frame(point.tick).as_i64();
             staged.push((
                 point.tick.as_i64(),
                 order,
@@ -65,6 +73,23 @@ impl CompiledAutomationLane {
             staged.into_iter().map(|(_, _, point)| point).collect();
         let compiled = Self::from_points(raw);
         (!compiled.points.is_empty()).then_some(compiled)
+    }
+
+    /// 在控制线程更换采样率时等比缩放控制点帧坐标并保持严格升序去重（同帧保留后者）。
+    pub(crate) fn rescale_sample_rate(&mut self, old_rate: SampleRate, new_rate: SampleRate) {
+        if old_rate == new_rate || self.points.is_empty() {
+            return;
+        }
+        let ratio = new_rate.as_f64() / old_rate.as_f64();
+        let scaled: Vec<CompiledAutomationPoint> = self
+            .points
+            .iter()
+            .map(|pt| {
+                let frame = (pt.frame as f64 * ratio).round() as i64;
+                CompiledAutomationPoint::new(frame, pt.value, pt.curve)
+            })
+            .collect();
+        *self = Self::from_points(scaled);
     }
 
     /// 从原始帧坐标控制点构造严格按 `frame` 升序且无重复帧的通道（同帧保留后者）。

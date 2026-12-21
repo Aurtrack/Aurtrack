@@ -317,6 +317,9 @@ fn try_migrate_device(old: &mut PreparedSession, new_dev: &mut CompiledDevice) {
 
     // 交换处理器指针：旧会话存活的包络/声部/延迟尾音迁入新会话，新空白实例进入旧会话待回收。
     mem::swap(&mut old_dev.processor, &mut new_dev.processor);
+    if old_dev.sidechain_pdc.delay_frames() == new_dev.sidechain_pdc.delay_frames() {
+        mem::swap(&mut old_dev.sidechain_pdc, &mut new_dev.sidechain_pdc);
+    }
     // 继承旧处理器尚未消费的实时手势参数，再按需把文档变更的参数差量同步入队。
     new_dev.pending_initial_params = false;
     new_dev.pending_param_events = old_dev.pending_param_events;

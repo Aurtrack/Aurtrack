@@ -95,10 +95,10 @@ impl EngineRenderer {
             let (seg_len, wrapped) = self.plan_segment(max_chunk);
             let seg_start = self.transport_frame;
 
+            let live_tempo = self.session.tempo_map.bpm_at_frame(seg_start);
             let spec = SegmentSpec {
                 sample_rate: self.sample_rate,
-                tempo: self.session.tempo,
-                time_signature: self.session.time_signature,
+                tempo: live_tempo,
                 seg_start,
                 seg_len,
                 is_playing: self.is_playing,

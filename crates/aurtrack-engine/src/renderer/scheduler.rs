@@ -1,5 +1,6 @@
 use aurtrack_core::{EventBuffer, Frame, NoteEvent, ParamEvent, ProcessContext, StereoBlock};
 use aurtrack_doc::TrackKind;
+use aurtrack_media::hermite4_sample;
 
 use crate::session::{CompiledDevice, CompiledTrack, ScheduledAudioClip, ScheduledNoteEvent};
 
@@ -11,7 +12,8 @@ pub(crate) fn mix_audio_clips(
     dst_left: &mut [f32],
     dst_right: &mut [f32],
 ) {
-    let seg_end = seg_start.saturating_add(Frame(seg_len as i64));
+    let valid_len = seg_len.min(dst_left.len()).min(dst_right.len());
+    let seg_end = seg_start.saturating_add(Frame(valid_len as i64));
     for clip in clips {
         if clip.start_frame >= seg_end {
             break;
@@ -22,56 +24,182 @@ pub(crate) fn mix_audio_clips(
         let overlap_start = seg_start.max(clip.start_frame);
         let overlap_end = seg_end.min(clip.end_frame);
         let dst_offset = (overlap_start.as_i64() - seg_start.as_i64()) as usize;
-        let src_base = clip
-            .source_offset
-            .saturating_add((overlap_start.as_i64() - clip.start_frame.as_i64()) as usize);
-        let count = (overlap_end.as_i64() - overlap_start.as_i64()) as usize;
-        let audio_frames = clip.audio.frames();
-        if src_base >= audio_frames {
-            continue;
-        }
-        let copy_len = count.min(audio_frames - src_base).min(seg_len - dst_offset);
-        let gain = clip.gain;
-        let src_l = &clip.audio.left[src_base..src_base + copy_len];
-        let src_r = &clip.audio.right[src_base..src_base + copy_len];
-        if clip.fade_in_frames == 0 && clip.fade_out_frames == 0 {
-            for i in 0..copy_len {
-                dst_left[dst_offset + i] += src_l[i] * gain;
-                dst_right[dst_offset + i] += src_r[i] * gain;
-            }
+        let count = ((overlap_end.as_i64() - overlap_start.as_i64()).max(0) as usize)
+            .min(valid_len.saturating_sub(dst_offset));
+        if count == 0 {
             continue;
         }
 
-        let clip_len = clip
-            .end_frame
-            .as_i64()
-            .saturating_sub(clip.start_frame.as_i64())
-            .max(0) as u64;
-        if clip_len == 0 {
-            continue;
-        }
-        let rel_base = (overlap_start.as_i64() - clip.start_frame.as_i64()) as u64;
-        let fade_in = clip.fade_in_frames.min(clip_len);
-        let fade_out = clip.fade_out_frames.min(clip_len);
-        let fade_out_start = clip_len - fade_out;
-        let fade_in_denom = fade_in.max(1) as f32;
-        let fade_out_denom = fade_out.max(1) as f32;
-        for i in 0..copy_len {
-            let rel = rel_base + i as u64;
-            let mut fade_gain = 1.0_f32;
-            if rel < fade_in {
-                fade_gain *= clip.fade_in_curve.evaluate((rel as f32) / fade_in_denom);
-            }
-            if fade_out > 0 && rel >= fade_out_start {
-                let remaining = clip_len.saturating_sub(1).saturating_sub(rel);
-                fade_gain *= clip
-                    .fade_out_curve
-                    .evaluate((remaining as f32) / fade_out_denom);
-            }
-            dst_left[dst_offset + i] += src_l[i] * gain * fade_gain;
-            dst_right[dst_offset + i] += src_r[i] * gain * fade_gain;
+        if !clip.reversed && (clip.effective_rate - 1.0).abs() <= 1e-6 {
+            mix_audio_clip_unity(clip, overlap_start, dst_offset, count, dst_left, dst_right);
+        } else {
+            mix_audio_clip_general(clip, overlap_start, dst_offset, count, dst_left, dst_right);
         }
     }
+}
+
+/// 单位倍速正向回放快路径：直接整数索引读取，保持既有工程逐位一致。
+fn mix_audio_clip_unity(
+    clip: &ScheduledAudioClip,
+    overlap_start: Frame,
+    dst_offset: usize,
+    count: usize,
+    dst_left: &mut [f32],
+    dst_right: &mut [f32],
+) {
+    let src_base = clip
+        .source_offset
+        .saturating_add((overlap_start.as_i64() - clip.start_frame.as_i64()) as usize);
+    let audio_frames = clip.audio.frames();
+    if src_base >= audio_frames {
+        return;
+    }
+    let copy_len = count.min(audio_frames - src_base);
+    let gain = clip.gain;
+    let src_l = &clip.audio.left[src_base..src_base + copy_len];
+    let src_r = &clip.audio.right[src_base..src_base + copy_len];
+    if clip.fade_in_frames == 0 && clip.fade_out_frames == 0 {
+        for i in 0..copy_len {
+            dst_left[dst_offset + i] += src_l[i] * gain;
+            dst_right[dst_offset + i] += src_r[i] * gain;
+        }
+        return;
+    }
+
+    let clip_len = clip
+        .end_frame
+        .as_i64()
+        .saturating_sub(clip.start_frame.as_i64())
+        .max(0) as u64;
+    if clip_len == 0 {
+        return;
+    }
+    let rel_base = (overlap_start.as_i64() - clip.start_frame.as_i64()) as u64;
+    let fade_in = clip.fade_in_frames.min(clip_len);
+    let fade_out = clip.fade_out_frames.min(clip_len);
+    let fade_out_start = clip_len - fade_out;
+    let fade_in_denom = fade_in.max(1) as f32;
+    let fade_out_denom = fade_out.max(1) as f32;
+    for i in 0..copy_len {
+        let rel = rel_base + i as u64;
+        let fade_gain = evaluate_clip_fade(
+            clip,
+            rel,
+            clip_len,
+            fade_in,
+            fade_out,
+            fade_out_start,
+            fade_in_denom,
+            fade_out_denom,
+        );
+        dst_left[dst_offset + i] += src_l[i] * gain * fade_gain;
+        dst_right[dst_offset + i] += src_r[i] * gain * fade_gain;
+    }
+}
+
+/// 倒放或非单位倍速通用路径：逐采样 4 点 Hermite 插值（零堆分配），淡入/淡出与快路径语义一致。
+fn mix_audio_clip_general(
+    clip: &ScheduledAudioClip,
+    overlap_start: Frame,
+    dst_offset: usize,
+    count: usize,
+    dst_left: &mut [f32],
+    dst_right: &mut [f32],
+) {
+    let audio_frames = clip.audio.frames();
+    if audio_frames == 0 || clip.source_offset >= audio_frames {
+        return;
+    }
+    let clip_len = clip
+        .end_frame
+        .as_i64()
+        .saturating_sub(clip.start_frame.as_i64())
+        .max(0) as u64;
+    if clip_len == 0 {
+        return;
+    }
+
+    let rate = clip.effective_rate;
+    let audio_limit = audio_frames as f64;
+    let src_offset_f64 = clip.source_offset as f64;
+    let span = if clip.reversed {
+        let s = ((clip_len as f64) * rate)
+            .min((audio_frames.saturating_sub(clip.source_offset)) as f64);
+        if s <= 0.0 {
+            return;
+        }
+        s
+    } else {
+        0.0
+    };
+
+    let rel_base = (overlap_start.as_i64() - clip.start_frame.as_i64()) as u64;
+    let gain = clip.gain;
+    let has_fades = clip.fade_in_frames > 0 || clip.fade_out_frames > 0;
+    let fade_in = clip.fade_in_frames.min(clip_len);
+    let fade_out = clip.fade_out_frames.min(clip_len);
+    let fade_out_start = clip_len - fade_out;
+    let fade_in_denom = fade_in.max(1) as f32;
+    let fade_out_denom = fade_out.max(1) as f32;
+
+    for i in 0..count {
+        let rel = rel_base + i as u64;
+        let src_pos = if clip.reversed {
+            let local_pos = span - 1.0 - (rel as f64) * rate;
+            if local_pos < 0.0 {
+                continue;
+            }
+            src_offset_f64 + local_pos
+        } else {
+            src_offset_f64 + (rel as f64) * rate
+        };
+        if src_pos < 0.0 || src_pos >= audio_limit {
+            continue;
+        }
+        let sample_l = hermite4_sample(&clip.audio.left, src_pos);
+        let sample_r = hermite4_sample(&clip.audio.right, src_pos);
+        let fade_gain = if has_fades {
+            evaluate_clip_fade(
+                clip,
+                rel,
+                clip_len,
+                fade_in,
+                fade_out,
+                fade_out_start,
+                fade_in_denom,
+                fade_out_denom,
+            )
+        } else {
+            1.0_f32
+        };
+        dst_left[dst_offset + i] += sample_l * gain * fade_gain;
+        dst_right[dst_offset + i] += sample_r * gain * fade_gain;
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline]
+fn evaluate_clip_fade(
+    clip: &ScheduledAudioClip,
+    rel: u64,
+    clip_len: u64,
+    fade_in: u64,
+    fade_out: u64,
+    fade_out_start: u64,
+    fade_in_denom: f32,
+    fade_out_denom: f32,
+) -> f32 {
+    let mut fade_gain = 1.0_f32;
+    if rel < fade_in {
+        fade_gain *= clip.fade_in_curve.evaluate((rel as f32) / fade_in_denom);
+    }
+    if fade_out > 0 && rel >= fade_out_start {
+        let remaining = clip_len.saturating_sub(1).saturating_sub(rel);
+        fade_gain *= clip
+            .fade_out_curve
+            .evaluate((remaining as f32) / fade_out_denom);
+    }
+    fade_gain
 }
 
 /// 按确定性时序装配本子段的音符事件：
@@ -125,21 +253,50 @@ pub(crate) fn collect_track_notes(
     }
 }
 
-/// 串联执行轨道或总线设备链（乒乓复用 `work_a`/`work_b`，返回最终输出是否落在 `work_a`）。
+/// 串联执行轨道、总线或主总线设备链（乒乓复用 `work_a`/`work_b`，并按需馈入只读侧链抽头）。
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn run_device_chain(
     devices: &mut [CompiledDevice],
     ctx: &ProcessContext,
     track_notes: &[NoteEvent],
+    sidechain_taps: &[StereoBlock],
     work_a: &mut StereoBlock,
     work_b: &mut StereoBlock,
+    scratch_sidechain: &mut StereoBlock,
     event_buf: &mut EventBuffer,
 ) -> bool {
     let mut a_is_current = true;
     for device in devices {
         if device.bypassed {
+            // 旁通设备若配有侧链 PDC 延迟线，仍需冲刷延迟线以防解除旁通吐出陈旧样本。
+            if device.sidechain_pdc.delay_frames() > 0
+                && let Some(tap_idx) = device.sidechain_tap_idx
+                && let Some(tap) = sidechain_taps.get(tap_idx)
+            {
+                let _ = scratch_sidechain.set_frames(ctx.frames);
+                device
+                    .sidechain_pdc
+                    .process_from(tap.as_slice(), scratch_sidechain.as_slice_mut());
+            }
             continue;
         }
         fill_device_events(device, ctx, track_notes, event_buf);
+
+        let sidechain = if let Some(tap_idx) = device.sidechain_tap_idx
+            && let Some(tap) = sidechain_taps.get(tap_idx)
+        {
+            if device.sidechain_pdc.delay_frames() > 0 {
+                let _ = scratch_sidechain.set_frames(ctx.frames);
+                device
+                    .sidechain_pdc
+                    .process_from(tap.as_slice(), scratch_sidechain.as_slice_mut());
+                Some(scratch_sidechain.as_slice())
+            } else {
+                Some(tap.as_slice())
+            }
+        } else {
+            None
+        };
 
         let (input, output) = if a_is_current {
             (work_a.as_slice(), work_b.as_slice_mut())
@@ -148,7 +305,7 @@ pub(crate) fn run_device_chain(
         };
         if device
             .processor
-            .process(ctx, input, output, event_buf)
+            .process_with_sidechain(ctx, input, sidechain, output, event_buf)
             .is_err()
         {
             // 处理器偶发异常时安全透传原信号，避免音频线程崩溃或输出垃圾样本。
