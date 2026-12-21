@@ -305,11 +305,13 @@ fn is_pure_invariant_candidate(type_id: &str) -> bool {
             | node_types::MATH_EXP
             | node_types::MATH_ABS
             | node_types::MATH_SQRT
+            | node_types::MATH_TANH
             | node_types::MATH_CLAMP
             | node_types::MATH_MAP_RANGE
             | node_types::MATH_SELECT
             | node_types::STEREO_PAN
             | node_types::STEREO_GAIN
+            | node_types::STEREO_WIDTH
             | node_types::STEREO_FROM_MONO
             | node_types::MONO_TO_STEREO_SPLIT
             | node_types::STEREO_MIX

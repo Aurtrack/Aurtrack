@@ -1,13 +1,50 @@
 mod dsp;
+mod dynamics;
+mod filter;
 mod ops;
 
 use aurtrack_core::{DEFAULT_BLOCK_SIZE, Frame, SampleRate};
 
-use self::dsp::{MonoIn, StereoIn};
-use self::ops::{eval_filter_delay_sample_op, eval_math_op, eval_osc_env_op, eval_routing_op};
+use self::ops::{
+    eval_dynamics_op, eval_filter_delay_sample_op, eval_math_op, eval_osc_env_op, eval_routing_op,
+};
 use crate::ir::{CompiledGraph, EvalRate, IrInstr, IrOp, NoteField, ValId, ValType};
 use crate::math::sanitize_f32;
 use crate::state::{EvalBuffers, InstanceState, ParamBlockBuffers};
+
+/// 单通道只读块视图（含标量复用标志）。
+#[derive(Clone, Copy)]
+pub(super) struct MonoIn<'a> {
+    pub(super) buf: &'a [f32; DEFAULT_BLOCK_SIZE],
+    pub(super) scalar: bool,
+}
+
+impl MonoIn<'_> {
+    #[inline]
+    pub(super) const fn mask(self) -> usize {
+        if self.scalar { 0 } else { usize::MAX }
+    }
+
+    #[inline]
+    pub(super) const fn sample(self, index: usize) -> f32 {
+        self.buf[index & self.mask()]
+    }
+}
+
+/// 立体声只读块视图（含标量复用标志）。
+#[derive(Clone, Copy)]
+pub(super) struct StereoIn<'a> {
+    pub(super) left: &'a [f32; DEFAULT_BLOCK_SIZE],
+    pub(super) right: &'a [f32; DEFAULT_BLOCK_SIZE],
+    pub(super) scalar: bool,
+}
+
+impl StereoIn<'_> {
+    #[inline]
+    pub(super) const fn mask(self) -> usize {
+        if self.scalar { 0 } else { usize::MAX }
+    }
+}
 
 /// 单个复音声部传入执行器的只读音符快照。
 #[derive(Debug, Clone, Copy)]
@@ -140,12 +177,17 @@ fn eval_instruction(
             eval_osc_env_op(compiled, &instr.op, ctx, frames, &mut slices, state);
             false
         },
+        IrOp::EnvFollower { .. } | IrOp::CompressorStereo { .. } => {
+            eval_dynamics_op(compiled, &instr.op, ctx, frames, &mut slices, state);
+            false
+        },
         IrOp::Biquad { .. } | IrOp::DelayStereo { .. } | IrOp::BufferSample { .. } => {
             eval_filter_delay_sample_op(compiled, &instr.op, ctx, frames, &mut slices, state);
             false
         },
         IrOp::StereoPan { .. }
         | IrOp::StereoGain { .. }
+        | IrOp::StereoWidth { .. }
         | IrOp::StereoFromMono { .. }
         | IrOp::StereoSplitLeft { .. }
         | IrOp::StereoSplitRight { .. }

@@ -17,6 +17,7 @@ enum CseKey {
     Select(ValId, ValId, ValId),
     StereoPan(ValId, ValId),
     StereoGain(ValId, ValId),
+    StereoWidth(ValId, ValId),
     StereoFromMono(ValId),
     StereoSplitLeft(ValId),
     StereoSplitRight(ValId),
@@ -202,6 +203,17 @@ fn simplify_stereo_op(
                 Simplified::Op(IrOp::StereoGain { audio, gain })
             }
         },
+        IrOp::StereoWidth { audio, width } => {
+            if zero_stereos.contains(&audio) {
+                stats.const_folded += 1;
+                Simplified::Op(IrOp::ZeroStereo)
+            } else if is_one_const(consts, width) {
+                stats.const_folded += 1;
+                Simplified::Alias(audio)
+            } else {
+                Simplified::Op(IrOp::StereoWidth { audio, width })
+            }
+        },
         IrOp::StereoMix { inputs } => {
             let non_zero: Vec<ValId> = inputs
                 .into_iter()
@@ -329,6 +341,7 @@ fn make_cse_key(op: &IrOp) -> Option<CseKey> {
         } => Some(CseKey::Select(*condition, *when_true, *when_false)),
         IrOp::StereoPan { audio, pan } => Some(CseKey::StereoPan(*audio, *pan)),
         IrOp::StereoGain { audio, gain } => Some(CseKey::StereoGain(*audio, *gain)),
+        IrOp::StereoWidth { audio, width } => Some(CseKey::StereoWidth(*audio, *width)),
         IrOp::StereoFromMono { audio } => Some(CseKey::StereoFromMono(*audio)),
         IrOp::StereoSplitLeft { audio } => Some(CseKey::StereoSplitLeft(*audio)),
         IrOp::StereoSplitRight { audio } => Some(CseKey::StereoSplitRight(*audio)),

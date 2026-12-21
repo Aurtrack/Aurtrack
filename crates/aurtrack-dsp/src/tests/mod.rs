@@ -1,5 +1,7 @@
 mod edge_cases;
 mod jit_abi;
+mod m4_presets;
+mod m4_primitives;
 mod presets_extended;
 
 use std::collections::BTreeMap;
@@ -43,7 +45,7 @@ pub(super) fn make_ctx(frames: usize, frame_pos: i64) -> ProcessContext {
     )
 }
 
-fn render_sine_rms(
+pub(super) fn render_sine_rms(
     proc: &mut impl BlockProcessor,
     freq_hz: f32,
     blocks: usize,

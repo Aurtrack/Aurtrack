@@ -1,9 +1,13 @@
 use aurtrack_core::{Pan, safe_clamp_f32};
 
 use super::dsp::{
-    AdsrInputs, BiquadInputs, DelayInputs, SamplerInputs, eval_biquad, eval_buffer_sample,
-    eval_delay_stereo, eval_env_adsr, eval_osc_noise, eval_osc_tone,
+    AdsrInputs, DelayInputs, OscToneInputs, SamplerInputs, eval_buffer_sample, eval_delay_stereo,
+    eval_env_adsr, eval_osc_noise, eval_osc_tone,
 };
+use super::dynamics::{
+    CompressorInputs, EnvFollowerInputs, eval_compressor_stereo, eval_env_follower,
+};
+use super::filter::{BiquadInputs, eval_biquad};
 use super::{EvalContext, EvalSlices, mono_in, stereo_in};
 use crate::ir::{CompiledGraph, IrOp};
 use crate::math::{eval_binary, eval_clamp, eval_map_range, eval_select, eval_unary, sanitize_f32};
@@ -94,12 +98,17 @@ pub(super) fn eval_osc_env_op(
             kind,
             freq,
             phase,
+            pulse_width,
             state_slot,
         } => {
+            let inputs = OscToneInputs {
+                freq: mono_in(compiled, slices.before, slices.flags, freq),
+                phase: mono_in(compiled, slices.before, slices.flags, phase),
+                pulse_width: mono_in(compiled, slices.before, slices.flags, pulse_width),
+            };
             eval_osc_tone(
                 kind,
-                mono_in(compiled, slices.before, slices.flags, freq),
-                mono_in(compiled, slices.before, slices.flags, phase),
+                &inputs,
                 &mut slices.after[0],
                 frames,
                 sr,
@@ -142,6 +151,69 @@ pub(super) fn eval_osc_env_op(
     }
 }
 
+/// 调度包络跟随器与立体声压缩器动态内核。
+pub(super) fn eval_dynamics_op(
+    compiled: &CompiledGraph,
+    op: &IrOp,
+    ctx: &EvalContext<'_>,
+    frames: usize,
+    slices: &mut EvalSlices<'_>,
+    state: &mut InstanceState,
+) {
+    let sr = ctx.sample_rate.as_f64();
+    match *op {
+        IrOp::EnvFollower {
+            audio,
+            attack_ms,
+            release_ms,
+            state_slot,
+        } => {
+            let inputs = EnvFollowerInputs {
+                audio: mono_in(compiled, slices.before, slices.flags, audio),
+                attack_ms: mono_in(compiled, slices.before, slices.flags, attack_ms),
+                release_ms: mono_in(compiled, slices.before, slices.flags, release_ms),
+            };
+            eval_env_follower(
+                &inputs,
+                &mut slices.after[0],
+                frames,
+                sr,
+                &mut state.env_followers[state_slot as usize],
+            );
+        },
+        IrOp::CompressorStereo {
+            audio,
+            threshold_db,
+            ratio,
+            attack_ms,
+            release_ms,
+            knee_db,
+            makeup_db,
+            state_slot,
+        } => {
+            let inputs = CompressorInputs {
+                audio: stereo_in(compiled, slices.before, slices.flags, audio),
+                threshold_db: mono_in(compiled, slices.before, slices.flags, threshold_db),
+                ratio: mono_in(compiled, slices.before, slices.flags, ratio),
+                attack_ms: mono_in(compiled, slices.before, slices.flags, attack_ms),
+                release_ms: mono_in(compiled, slices.before, slices.flags, release_ms),
+                knee_db: mono_in(compiled, slices.before, slices.flags, knee_db),
+                makeup_db: mono_in(compiled, slices.before, slices.flags, makeup_db),
+            };
+            let (out_l, rest) = slices.after.split_at_mut(1);
+            eval_compressor_stereo(
+                &inputs,
+                &mut out_l[0],
+                &mut rest[0],
+                frames,
+                sr,
+                &mut state.compressors[state_slot as usize],
+            );
+        },
+        _ => {},
+    }
+}
+
 /// 调度二阶滤波器、立体声延迟与采样回放内核。
 pub(super) fn eval_filter_delay_sample_op(
     compiled: &CompiledGraph,
@@ -158,12 +230,14 @@ pub(super) fn eval_filter_delay_sample_op(
             audio,
             cutoff,
             q,
+            gain_db,
             state_slot,
         } => {
             let inputs = BiquadInputs {
                 audio: mono_in(compiled, slices.before, slices.flags, audio),
                 cutoff: mono_in(compiled, slices.before, slices.flags, cutoff),
                 q: mono_in(compiled, slices.before, slices.flags, q),
+                gain_db: mono_in(compiled, slices.before, slices.flags, gain_db),
             };
             eval_biquad(
                 mode,
@@ -231,7 +305,7 @@ pub(super) fn eval_filter_delay_sample_op(
     }
 }
 
-/// 立体声声像、增益、混音、单转双与双拆单求值。
+/// 立体声声像、增益、宽度、混音、单转双与双拆单求值。
 pub(super) fn eval_routing_op(
     compiled: &CompiledGraph,
     op: &IrOp,
@@ -275,6 +349,24 @@ pub(super) fn eval_routing_op(
                 let idx = i & mask;
                 out_l[i] = sanitize_f32(s.left[idx] * g);
                 out_r[i] = sanitize_f32(s.right[idx] * g);
+            }
+        },
+        IrOp::StereoWidth { audio, width } => {
+            let s = stereo_in(compiled, slices.before, slices.flags, *audio);
+            let w_in = mono_in(compiled, slices.before, slices.flags, *width);
+            let mask = s.mask();
+            let (out_l, rest) = slices.after.split_at_mut(1);
+            let out_l = &mut out_l[0];
+            let out_r = &mut rest[0];
+            for i in 0..count {
+                let w = safe_clamp_f32(w_in.sample(i), 0.0, 2.0);
+                let idx = i & mask;
+                let l = s.left[idx];
+                let r = s.right[idx];
+                let mid = f32::midpoint(l, r);
+                let side = 0.5 * (l - r) * w;
+                out_l[i] = sanitize_f32(mid + side);
+                out_r[i] = sanitize_f32(mid - side);
             }
         },
         IrOp::StereoFromMono { audio } => {

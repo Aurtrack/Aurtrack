@@ -167,20 +167,31 @@ pub(super) fn lower_primitive_node(
         | node_types::MATH_EXP
         | node_types::MATH_ABS
         | node_types::MATH_SQRT
+        | node_types::MATH_TANH
         | node_types::MATH_CLAMP
         | node_types::MATH_MAP_RANGE
         | node_types::MATH_SELECT => lower_math_node(ctx, node),
         node_types::OSC_SINE
         | node_types::OSC_SAW
+        | node_types::OSC_SQUARE
+        | node_types::OSC_TRIANGLE
         | node_types::OSC_NOISE
         | node_types::ENV_ADSR
+        | node_types::ENV_FOLLOWER
         | node_types::FILTER_BIQUAD_LOWPASS
         | node_types::FILTER_BIQUAD_HIGHPASS
+        | node_types::FILTER_BIQUAD_BANDPASS
+        | node_types::FILTER_BIQUAD_NOTCH
+        | node_types::FILTER_BIQUAD_PEAKING
+        | node_types::FILTER_BIQUAD_LOWSHELF
+        | node_types::FILTER_BIQUAD_HIGHSHELF
+        | node_types::DYNAMICS_COMPRESSOR
         | node_types::DELAY_STEREO
         | node_types::BUFFER_SAMPLE => lower_signal_node(ctx, node),
         node_types::STEREO_PAN
         | node_types::STEREO_MIX
         | node_types::STEREO_GAIN
+        | node_types::STEREO_WIDTH
         | node_types::STEREO_FROM_MONO
         | node_types::MONO_TO_STEREO_SPLIT => lower_routing_node(ctx, node),
         other => Err(DspError::UnsupportedNodeType {
@@ -224,6 +235,7 @@ fn lower_math_node(ctx: &mut LowerCtx<'_, '_>, node: &Node) -> Result<(), DspErr
         node_types::MATH_EXP => lower_unary(ctx, node, UnaryOp::Exp)?,
         node_types::MATH_ABS => lower_unary(ctx, node, UnaryOp::Abs)?,
         node_types::MATH_SQRT => lower_unary(ctx, node, UnaryOp::Sqrt)?,
+        node_types::MATH_TANH => lower_unary(ctx, node, UnaryOp::Tanh)?,
         node_types::MATH_CLAMP => {
             let value = ctx.read_scalar(node, "value", 0.0)?;
             if node.bypassed {

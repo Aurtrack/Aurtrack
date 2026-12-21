@@ -4,17 +4,26 @@ use super::lower::LowerCtx;
 use crate::DspError;
 use crate::ir::{BiquadMode, IrOp, OscKind, ValType};
 
-/// 降级有状态信号源、包络、滤波器、延迟与采样回放节点。
+/// 降级有状态信号源、包络、滤波器、动态处理、延迟与采样回放节点。
 pub(super) fn lower_signal_node(ctx: &mut LowerCtx<'_, '_>, node: &Node) -> Result<(), DspError> {
     match node.type_id.as_str() {
         node_types::OSC_SINE
         | node_types::OSC_SAW
+        | node_types::OSC_SQUARE
+        | node_types::OSC_TRIANGLE
         | node_types::OSC_NOISE
-        | node_types::ENV_ADSR => lower_osc_or_env(ctx, node),
+        | node_types::ENV_ADSR
+        | node_types::ENV_FOLLOWER => lower_osc_or_env(ctx, node),
         node_types::FILTER_BIQUAD_LOWPASS
         | node_types::FILTER_BIQUAD_HIGHPASS
-        | node_types::DELAY_STEREO
-        | node_types::BUFFER_SAMPLE => lower_filter_delay_sample(ctx, node),
+        | node_types::FILTER_BIQUAD_BANDPASS
+        | node_types::FILTER_BIQUAD_NOTCH
+        | node_types::FILTER_BIQUAD_PEAKING
+        | node_types::FILTER_BIQUAD_LOWSHELF
+        | node_types::FILTER_BIQUAD_HIGHSHELF => lower_biquad_node(ctx, node),
+        node_types::DYNAMICS_COMPRESSOR | node_types::DELAY_STEREO | node_types::BUFFER_SAMPLE => {
+            lower_stereo_dsp_node(ctx, node)
+        },
         other => Err(DspError::UnsupportedNodeType {
             node: node.id.clone(),
             node_type: other.to_owned(),
@@ -24,16 +33,22 @@ pub(super) fn lower_signal_node(ctx: &mut LowerCtx<'_, '_>, node: &Node) -> Resu
 
 fn lower_osc_or_env(ctx: &mut LowerCtx<'_, '_>, node: &Node) -> Result<(), DspError> {
     let id = match node.type_id.as_str() {
-        node_types::OSC_SINE | node_types::OSC_SAW => {
+        node_types::OSC_SINE
+        | node_types::OSC_SAW
+        | node_types::OSC_SQUARE
+        | node_types::OSC_TRIANGLE => {
             if node.bypassed {
                 ctx.builder.emit_const(ctx.out, 0.0)
             } else {
                 let freq = ctx.read_scalar(node, "freq", 440.0)?;
                 let phase = ctx.read_scalar(node, "phase", 0.0)?;
-                let kind = if node.type_id == node_types::OSC_SINE {
-                    OscKind::Sine
-                } else {
-                    OscKind::Saw
+                let (kind, pulse_width) = match node.type_id.as_str() {
+                    node_types::OSC_SINE => (OscKind::Sine, ctx.builder.emit_const(ctx.out, 0.5)),
+                    node_types::OSC_SAW => (OscKind::Saw, ctx.builder.emit_const(ctx.out, 0.5)),
+                    node_types::OSC_SQUARE => {
+                        (OscKind::Square, ctx.read_scalar(node, "pulse_width", 0.5)?)
+                    },
+                    _ => (OscKind::Triangle, ctx.builder.emit_const(ctx.out, 0.5)),
                 };
                 ctx.builder.emit(
                     ctx.out,
@@ -42,6 +57,7 @@ fn lower_osc_or_env(ctx: &mut LowerCtx<'_, '_>, node: &Node) -> Result<(), DspEr
                         kind,
                         freq,
                         phase,
+                        pulse_width,
                         state_slot: 0,
                     },
                 )
@@ -85,6 +101,25 @@ fn lower_osc_or_env(ctx: &mut LowerCtx<'_, '_>, node: &Node) -> Result<(), DspEr
                 )
             }
         },
+        node_types::ENV_FOLLOWER => {
+            if node.bypassed {
+                ctx.builder.emit_const(ctx.out, 0.0)
+            } else {
+                let audio = ctx.read_scalar(node, "audio", 0.0)?;
+                let attack_ms = ctx.read_scalar(node, "attack_ms", 10.0)?;
+                let release_ms = ctx.read_scalar(node, "release_ms", 100.0)?;
+                ctx.builder.emit(
+                    ctx.out,
+                    ValType::Scalar,
+                    IrOp::EnvFollower {
+                        audio,
+                        attack_ms,
+                        release_ms,
+                        state_slot: 0,
+                    },
+                )
+            }
+        },
         other => {
             return Err(DspError::UnsupportedNodeType {
                 node: node.id.clone(),
@@ -96,39 +131,82 @@ fn lower_osc_or_env(ctx: &mut LowerCtx<'_, '_>, node: &Node) -> Result<(), DspEr
     Ok(())
 }
 
-fn lower_filter_delay_sample(ctx: &mut LowerCtx<'_, '_>, node: &Node) -> Result<(), DspError> {
-    match node.type_id.as_str() {
-        node_types::FILTER_BIQUAD_LOWPASS | node_types::FILTER_BIQUAD_HIGHPASS => {
-            let audio = ctx.read_scalar(node, "audio", 0.0)?;
-            let id = if node.bypassed {
+fn lower_biquad_node(ctx: &mut LowerCtx<'_, '_>, node: &Node) -> Result<(), DspError> {
+    let audio = ctx.read_scalar(node, "audio", 0.0)?;
+    let id = if node.bypassed {
+        audio
+    } else {
+        let (mode, default_cutoff, default_q, has_gain_db) = match node.type_id.as_str() {
+            node_types::FILTER_BIQUAD_LOWPASS => (BiquadMode::Lowpass, 2000.0, 0.707, false),
+            node_types::FILTER_BIQUAD_HIGHPASS => (BiquadMode::Highpass, 120.0, 0.707, false),
+            node_types::FILTER_BIQUAD_BANDPASS => (BiquadMode::Bandpass, 1000.0, 1.0, false),
+            node_types::FILTER_BIQUAD_NOTCH => (BiquadMode::Notch, 1000.0, 2.0, false),
+            node_types::FILTER_BIQUAD_PEAKING => (BiquadMode::Peaking, 1000.0, 1.0, true),
+            node_types::FILTER_BIQUAD_LOWSHELF => (BiquadMode::LowShelf, 200.0, 0.707, true),
+            node_types::FILTER_BIQUAD_HIGHSHELF => (BiquadMode::HighShelf, 4000.0, 0.707, true),
+            other => {
+                return Err(DspError::UnsupportedNodeType {
+                    node: node.id.clone(),
+                    node_type: other.to_owned(),
+                });
+            },
+        };
+        let cutoff = ctx.read_scalar(node, "cutoff", default_cutoff)?;
+        let q = ctx.read_scalar(node, "q", default_q)?;
+        let gain_db = if has_gain_db {
+            ctx.read_scalar(node, "gain_db", 0.0)?
+        } else {
+            ctx.builder.emit_const(ctx.out, 0.0)
+        };
+        ctx.builder.emit(
+            ctx.out,
+            ValType::Scalar,
+            IrOp::Biquad {
+                mode,
+                audio,
+                cutoff,
+                q,
+                gain_db,
+                state_slot: 0,
+            },
+        )
+    };
+    ctx.set_scalar(node, "out", id);
+    Ok(())
+}
+
+fn lower_stereo_dsp_node(ctx: &mut LowerCtx<'_, '_>, node: &Node) -> Result<(), DspError> {
+    let id = match node.type_id.as_str() {
+        node_types::DYNAMICS_COMPRESSOR => {
+            let audio = ctx.read_stereo(node, "audio")?;
+            if node.bypassed {
                 audio
             } else {
-                let is_lp = node.type_id == node_types::FILTER_BIQUAD_LOWPASS;
-                let default_cutoff = if is_lp { 2000.0 } else { 120.0 };
-                let cutoff = ctx.read_scalar(node, "cutoff", default_cutoff)?;
-                let q = ctx.read_scalar(node, "q", 0.707)?;
-                let mode = if is_lp {
-                    BiquadMode::Lowpass
-                } else {
-                    BiquadMode::Highpass
-                };
+                let threshold_db = ctx.read_scalar(node, "threshold_db", -18.0)?;
+                let ratio = ctx.read_scalar(node, "ratio", 4.0)?;
+                let attack_ms = ctx.read_scalar(node, "attack_ms", 10.0)?;
+                let release_ms = ctx.read_scalar(node, "release_ms", 120.0)?;
+                let knee_db = ctx.read_scalar(node, "knee_db", 6.0)?;
+                let makeup_db = ctx.read_scalar(node, "makeup_db", 0.0)?;
                 ctx.builder.emit(
                     ctx.out,
-                    ValType::Scalar,
-                    IrOp::Biquad {
-                        mode,
+                    ValType::Stereo,
+                    IrOp::CompressorStereo {
                         audio,
-                        cutoff,
-                        q,
+                        threshold_db,
+                        ratio,
+                        attack_ms,
+                        release_ms,
+                        knee_db,
+                        makeup_db,
                         state_slot: 0,
                     },
                 )
-            };
-            ctx.set_scalar(node, "out", id);
+            }
         },
         node_types::DELAY_STEREO => {
             let audio = ctx.read_stereo(node, "audio")?;
-            let id = if node.bypassed {
+            if node.bypassed {
                 audio
             } else {
                 let time_ms = ctx.read_scalar(node, "time_ms", 250.0)?;
@@ -145,11 +223,10 @@ fn lower_filter_delay_sample(ctx: &mut LowerCtx<'_, '_>, node: &Node) -> Result<
                         state_slot: 0,
                     },
                 )
-            };
-            ctx.set_stereo(node, "out", id);
+            }
         },
         node_types::BUFFER_SAMPLE => {
-            let id = if node.bypassed {
+            if node.bypassed {
                 ctx.builder.emit_zero_stereo(ctx.out)
             } else {
                 let sample_slot = ctx.builder.bind_sample(node)?;
@@ -169,8 +246,7 @@ fn lower_filter_delay_sample(ctx: &mut LowerCtx<'_, '_>, node: &Node) -> Result<
                         state_slot: 0,
                     },
                 )
-            };
-            ctx.set_stereo(node, "out", id);
+            }
         },
         other => {
             return Err(DspError::UnsupportedNodeType {
@@ -178,11 +254,12 @@ fn lower_filter_delay_sample(ctx: &mut LowerCtx<'_, '_>, node: &Node) -> Result<
                 node_type: other.to_owned(),
             });
         },
-    }
+    };
+    ctx.set_stereo(node, "out", id);
     Ok(())
 }
 
-/// 降级立体声声像、混音、增益、单转双与双拆单路由节点。
+/// 降级立体声声像、混音、增益、宽度、单转双与双拆单路由节点。
 pub(super) fn lower_routing_node(ctx: &mut LowerCtx<'_, '_>, node: &Node) -> Result<(), DspError> {
     match node.type_id.as_str() {
         node_types::STEREO_PAN => {
@@ -215,6 +292,17 @@ pub(super) fn lower_routing_node(ctx: &mut LowerCtx<'_, '_>, node: &Node) -> Res
                 let gain = ctx.read_scalar(node, "gain", 1.0)?;
                 ctx.builder
                     .emit(ctx.out, ValType::Stereo, IrOp::StereoGain { audio, gain })
+            };
+            ctx.set_stereo(node, "out", id);
+        },
+        node_types::STEREO_WIDTH => {
+            let audio = ctx.read_stereo(node, "audio")?;
+            let id = if node.bypassed {
+                audio
+            } else {
+                let width = ctx.read_scalar(node, "width", 1.0)?;
+                ctx.builder
+                    .emit(ctx.out, ValType::Stereo, IrOp::StereoWidth { audio, width })
             };
             ctx.set_stereo(node, "out", id);
         },

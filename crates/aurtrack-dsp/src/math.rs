@@ -52,6 +52,7 @@ pub(crate) fn eval_unary(op: UnaryOp, x: f32) -> f32 {
                 x.sqrt()
             }
         },
+        UnaryOp::Tanh => sanitize_f32(x.tanh()),
         UnaryOp::IntRound => sanitize_f32(x.round()),
     }
 }

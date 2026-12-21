@@ -2,52 +2,23 @@ use std::f64::consts::TAU;
 
 use aurtrack_core::{DEFAULT_BLOCK_SIZE, safe_clamp_f32, safe_clamp_f64};
 
+use super::{MonoIn, StereoIn};
 use crate::SampleData;
-use crate::ir::{BiquadMode, OscKind};
-use crate::math::{flush_denormal_f32, flush_denormal_f64, sanitize_f32};
-use crate::state::{
-    AdsrStage, AdsrState, BiquadState, DelayState, OscNoiseState, OscToneState, SamplerState,
-};
+use crate::ir::OscKind;
+use crate::math::{flush_denormal_f32, sanitize_f32};
+use crate::state::{AdsrStage, AdsrState, DelayState, OscNoiseState, OscToneState, SamplerState};
 
-/// 单通道只读块视图（含标量复用标志）。
-#[derive(Clone, Copy)]
-pub(super) struct MonoIn<'a> {
-    pub(super) buf: &'a [f32; DEFAULT_BLOCK_SIZE],
-    pub(super) scalar: bool,
+/// 音调振荡器输入打包结构。
+pub(super) struct OscToneInputs<'a> {
+    pub(super) freq: MonoIn<'a>,
+    pub(super) phase: MonoIn<'a>,
+    pub(super) pulse_width: MonoIn<'a>,
 }
 
-impl MonoIn<'_> {
-    #[inline]
-    pub(super) const fn mask(self) -> usize {
-        if self.scalar { 0 } else { usize::MAX }
-    }
-
-    #[inline]
-    pub(super) const fn sample(self, index: usize) -> f32 {
-        self.buf[index & self.mask()]
-    }
-}
-
-/// 立体声只读块视图（含标量复用标志）。
-#[derive(Clone, Copy)]
-pub(super) struct StereoIn<'a> {
-    pub(super) left: &'a [f32; DEFAULT_BLOCK_SIZE],
-    pub(super) right: &'a [f32; DEFAULT_BLOCK_SIZE],
-    pub(super) scalar: bool,
-}
-
-impl StereoIn<'_> {
-    #[inline]
-    pub(super) const fn mask(self) -> usize {
-        if self.scalar { 0 } else { usize::MAX }
-    }
-}
-
-/// 正弦与 PolyBLEP 抗混叠锯齿波振荡器块求值。
+/// 正弦、PolyBLEP 锯齿/方波与 PolyBLAMP 三角波振荡器块求值。
 pub(super) fn eval_osc_tone(
     kind: OscKind,
-    freq_in: MonoIn<'_>,
-    phase_in: MonoIn<'_>,
+    inputs: &OscToneInputs<'_>,
     out: &mut [f32; DEFAULT_BLOCK_SIZE],
     frames: usize,
     sample_rate: f64,
@@ -58,13 +29,28 @@ pub(super) fn eval_osc_tone(
     let mut phase = state.phase;
 
     for (i, dst) in out.iter_mut().enumerate().take(frames) {
-        let freq = safe_clamp_f64(f64::from(freq_in.sample(i)), 0.0, max_freq);
-        let phase_offset = safe_clamp_f64(f64::from(phase_in.sample(i)), -1.0, 1.0);
+        let freq = safe_clamp_f64(f64::from(inputs.freq.sample(i)), 0.0, max_freq);
+        let phase_offset = safe_clamp_f64(f64::from(inputs.phase.sample(i)), -1.0, 1.0);
         let dt = freq * inv_sr;
         let p = (phase + phase_offset).rem_euclid(1.0);
         let sample = match kind {
             OscKind::Sine => (p * TAU).sin() as f32,
             OscKind::Saw => (2.0 * p - 1.0 - poly_blep(p, dt)) as f32,
+            OscKind::Square => {
+                let pw =
+                    safe_clamp_f64(f64::from(inputs.pulse_width.sample(i)), 0.05, 0.95).max(0.05);
+                let raw = if p < pw { 1.0 } else { -1.0 };
+                (raw + poly_blep(p, dt) - poly_blep((p - pw).rem_euclid(1.0), dt)) as f32
+            },
+            OscKind::Triangle => {
+                let tri = if p < 0.5 {
+                    4.0 * p - 1.0
+                } else {
+                    3.0 - 4.0 * p
+                };
+                (tri + 8.0 * poly_blamp(p, dt) - 8.0 * poly_blamp((p + 0.5).rem_euclid(1.0), dt))
+                    as f32
+            },
         };
         *dst = sanitize_f32(sample);
         phase = (phase + dt).rem_euclid(1.0);
@@ -83,6 +69,22 @@ fn poly_blep(t: f64, dt: f64) -> f64 {
     } else if t > 1.0 - dt {
         let x = (t - 1.0) / dt;
         x * x + x + x + 1.0
+    } else {
+        0.0
+    }
+}
+
+#[inline]
+fn poly_blamp(t: f64, dt: f64) -> f64 {
+    if dt <= 0.0 {
+        return 0.0;
+    }
+    if t < dt {
+        let x = 1.0 - t / dt;
+        (dt / 6.0) * x * x * x
+    } else if t > 1.0 - dt {
+        let x = 1.0 + (t - 1.0) / dt;
+        (dt / 6.0) * x * x * x
     } else {
         0.0
     }
@@ -205,88 +207,6 @@ pub(super) fn eval_env_adsr(
         }
         *dst = sanitize_f32(state.level);
     }
-}
-
-/// 二阶滤波器输入打包结构，控制函数参数数量。
-pub(super) struct BiquadInputs<'a> {
-    pub(super) audio: MonoIn<'a>,
-    pub(super) cutoff: MonoIn<'a>,
-    pub(super) q: MonoIn<'a>,
-}
-
-/// 二阶 RBJ 低通/高通滤波器（Direct Form II Transposed，双精度状态与安全频率钳制）。
-pub(super) fn eval_biquad(
-    mode: BiquadMode,
-    inputs: &BiquadInputs<'_>,
-    out: &mut [f32; DEFAULT_BLOCK_SIZE],
-    frames: usize,
-    sample_rate: f64,
-    state: &mut BiquadState,
-) {
-    let max_cutoff = 0.45 * sample_rate;
-    let mut z1 = state.z1;
-    let mut z2 = state.z2;
-
-    for (i, dst) in out.iter_mut().enumerate().take(frames) {
-        let cutoff_raw = safe_clamp_f64(f64::from(inputs.cutoff.sample(i)), 10.0, max_cutoff);
-        let q_raw = safe_clamp_f64(f64::from(inputs.q.sample(i)), 0.1, 20.0);
-        let cutoff_f32 = cutoff_raw as f32;
-        let q_f32 = q_raw as f32;
-
-        if !state.initialized
-            || (cutoff_f32 - state.last_cutoff).abs() > 1.0e-4
-            || (q_f32 - state.last_q).abs() > 1.0e-4
-        {
-            update_biquad_coeffs(mode, cutoff_raw, q_raw, sample_rate, state);
-            state.last_cutoff = cutoff_f32;
-            state.last_q = q_f32;
-            state.initialized = true;
-        }
-
-        let x = f64::from(sanitize_f32(inputs.audio.sample(i)));
-        let y = state.b0 * x + z1;
-        z1 = flush_denormal_f64(state.b1 * x - state.a1 * y + z2);
-        z2 = flush_denormal_f64(state.b2 * x - state.a2 * y);
-        if y.is_finite() {
-            *dst = y as f32;
-        } else {
-            z1 = 0.0;
-            z2 = 0.0;
-            *dst = 0.0;
-        }
-    }
-    state.z1 = z1;
-    state.z2 = z2;
-}
-
-fn update_biquad_coeffs(
-    mode: BiquadMode,
-    cutoff: f64,
-    q: f64,
-    sample_rate: f64,
-    state: &mut BiquadState,
-) {
-    let w0 = TAU * cutoff / sample_rate;
-    let cos_w0 = w0.cos();
-    let sin_w0 = w0.sin();
-    let alpha = sin_w0 / (2.0 * q);
-    let inv_a0 = 1.0 / (1.0 + alpha);
-
-    let (b0, b1, b2) = match mode {
-        BiquadMode::Lowpass => {
-            let half = (1.0 - cos_w0) * 0.5;
-            (half * inv_a0, (1.0 - cos_w0) * inv_a0, half * inv_a0)
-        },
-        BiquadMode::Highpass => {
-            let half = f64::midpoint(1.0, cos_w0);
-            (half * inv_a0, -(1.0 + cos_w0) * inv_a0, half * inv_a0)
-        },
-    };
-    state.b0 = b0;
-    state.b1 = b1;
-    state.b2 = b2;
-    state.a1 = (-2.0 * cos_w0) * inv_a0;
-    state.a2 = (1.0 - alpha) * inv_a0;
 }
 
 /// 立体声延迟输入打包结构。

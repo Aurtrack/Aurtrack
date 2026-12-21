@@ -212,7 +212,7 @@ fn compute_smooth_alpha(sample_rate: SampleRate) -> f64 {
     1.0 - (-1.0 / tau_frames).exp()
 }
 
-/// 音调振荡器（`osc.sine` / `osc.saw`）相位状态。
+/// 音调振荡器（`osc.sine` / `osc.saw` / `osc.square` / `osc.triangle`）相位状态。
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct OscToneState {
     pub(crate) phase: f64,
@@ -246,6 +246,12 @@ pub(crate) struct AdsrState {
     pub(crate) prev_gate: bool,
 }
 
+/// 包络跟随器运行态（线性整流电平）。
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct EnvFollowerState {
+    pub(crate) level: f64,
+}
+
 /// 二阶 RBJ 滤波器（Direct Form II Transposed）记忆与系数缓存。
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct BiquadState {
@@ -253,12 +259,19 @@ pub(crate) struct BiquadState {
     pub(crate) z2: f64,
     pub(crate) last_cutoff: f32,
     pub(crate) last_q: f32,
+    pub(crate) last_gain_db: f32,
     pub(crate) b0: f64,
     pub(crate) b1: f64,
     pub(crate) b2: f64,
     pub(crate) a1: f64,
     pub(crate) a2: f64,
     pub(crate) initialized: bool,
+}
+
+/// 立体声压缩器运行态（平滑后增益衰减量，单位 dB，非负，初始 `0.0` 表示无衰减）。
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct CompressorState {
+    pub(crate) env_db: f64,
 }
 
 /// 立体声环形延迟线状态（在 `prepare()` 按需预分配最多 2 秒容量）。
@@ -302,7 +315,9 @@ pub(crate) struct InstanceState {
     pub(crate) osc_tones: Vec<OscToneState>,
     pub(crate) osc_noises: Vec<OscNoiseState>,
     pub(crate) adsrs: Vec<AdsrState>,
+    pub(crate) env_followers: Vec<EnvFollowerState>,
     pub(crate) biquads: Vec<BiquadState>,
+    pub(crate) compressors: Vec<CompressorState>,
     pub(crate) delays: Vec<DelayState>,
     pub(crate) samplers: Vec<SamplerState>,
 }
@@ -313,7 +328,9 @@ impl InstanceState {
             osc_tones: vec![OscToneState::default(); layout.osc_tones],
             osc_noises: vec![OscNoiseState::default(); layout.osc_noises],
             adsrs: vec![AdsrState::default(); layout.adsrs],
+            env_followers: vec![EnvFollowerState::default(); layout.env_followers],
             biquads: vec![BiquadState::default(); layout.biquads],
+            compressors: vec![CompressorState::default(); layout.compressors],
             delays: (0..layout.delays)
                 .map(|_| DelayState::new(sample_rate))
                 .collect(),
@@ -325,7 +342,9 @@ impl InstanceState {
         self.osc_tones.fill(OscToneState::default());
         self.osc_noises.fill(OscNoiseState::default());
         self.adsrs.fill(AdsrState::default());
+        self.env_followers.fill(EnvFollowerState::default());
         self.biquads.fill(BiquadState::default());
+        self.compressors.fill(CompressorState::default());
         for delay in &mut self.delays {
             delay.reset();
         }

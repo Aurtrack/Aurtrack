@@ -187,9 +187,17 @@ fn assign_state_slot(op: &mut IrOp, layout: &mut StateLayout) {
             *state_slot = layout.adsrs as u32;
             layout.adsrs += 1;
         },
+        IrOp::EnvFollower { state_slot, .. } => {
+            *state_slot = layout.env_followers as u32;
+            layout.env_followers += 1;
+        },
         IrOp::Biquad { state_slot, .. } => {
             *state_slot = layout.biquads as u32;
             layout.biquads += 1;
+        },
+        IrOp::CompressorStereo { state_slot, .. } => {
+            *state_slot = layout.compressors as u32;
+            layout.compressors += 1;
         },
         IrOp::DelayStereo { state_slot, .. } => {
             *state_slot = layout.delays as u32;
@@ -216,7 +224,9 @@ fn compute_eval_rate(op: &IrOp, rates: &[EvalRate], stats: &mut OptimizationStat
         | IrOp::OscTone { .. }
         | IrOp::OscNoise { .. }
         | IrOp::EnvAdsr { .. }
+        | IrOp::EnvFollower { .. }
         | IrOp::Biquad { .. }
+        | IrOp::CompressorStereo { .. }
         | IrOp::DelayStereo { .. }
         | IrOp::BufferSample { .. } => EvalRate::Audio,
         pure_compute => {
