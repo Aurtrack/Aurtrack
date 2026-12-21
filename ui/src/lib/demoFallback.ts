@@ -69,6 +69,13 @@ const DEMO_PRESETS: PresetSummaryDto[] = [
     category: 'effect',
     node_count: 3,
   },
+  {
+    group_id: 'preset.fx.sidechain_compressor',
+    name: '透明侧链压缩器',
+    description: '支持外部轨道/总线侧链键控闪避的透明立体声动态压缩器',
+    category: 'effect',
+    node_count: 8,
+  },
 ];
 
 export function createDemoBootstrap(): DesktopBootstrapDto {
@@ -121,6 +128,8 @@ export function createDemoBootstrap(): DesktopBootstrapDto {
               has_gui: false,
               gui_open: false,
               params: [],
+              sidechain_source: null,
+              has_sidechain_input: false,
             },
           ],
         },
@@ -146,6 +155,8 @@ export function createDemoBootstrap(): DesktopBootstrapDto {
               has_gui: false,
               gui_open: false,
               params: [{ id: 0, value: 0.75 }],
+              sidechain_source: null,
+              has_sidechain_input: false,
             },
           ],
           clips: [
@@ -162,6 +173,10 @@ export function createDemoBootstrap(): DesktopBootstrapDto {
               fade_out_frames: null,
               fade_in_curve: null,
               fade_out_curve: null,
+              reversed: false,
+              playback_rate: 1,
+              pitch_semitones: 0,
+              preserve_pitch: false,
               notes: [
                 { id: 'n1', pitch: 60, start_tick: 0, duration_tick: 960, velocity: 0.82 },
                 { id: 'n2', pitch: 64, start_tick: 960, duration_tick: 960, velocity: 0.78 },
@@ -196,6 +211,8 @@ export function createDemoBootstrap(): DesktopBootstrapDto {
               has_gui: false,
               gui_open: false,
               params: [],
+              sidechain_source: null,
+              has_sidechain_input: false,
             },
           ],
           clips: [
@@ -213,6 +230,10 @@ export function createDemoBootstrap(): DesktopBootstrapDto {
               fade_out_frames: null,
               fade_in_curve: null,
               fade_out_curve: null,
+              reversed: false,
+              playback_rate: 1,
+              pitch_semitones: 0,
+              preserve_pitch: false,
             },
           ],
           frozen: false,
@@ -240,6 +261,8 @@ export function createDemoBootstrap(): DesktopBootstrapDto {
       })),
       automation: [],
       markers: [],
+      tempo_events: [],
+      time_sig_events: [],
     },
   };
 }

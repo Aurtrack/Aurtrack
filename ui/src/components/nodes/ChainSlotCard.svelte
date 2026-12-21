@@ -35,6 +35,19 @@
   const clap = $derived(isClapDevice(slot));
   let guiBusy = $state(false);
 
+  const sidechainName = $derived.by(() => {
+    const src = slot.sidechain_source;
+    if (!src) return null;
+    const project = daw.project;
+    if (src.kind === 'track') {
+      return project?.tracks.find((item) => item.id === src.id)?.name ?? src.id;
+    }
+    if (src.kind === 'bus') {
+      return project?.buses.find((item) => item.id === src.id)?.name ?? src.id;
+    }
+    return src.id;
+  });
+
   async function togglePluginGui(): Promise<void> {
     if (guiBusy) return;
     guiBusy = true;
@@ -83,6 +96,15 @@
         {/if}
         <span class="badge">
           {slot.polyphony !== null ? daw.t('nodes.instrumentBadge') : daw.t('nodes.effectBadge')}
+        </span>
+      {/if}
+      {#if sidechainName}
+        <span class="badge sc-active mono" title={daw.t('nodes.sidechainTag', { name: sidechainName })}>
+          {daw.t('nodes.sidechainTag', { name: sidechainName })}
+        </span>
+      {:else if slot.has_sidechain_input}
+        <span class="badge sc-ready mono" title={daw.t('devices.sidechain')}>
+          {daw.t('devices.sidechainBadge')}
         </span>
       {/if}
     </div>
@@ -204,6 +226,14 @@
   .slot-num { font-size: 10px; font-weight: 700; color: var(--blue-dark); }
   .slot-name { font-size: 11.5px; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .slot-badges { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+  .badge.sc-active {
+    border-color: #0284c7; background: rgba(2, 132, 199, 0.12); color: #0369a1;
+    max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .badge.sc-ready {
+    border-style: dashed; border-color: var(--line-strong);
+    background: transparent; color: var(--muted); opacity: 0.78;
+  }
 
   .slot-body { padding: 8px 10px; display: flex; flex-direction: column; gap: 7px; }
   .slot-controls { display: flex; align-items: center; justify-content: space-between; gap: 6px; }

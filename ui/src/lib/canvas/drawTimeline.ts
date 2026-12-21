@@ -1,6 +1,7 @@
 // 时间线 DPR 感知蓝图 Canvas 绘制器：小节标尺、可拖循环边界、内联轨道标签、片段编排与播放头。
 
 import type { AutomationLaneDto, ProjectSnapshotDto, TrackDto, WaveformTileDto } from '../bindings';
+import { computeBarLines, type RulerBarLine } from '../math/tempoMapMath';
 import { visibleRows, type TimelineRowLayout } from '../math/timelineLayout';
 import { tickToX, ticksPerBar, ticksPerBeat, visibleTickRange } from '../math/timelineMath';
 import { isMidiTrack } from '../stores/dawHelpers';
@@ -84,6 +85,12 @@ export function drawTimelineCanvas(params: TimelineRenderParams): void {
   const barTicks = ticksPerBar(project.time_sig_num, project.time_sig_den);
   const beatTicks = ticksPerBeat(project.time_sig_den);
   const { startTick, endTick } = visibleTickRange(scrollX, width, pxPerTick, 64);
+  const dynamicBars: RulerBarLine[] | null = (project.time_sig_events?.length ?? 0) > 0
+    ? computeBarLines({
+      baseBpm: project.tempo_bpm, baseNum: project.time_sig_num, baseDen: project.time_sig_den,
+      sampleRate: project.sample_rate, tempoEvents: project.tempo_events, timeSigEvents: project.time_sig_events,
+    }, endTick + barTicks)
+    : null;
   const loopStart = loopPreview ? loopPreview.startTick : project.loop_start_tick;
   const loopEnd = loopPreview ? loopPreview.endTick : project.loop_end_tick;
   const loopActive = project.loop_enabled || loopPreview !== null;
@@ -93,7 +100,7 @@ export function drawTimelineCanvas(params: TimelineRenderParams): void {
 
   drawGridAndTrackRows(
     ctx, width, height, visRows, project.tracks, laneById, selectedTrackId,
-    startTick, endTick, barTicks, beatTicks, pxPerTick, scrollX, scrollY, rulerHeight,
+    startTick, endTick, barTicks, beatTicks, pxPerTick, scrollX, scrollY, rulerHeight, dynamicBars,
   );
 
   ctx.save();
@@ -167,7 +174,7 @@ export function drawTimelineCanvas(params: TimelineRenderParams): void {
 
   drawRuler(
     ctx, width, project, loopStart, loopEnd, loopActive,
-    startTick, endTick, barTicks, beatTicks, pxPerTick, scrollX, rulerHeight,
+    startTick, endTick, barTicks, beatTicks, pxPerTick, scrollX, rulerHeight, dynamicBars,
   );
   drawTimelineMarkers(ctx, markers, {
     width, height, rulerHeight, pxPerTick, scrollX, markerPreview, hoveredMarkerId, layer: 'flags',
@@ -175,22 +182,17 @@ export function drawTimelineCanvas(params: TimelineRenderParams): void {
   drawPlayhead(ctx, width, height, playheadTick, pxPerTick, scrollX, scrubbing);
 }
 
+const vline = (ctx: CanvasRenderingContext2D, x: number, y1: number, y2: number): void => {
+  ctx.beginPath(); ctx.moveTo(x, y1); ctx.lineTo(x, y2); ctx.stroke();
+};
+
 function drawGridAndTrackRows(
-  ctx: CanvasRenderingContext2D,
-  width: number,
-  height: number,
-  visRows: readonly TimelineRowLayout[],
-  tracks: readonly TrackDto[],
-  laneById: ReadonlyMap<string, AutomationLaneDto>,
-  selectedTrackId: string | null,
-  startTick: number,
-  endTick: number,
-  barTicks: number,
-  beatTicks: number,
-  pxPerTick: number,
-  scrollX: number,
-  scrollY: number,
-  rulerHeight: number,
+  ctx: CanvasRenderingContext2D, width: number, height: number,
+  visRows: readonly TimelineRowLayout[], tracks: readonly TrackDto[],
+  laneById: ReadonlyMap<string, AutomationLaneDto>, selectedTrackId: string | null,
+  startTick: number, endTick: number, barTicks: number, beatTicks: number,
+  pxPerTick: number, scrollX: number, scrollY: number, rulerHeight: number,
+  dynamicBars: readonly RulerBarLine[] | null,
 ): void {
   for (const row of visRows) {
     const top = rulerHeight + row.top - scrollY;
@@ -207,24 +209,37 @@ function drawGridAndTrackRows(
       ctx.fillRect(0, top, width, row.height);
     }
 
-    ctx.strokeStyle = '#b8c0cb';
+    ctx.strokeStyle = '#b8c0cb'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(0, top + row.height - 0.5); ctx.lineTo(width, top + row.height - 0.5); ctx.stroke();
+  }
+
+  if (dynamicBars) {
     ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(0, top + row.height - 0.5);
-    ctx.lineTo(width, top + row.height - 0.5);
-    ctx.stroke();
+    for (let i = 0; i < dynamicBars.length; i += 1) {
+      const bar = dynamicBars[i];
+      const nextTick = i + 1 < dynamicBars.length ? dynamicBars[i + 1].tick : bar.tick + bar.ticksPerBar;
+      if (nextTick < startTick || bar.tick > endTick) continue;
+      if (bar.tick >= startTick) {
+        ctx.strokeStyle = bar.isSigChange ? 'rgba(47, 95, 208, 0.45)' : '#b8c0cb';
+        vline(ctx, Math.round(tickToX(bar.tick, pxPerTick, scrollX)) + 0.5, rulerHeight, height);
+      }
+      const bStep = ticksPerBeat(bar.denominator);
+      if (bStep * pxPerTick >= 14) {
+        ctx.strokeStyle = '#d8dde5';
+        for (let bt = bar.tick + bStep; bt < nextTick && bt <= endTick; bt += bStep) {
+          if (bt >= startTick) vline(ctx, Math.round(tickToX(bt, pxPerTick, scrollX)) + 0.5, rulerHeight, height);
+        }
+      }
+    }
+    return;
   }
 
   const step = beatTicks * pxPerTick >= 14 ? beatTicks : barTicks;
   const firstTick = Math.floor(startTick / step) * step;
+  ctx.lineWidth = 1;
   for (let t = firstTick; t <= endTick; t += step) {
-    const x = Math.round(tickToX(t, pxPerTick, scrollX)) + 0.5;
     ctx.strokeStyle = t % barTicks === 0 ? '#b8c0cb' : '#d8dde5';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(x, rulerHeight);
-    ctx.lineTo(x, height);
-    ctx.stroke();
+    vline(ctx, Math.round(tickToX(t, pxPerTick, scrollX)) + 0.5, rulerHeight, height);
   }
 }
 
@@ -322,19 +337,11 @@ function drawLoopGuides(
 }
 
 function drawRuler(
-  ctx: CanvasRenderingContext2D,
-  width: number,
-  project: ProjectSnapshotDto,
-  loopStart: number,
-  loopEnd: number,
-  loopActive: boolean,
-  startTick: number,
-  endTick: number,
-  barTicks: number,
-  beatTicks: number,
-  pxPerTick: number,
-  scrollX: number,
-  rulerHeight: number,
+  ctx: CanvasRenderingContext2D, width: number, project: ProjectSnapshotDto,
+  loopStart: number, loopEnd: number, loopActive: boolean,
+  startTick: number, endTick: number, barTicks: number, beatTicks: number,
+  pxPerTick: number, scrollX: number, rulerHeight: number,
+  dynamicBars: readonly RulerBarLine[] | null,
 ): void {
   ctx.fillStyle = '#eef0f1';
   ctx.fillRect(0, 0, width, rulerHeight);
@@ -377,28 +384,50 @@ function drawRuler(
   ctx.lineTo(width, rulerHeight - 0.5);
   ctx.stroke();
 
-  const firstBar = Math.floor(startTick / barTicks) * barTicks;
   ctx.font = `600 10px ${MONO_FONT}`;
   ctx.textBaseline = 'middle';
+  if (dynamicBars) {
+    for (let i = 0; i < dynamicBars.length; i += 1) {
+      const bar = dynamicBars[i];
+      const nextTick = i + 1 < dynamicBars.length ? dynamicBars[i + 1].tick : bar.tick + bar.ticksPerBar;
+      if (nextTick < startTick || bar.tick > endTick + bar.ticksPerBar) continue;
+      const x = Math.round(tickToX(bar.tick, pxPerTick, scrollX)) + 0.5;
+      ctx.strokeStyle = bar.isSigChange ? '#2f5fd0' : '#8d98a8';
+      vline(ctx, x, bar.isSigChange ? 6 : 9, rulerHeight);
+      const label = String(bar.bar);
+      ctx.fillStyle = bar.isSigChange ? '#1e3f8f' : '#1b1f26';
+      ctx.fillText(label, x + 4, rulerHeight * 0.6);
+      if (bar.isSigChange) {
+        const tagX = x + 7 + ctx.measureText(label).width;
+        const tag = `${bar.numerator}/${bar.denominator}`;
+        ctx.font = `700 8px ${MONO_FONT}`;
+        const tagW = Math.ceil(ctx.measureText(tag).width) + 6;
+        ctx.fillStyle = 'rgba(47, 95, 208, 0.14)'; ctx.fillRect(tagX, 9, tagW, 13);
+        ctx.fillStyle = '#1e3f8f'; ctx.fillText(tag, tagX + 3, rulerHeight * 0.6);
+        ctx.font = `600 10px ${MONO_FONT}`;
+      }
+      const bStep = ticksPerBeat(bar.denominator);
+      if (bStep * pxPerTick >= 20) {
+        ctx.strokeStyle = '#b8c0cb';
+        for (let bt = bar.tick + bStep; bt < nextTick && bt <= endTick; bt += bStep) {
+          if (bt >= startTick) vline(ctx, Math.round(tickToX(bt, pxPerTick, scrollX)) + 0.5, rulerHeight - 6, rulerHeight);
+        }
+      }
+    }
+    return;
+  }
+
+  const firstBar = Math.floor(startTick / barTicks) * barTicks;
   for (let t = firstBar; t <= endTick + barTicks; t += barTicks) {
     const x = Math.round(tickToX(t, pxPerTick, scrollX)) + 0.5;
     ctx.strokeStyle = '#8d98a8';
-    ctx.beginPath();
-    ctx.moveTo(x, 9);
-    ctx.lineTo(x, rulerHeight);
-    ctx.stroke();
-
+    vline(ctx, x, 9, rulerHeight);
     ctx.fillStyle = '#1b1f26';
     ctx.fillText(String(Math.floor(t / barTicks) + 1), x + 4, rulerHeight * 0.6);
-
     if (beatTicks * pxPerTick >= 20) {
+      ctx.strokeStyle = '#b8c0cb';
       for (let b = 1; b < project.time_sig_num; b += 1) {
-        const bx = Math.round(tickToX(t + b * beatTicks, pxPerTick, scrollX)) + 0.5;
-        ctx.strokeStyle = '#b8c0cb';
-        ctx.beginPath();
-        ctx.moveTo(bx, rulerHeight - 6);
-        ctx.lineTo(bx, rulerHeight);
-        ctx.stroke();
+        vline(ctx, Math.round(tickToX(t + b * beatTicks, pxPerTick, scrollX)) + 0.5, rulerHeight - 6, rulerHeight);
       }
     }
   }

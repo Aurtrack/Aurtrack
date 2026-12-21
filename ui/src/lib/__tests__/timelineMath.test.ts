@@ -40,6 +40,10 @@ function makeClip(id: string, start: number, duration: number): ClipDto {
     fade_out_frames: null,
     fade_in_curve: null,
     fade_out_curve: null,
+    reversed: false,
+    playback_rate: 1,
+    pitch_semitones: 0,
+    preserve_pitch: false,
   };
 }
 

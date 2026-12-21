@@ -6,6 +6,11 @@
   import { GestureSession } from '../lib/gesture';
   import { daw } from '../lib/stores/daw.svelte';
   import { isClapDevice } from '../lib/stores/dawHelpers';
+  import {
+    reachableSidechainSources,
+    setDeviceSidechain,
+    type SidechainSourceInput,
+  } from '../lib/stores/dawM7';
   import { nodeEditor } from '../lib/stores/nodeEditor.svelte';
   import { presetsStore } from '../lib/stores/presets.svelte';
 
@@ -24,6 +29,36 @@
   let gestures = new Map<number, GestureSession<number>>();
 
   const clap = $derived(isClapDevice(slot));
+  const showSidechain = $derived(
+    Boolean((slot.has_sidechain_input || slot.sidechain_source) && daw.project && daw.activeDeviceOwner),
+  );
+  const sidechainCandidates = $derived.by(() => {
+    const project = daw.project;
+    const owner = daw.activeDeviceOwner;
+    if (!showSidechain || !project || !owner) return { tracks: [], buses: [] };
+    return reachableSidechainSources(owner.kind, owner.id, project);
+  });
+  const sidechainValue = $derived.by(() => {
+    const src = slot.sidechain_source;
+    if (!src) return '';
+    if (src.kind === 'track') return `${src.pre_fader ? 'track-pre' : 'track-post'}:${src.id}`;
+    if (src.kind === 'bus') return `bus:${src.id}`;
+    return '';
+  });
+
+  function parseSidechainValue(raw: string): SidechainSourceInput | null {
+    if (!raw) return null;
+    if (raw.startsWith('track-pre:')) {
+      return { type: 'track', track_id: raw.slice('track-pre:'.length), pre_fader: true };
+    }
+    if (raw.startsWith('track-post:')) {
+      return { type: 'track', track_id: raw.slice('track-post:'.length), pre_fader: false };
+    }
+    if (raw.startsWith('bus:')) {
+      return { type: 'bus', bus_id: raw.slice('bus:'.length) };
+    }
+    return null;
+  }
 
   $effect(() => {
     // 仅在设备槽位本体或挂载目标切换时拉取参数元数据，避免每次工程 revision 变动重复请求 IPC。
@@ -136,6 +171,9 @@
             {daw.t('devices.transparentNodes', { count: nodeCount })}
           </span>
         {/if}
+        {#if slot.sidechain_source}
+          <span class="badge sc" title={daw.t('devices.sidechain')}>{daw.t('devices.sidechainBadge')}</span>
+        {/if}
       </div>
     </div>
 
@@ -211,6 +249,31 @@
     </div>
   {/if}
 
+  {#if showSidechain}
+    <div class="sidechain-row">
+      <span>{daw.t('devices.sidechain')}</span>
+      <select
+        class="sidechain-select mono"
+        class:active={slot.sidechain_source !== null}
+        value={sidechainValue}
+        onchange={(e) =>
+          void setDeviceSidechain(
+            slot.id,
+            parseSidechainValue((e.currentTarget as HTMLSelectElement).value),
+          )}
+      >
+        <option value="">{daw.t('devices.sidechainNone')}</option>
+        {#each sidechainCandidates.tracks as t (t.id)}
+          <option value={`track-pre:${t.id}`}>{daw.t('devices.sidechainPre', { name: t.name })}</option>
+          <option value={`track-post:${t.id}`}>{daw.t('devices.sidechainPost', { name: t.name })}</option>
+        {/each}
+        {#each sidechainCandidates.buses as b (b.id)}
+          <option value={`bus:${b.id}`}>{daw.t('devices.sidechainBus', { name: b.name })}</option>
+        {/each}
+      </select>
+    </div>
+  {/if}
+
   <div class="params-body">
     {#if loading && params.length === 0}
       <div class="params-msg">{daw.t('devices.loadingParams')}</div>
@@ -272,15 +335,37 @@
   .head-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 3px; max-width: 136px; }
   .mini { padding: 2px 5px; font-size: 9px; }
 
-  .poly-row {
+  .poly-row,
+  .sidechain-row {
     padding: 4px 9px;
     border-bottom: 1px solid var(--line);
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: 6px;
     font-family: var(--font-mono);
     font-size: 10px;
     color: var(--muted);
+  }
+
+  .badge.sc {
+    border-color: #0284c7;
+    background: rgba(2, 132, 199, 0.12);
+    color: #0369a1;
+  }
+
+  .sidechain-select {
+    min-width: 0;
+    max-width: 158px;
+    font-size: 10px;
+    padding: 1px 5px;
+    text-overflow: ellipsis;
+  }
+
+  .sidechain-select.active {
+    border-color: #0284c7;
+    background: rgba(2, 132, 199, 0.08);
+    color: #0369a1;
   }
 
   .params-body { flex: 1; overflow-y: auto; padding: 8px 9px; display: flex; flex-direction: column; gap: 7px; }

@@ -60,6 +60,9 @@
   const signature = $derived(
     project ? `${project.time_sig_num}/${project.time_sig_den}` : '4/4',
   );
+  const hasTempoMap = $derived(
+    Boolean(project && (project.tempo_events.length > 0 || project.time_sig_events.length > 0)),
+  );
   const lufsHot = $derived(telemetry.lufsIntegrated > -9);
   const lufsTarget = $derived(telemetry.lufsIntegrated >= -16 && telemetry.lufsIntegrated <= -12);
 
@@ -179,6 +182,17 @@
           <option value="7/8">7/8</option>
         </select>
       </label>
+
+      {#if hasTempoMap}
+        <div class="tempo-live-badge mono" title={daw.t('tempo.laneTitle')}>
+          <span class="tempo-live-tag">{daw.t('tempo.toggle')}</span>
+          <span class="tempo-live-val">
+            {telemetry.currentBpm.toFixed(1)} {daw.t('tempo.bpm')}
+            <span class="tempo-live-sep" aria-hidden="true">|</span>
+            {telemetry.currentTimeSigNum}/{telemetry.currentTimeSigDen}
+          </span>
+        </div>
+      {/if}
 
       <div class="field">
         <span class="field-label">{daw.t('transport.bars')}</span>
@@ -374,4 +388,8 @@
   .lufs-pair { font-weight: 600; }
   .lufs-pair em { font-style: normal; color: var(--muted); font-weight: 400; margin-right: 2px; }
   .lufs-sep { color: var(--line-strong); }
+  .tempo-live-badge { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; height: 22px; padding: 0 8px; background: var(--blue-tint); border: 1px solid var(--blue); border-radius: var(--radius-sm); font-size: 10px; color: var(--blue-dark); }
+  .tempo-live-tag { font-size: 9px; font-weight: 700; letter-spacing: 0.05em; }
+  .tempo-live-val { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; }
+  .tempo-live-sep { color: var(--blue); opacity: 0.5; font-weight: 400; }
 </style>

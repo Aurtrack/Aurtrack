@@ -11,8 +11,11 @@
     type FadeCurveName,
   } from '../lib/stores/dawMidiFreeze';
   import { splitSelectedClipAtPlayhead } from '../lib/stores/dawM5Editing';
+  import { updateAudioClipEdit } from '../lib/stores/dawM7';
   import { telemetry } from '../lib/stores/telemetry.svelte';
   import NumberField from './NumberField.svelte';
+
+  const RATE_PRESETS = [0.5, 1, 2] as const;
 
   const FADE_CURVE_KEYS: Record<FadeCurveName, I18nKey> = {
     linear: 'clips.fade.linear',
@@ -34,10 +37,22 @@
   const sampleRate = $derived(project?.sample_rate ?? 48_000);
 
   let clipNameDraft = $state('');
+  let pitchDraft = $state<number | null>(null);
 
   $effect(() => {
     clipNameDraft = selectedClip?.name ?? '';
+    pitchDraft = null;
   });
+
+  function formatPitch(st: number): string {
+    if (!Number.isFinite(st) || Math.abs(st) < 0.05) return '0 st';
+    return `${st > 0 ? '+' : ''}${st.toFixed(1)} st`;
+  }
+
+  function commitPitch(trackId: string, clipId: string, pitch_semitones: number): void {
+    pitchDraft = null;
+    void updateAudioClipEdit(trackId, clipId, { pitch_semitones });
+  }
 
   function addClipOnTrack(): void {
     if (!track) return;
@@ -239,6 +254,65 @@
                 </div>
                 {#if track.frozen}<div class="frozen-hint">{daw.t('clips.fade.frozenHint')}</div>{/if}
               </div>
+
+              {@const pitchVal = pitchDraft ?? (clip.pitch_semitones ?? 0)}
+              {@const rateVal = clip.playback_rate ?? 1}
+              <div class="warp-section">
+                <div class="warp-toggles">
+                  <button
+                    type="button" class="mini warp-rev" class:active={clip.reversed}
+                    aria-pressed={clip.reversed} disabled={track.frozen}
+                    onclick={() => void updateAudioClipEdit(track.id, clip.id, { reversed: !clip.reversed })}
+                  >⇄ {daw.t('clip.reverse')}</button>
+                  <label class="warp-check" title={daw.t('clip.preservePitchHint')}>
+                    <input
+                      type="checkbox" checked={clip.preserve_pitch} disabled={track.frozen}
+                      onchange={() => void updateAudioClipEdit(track.id, clip.id, { preserve_pitch: !clip.preserve_pitch })}
+                    />
+                    <span>{daw.t('clip.preservePitch')}</span>
+                  </label>
+                </div>
+
+                <div class="field">
+                  <span class="field-label">{daw.t('clip.playbackRate')}</span>
+                  <div class="rate-row">
+                    <NumberField
+                      value={rateVal} min={0.25} max={4} step={0.05} precision={2} suffix="×" disabled={track.frozen}
+                      onchange={(playback_rate) => void updateAudioClipEdit(track.id, clip.id, { playback_rate })}
+                    />
+                    <div class="rate-presets">
+                      {#each RATE_PRESETS as preset (preset)}
+                        <button
+                          type="button" class="mini preset-btn" class:active={Math.abs(rateVal - preset) < 0.005}
+                          disabled={track.frozen}
+                          onclick={() => void updateAudioClipEdit(track.id, clip.id, { playback_rate: preset })}
+                        >{preset}×</button>
+                      {/each}
+                    </div>
+                  </div>
+                </div>
+
+                <div class="field">
+                  <div class="pitch-head">
+                    <span class="field-label">{daw.t('clip.pitchSemitones')}</span>
+                    <div class="pitch-actions">
+                      <span class="pitch-readout mono">{formatPitch(pitchVal)}</span>
+                      <button
+                        type="button" class="mini pitch-reset"
+                        disabled={track.frozen || Math.abs(pitchVal) < 0.05}
+                        onclick={() => commitPitch(track.id, clip.id, 0)}
+                      >0</button>
+                    </div>
+                  </div>
+                  <input
+                    type="range" class="pitch-slider" min={-24} max={24} step={0.5}
+                    value={pitchVal} disabled={track.frozen}
+                    oninput={(e) => { pitchDraft = Number((e.currentTarget as HTMLInputElement).value); }}
+                    onchange={(e) => commitPitch(track.id, clip.id, Number((e.currentTarget as HTMLInputElement).value))}
+                    ondblclick={() => { if (!track.frozen) commitPitch(track.id, clip.id, 0); }}
+                  />
+                </div>
+              </div>
             {/key}
           {/if}
 
@@ -333,6 +407,25 @@
     padding: 3px 6px; font-size: 9px; color: #0369a1;
     background: rgba(2, 132, 199, 0.08); border: 1px solid rgba(2, 132, 199, 0.35);
   }
+  .warp-section {
+    padding-top: 8px; border-top: 1px dashed var(--line);
+    display: flex; flex-direction: column; gap: 7px;
+  }
+  .warp-toggles { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .warp-rev.active { border-color: var(--solo); background: var(--solo-tint); color: #92400e; }
+  .warp-check {
+    display: inline-flex; align-items: center; gap: 5px;
+    font-family: var(--font-mono); font-size: 10px; color: var(--ink); cursor: pointer;
+  }
+  .warp-check input[type='checkbox'] { margin: 0; accent-color: var(--audio-accent); }
+  .rate-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; align-items: center; }
+  .rate-presets { display: flex; align-items: center; gap: 3px; }
+  .preset-btn { padding: 2px 5px; font-size: 9px; min-width: 28px; }
+  .pitch-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .pitch-actions { display: flex; align-items: center; gap: 5px; }
+  .pitch-readout { font-size: 10px; font-weight: 600; color: var(--blue-dark); }
+  .pitch-reset { padding: 0 5px; font-size: 9px; line-height: 16px; }
+  .pitch-slider { width: 100%; margin: 0; }
   .notes-summary { border: 1px solid var(--line); background: var(--surface); }
   .notes-head {
     padding: 4px 8px; background: var(--pane-head); border-bottom: 1px solid var(--line);

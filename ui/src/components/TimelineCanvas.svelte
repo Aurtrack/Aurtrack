@@ -33,8 +33,10 @@
   import { telemetry } from '../lib/stores/telemetry.svelte';
   import AutomationLaneControls from './AutomationLaneControls.svelte';
   import ProgressScrubber from './ProgressScrubber.svelte';
+  import TimelineTempoLane from './TimelineTempoLane.svelte';
 
   const RULER_HEIGHT = 26;
+  const TEMPO_LANE_HEIGHT = 78;
 
   type MarkerDrag = {
     kind: 'marker'; markerId: string; origTick: number; startX: number; moved: boolean;
@@ -54,6 +56,7 @@
   let dragState = $state<BaseTimelineDrag | AutomationPointDrag | MarkerDrag | null>(null);
   let expandedTrackIds = $state<Set<string>>(new Set());
   let showExtraLanes = $state(true);
+  let showTempoLane = $state(false);
   let hoveredPoint = $state<AutomationPointRef | null>(null);
   let hoveredLaneId = $state<string | null>(null);
   let hoveredClipId = $state<string | null>(null);
@@ -65,6 +68,8 @@
 
   const project = $derived(daw.project);
   const gridTicks = $derived(PPQ / 2);
+  const tempoEventCount = $derived(project ? project.tempo_events.length + project.time_sig_events.length : 0);
+  const tempoLaneOffset = $derived(showTempoLane && project ? TEMPO_LANE_HEIGHT : 0);
   const canSplitClip = $derived(Boolean(daw.selectedClipContext && !daw.selectedClipContext.track.frozen));
   const sortedMarkers = $derived(project ? [...project.markers].sort((a, b) => a.tick - b.tick) : []);
   const scrubbing = $derived(dragState?.kind === 'scrub' || telemetry.isScrubbing);
@@ -459,6 +464,9 @@
     <div class="tl-toolbar">
       <button type="button" class="tl-btn" disabled={!canSplitClip} title={daw.t('timeline.splitTitle')} onclick={handleSplitClip}>{daw.t('timeline.split')}</button>
       <button type="button" class="tl-btn" disabled={!project} title={daw.t('timeline.addMarkerTitle')} onclick={handleAddMarker}>{daw.t('timeline.addMarker')}</button>
+      <button type="button" class="tl-btn" class:active={showTempoLane} disabled={!project} title={daw.t('tempo.laneTitle')} onclick={() => (showTempoLane = !showTempoLane)}>
+        {daw.t('tempo.toggle')}{#if tempoEventCount > 0}<span class="tl-cnt">{tempoEventCount}</span>{/if}
+      </button>
       {#if sortedMarkers.length > 0}
         <select class="marker-select" aria-label={daw.t('timeline.markers')} title={daw.t('timeline.markers')} onchange={handleMarkerJump}>
           <option value="">{daw.t('timeline.markers')} ({sortedMarkers.length})</option>
@@ -479,10 +487,16 @@
   <AutomationLaneControls
     {project} selectedTrack={daw.selectedTrack} rows={layout.rows} laneById={laneMap.laneById}
     {expandedTrackIds} {showExtraLanes} trackLaneIds={laneMap.trackLaneIds}
-    extraLaneCount={laneMap.extraLaneRows.length} rulerHeight={RULER_HEIGHT} {scrollY} {viewportH}
+    extraLaneCount={laneMap.extraLaneRows.length} rulerHeight={RULER_HEIGHT + tempoLaneOffset} {scrollY} viewportH={viewportH + tempoLaneOffset}
     onToggleSelectedTrack={toggleSelectedTrackAuto} onToggleAllTracks={toggleAllTracksAuto}
     onToggleExtraLanes={() => (showExtraLanes = !showExtraLanes)} onLaneAdded={handleLaneAdded}
   >
+    {#if showTempoLane && project}
+      <TimelineTempoLane
+        {project} scrollLeft={scrollX} pixelsPerTick={pxPerTick} totalTicks={project.length_ticks}
+        headerWidth={0} snapTicks={gridTicks} playheadTick={telemetry.transportTick} onWheel={handleWheel}
+      />
+    {/if}
     <div class="timeline-canvas-wrap" bind:this={containerEl}>
       <canvas
         bind:this={canvasEl} aria-label="Timeline Canvas"
@@ -497,7 +511,7 @@
 
   <div class="scrubber-strip"><ProgressScrubber compact /></div>
   <footer class="section-foot">
-    <span class="hint">{hoveredLaneId || hasVisibleAuto ? daw.t('automation.hint') : daw.t('timeline.hint')}</span>
+    <span class="hint">{hoveredLaneId || hasVisibleAuto ? daw.t('automation.hint') : showTempoLane ? daw.t('tempo.hint') : daw.t('timeline.hint')}</span>
   </footer>
 </section>
 
@@ -508,7 +522,8 @@
   }
   .timeline-panel:focus { outline: none; }
   .tl-toolbar { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
-  .tl-btn { height: 18px; padding: 0 6px; font-size: 9px; line-height: 1; }
+  .tl-btn { height: 18px; padding: 0 6px; font-size: 9px; line-height: 1; gap: 3px; }
+  .tl-cnt { font-size: 8px; opacity: 0.82; }
   .marker-select { height: 18px; max-width: 118px; padding: 0 4px; font-size: 9px; }
   .zoom-group { display: inline-flex; align-items: center; gap: 3px; }
   .mini-btn { padding: 0 5px; height: 18px; font-size: 11px; line-height: 1; }

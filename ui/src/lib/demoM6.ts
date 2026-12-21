@@ -10,6 +10,7 @@ import type {
   StemReportDto,
 } from './api';
 import type { BusDto, DesktopBootstrapDto, DeviceSlotDto } from './bindings';
+import { executeDemoM7Command, resetDemoM7Seq } from './demoM7';
 
 const MASTER_BUS_ID = 'bus-master';
 
@@ -151,6 +152,7 @@ export function getDemoBootstrapState(factory: () => DesktopBootstrapDto): Deskt
 export function resetDemoBootstrapState(): void {
   demoState = null;
   demoSeq = 0;
+  resetDemoM7Seq();
 }
 
 function wouldCycleBus(sourceBusId: string, targetBusId: string, buses: readonly BusDto[]): boolean {
@@ -194,6 +196,8 @@ function makeDemoDeviceSlot(state: DesktopBootstrapDto, groupId: string, customN
     has_gui: false,
     gui_open: false,
     params: [],
+    sidechain_source: null,
+    has_sidechain_input: groupId === 'preset.fx.sidechain_compressor',
   };
 }
 
@@ -488,8 +492,12 @@ export function executeDemoCommand<T = Record<string, unknown>>(
     case 'extension.run':
       data = handleDemoExtensionRun(state, args, dryRun);
       break;
-    default:
-      return null;
+    default: {
+      const m7 = executeDemoM7Command(state, cmd, args, dryRun);
+      if (!m7) return null;
+      data = m7.data;
+      break;
+    }
   }
   return {
     ok: true,

@@ -49,6 +49,9 @@ class TelemetryStore {
   transportTick = $state(0);
   isPlaying = $state(false);
   isScrubbing = $state(false);
+  currentBpm = $state(120);
+  currentTimeSigNum = $state(4);
+  currentTimeSigDen = $state(4);
   masterPeak = $state<[number, number]>([0, 0]);
   masterHold = $state<StereoPeakHold>({
     left: 0,
@@ -100,6 +103,16 @@ class TelemetryStore {
       this.transportFrame = event.transport_frame;
       this.transportTick = event.transport_tick;
       this.isPlaying = event.is_playing;
+    }
+
+    if (Number.isFinite(event.current_bpm) && event.current_bpm > 0) {
+      this.currentBpm = Math.max(20, Math.min(999, event.current_bpm));
+    }
+    if (Number.isFinite(event.current_time_sig_num) && event.current_time_sig_num >= 1) {
+      this.currentTimeSigNum = Math.min(32, Math.round(event.current_time_sig_num));
+    }
+    if (Number.isFinite(event.current_time_sig_den) && event.current_time_sig_den >= 1) {
+      this.currentTimeSigDen = Math.min(32, Math.round(event.current_time_sig_den));
     }
 
     const [mL, mR] = event.master_peak;

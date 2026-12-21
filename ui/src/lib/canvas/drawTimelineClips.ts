@@ -11,6 +11,7 @@ import { isMidiClip } from '../stores/dawHelpers';
 import { evaluateFadeCurve } from '../stores/dawMidiFreeze';
 
 const SANS_FONT = '"Bahnschrift", "Segoe UI", "Microsoft YaHei", sans-serif';
+const MONO_FONT = '"Cascadia Mono", Consolas, monospace';
 export const FADE_HANDLE_SIZE = 8;
 const MIN_FADE_HANDLE_CLIP_W = 20;
 
@@ -148,22 +149,9 @@ export function hitTestFadeHandle(
 /** 绘制单个蓝图风格片段（MIDI 为深钴蓝配白色音符条，音频为青绿框配双声道高对比波形）。 */
 export function drawTimelineClip(args: DrawClipArgs): void {
   const {
-    ctx,
-    project,
-    clip,
-    startTick,
-    durationTick,
-    laneTop,
-    clipAreaHeight,
-    pxPerTick,
-    scrollX,
-    selected,
-    frozen = false,
-    hovered = false,
-    activeFadeEdge = null,
-    fadeInFrames,
-    fadeOutFrames,
-    requestTile,
+    ctx, project, clip, startTick, durationTick, laneTop, clipAreaHeight,
+    pxPerTick, scrollX, selected, frozen = false, hovered = false,
+    activeFadeEdge = null, fadeInFrames, fadeOutFrames, requestTile,
   } = args;
 
   const { x, y, w, h } = clipRect(startTick, durationTick, laneTop, clipAreaHeight, pxPerTick, scrollX);
@@ -193,24 +181,17 @@ export function drawTimelineClip(args: DrawClipArgs): void {
   } else {
     if (clip.asset_id) {
       drawAudioStereoWaveform(
-        ctx,
-        project,
-        clip,
-        durationTick,
-        x,
-        y + headerH + 1,
-        w,
-        h - headerH - 2,
-        requestTile,
+        ctx, project, clip, durationTick, x, y + headerH + 1, w, h - headerH - 2, requestTile,
       );
     }
     const { fadeInPx, fadeOutPx } = resolveFadePixels(
       clip, durationTick, w, project, fadeInFrames, fadeOutFrames,
     );
     drawAudioFadeWedges(ctx, clip, x, y, w, h, fadeInPx, fadeOutPx, selected);
-    if (!frozen && w >= MIN_FADE_HANDLE_CLIP_W && (hovered || selected || activeFadeEdge !== null)) {
-      drawFadeHandles(ctx, x, y, w, fadeInPx, fadeOutPx, activeFadeEdge);
-    }
+    const showHandles = !frozen && w >= MIN_FADE_HANDLE_CLIP_W && (hovered || selected || activeFadeEdge !== null);
+    const badgePad = showHandles && fadeOutPx < FADE_HANDLE_SIZE + 4 ? FADE_HANDLE_SIZE + 4 : 3;
+    drawAudioEditBadges(ctx, clip, x, y, w, headerH, badgePad);
+    if (showHandles) drawFadeHandles(ctx, x, y, w, fadeInPx, fadeOutPx, activeFadeEdge);
   }
   ctx.restore();
 
@@ -336,6 +317,50 @@ function drawMidiMiniNotes(
   }
 }
 
+function drawAudioEditBadges(
+  ctx: CanvasRenderingContext2D,
+  clip: ClipDto,
+  clipX: number,
+  clipY: number,
+  clipW: number,
+  headerH: number,
+  rightPad: number,
+): void {
+  if (clipW < 34) return;
+  const badges: Array<{ text: string; bg: string; border: string; fg: string }> = [];
+  const rate = Number.isFinite(clip.playback_rate) ? clip.playback_rate : 1;
+  const pitch = Number.isFinite(clip.pitch_semitones) ? clip.pitch_semitones : 0;
+  if (clip.reversed) badges.push({ text: 'REV', bg: '#fef3c7', border: '#d97706', fg: '#92400e' });
+  if (Math.abs(rate - 1) > 0.005) {
+    badges.push({ text: `${rate.toFixed(2).replace(/\.?0+$/, '')}×`, bg: '#ffffff', border: '#0f766e', fg: '#0f766e' });
+  }
+  if (Math.abs(pitch) > 0.05) {
+    const sign = pitch > 0 ? '+' : '';
+    badges.push({ text: `${sign}${pitch.toFixed(1).replace(/\.0$/, '')}st`, bg: '#e4eaf6', border: '#2f5fd0', fg: '#1e3f8f' });
+  }
+  if (badges.length === 0) return;
+
+  ctx.font = `700 8.5px ${MONO_FONT}`;
+  ctx.textBaseline = 'middle';
+  const pillH = Math.min(11, headerH - 4);
+  const pillY = clipY + Math.floor((headerH - pillH) / 2);
+  let cursorX = clipX + clipW - rightPad;
+  for (let i = badges.length - 1; i >= 0; i -= 1) {
+    const b = badges[i];
+    const pillW = Math.ceil(ctx.measureText(b.text).width) + 6;
+    const pillX = cursorX - pillW;
+    if (pillX < clipX + 24) break;
+    ctx.fillStyle = b.bg;
+    ctx.fillRect(pillX, pillY, pillW, pillH);
+    ctx.strokeStyle = b.border;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(pillX + 0.5, pillY + 0.5, pillW - 1, pillH - 1);
+    ctx.fillStyle = b.fg;
+    ctx.fillText(b.text, pillX + 3, pillY + pillH / 2 + 0.5);
+    cursorX = pillX - 3;
+  }
+}
+
 function drawAudioStereoWaveform(
   ctx: CanvasRenderingContext2D,
   project: ProjectSnapshotDto,
@@ -345,23 +370,22 @@ function drawAudioStereoWaveform(
   bodyY: number,
   clipW: number,
   bodyH: number,
-  requestTile: (
-    assetId: string,
-    level: number,
-    startBin: number,
-    count: number,
-  ) => WaveformTileDto | null,
+  requestTile: (assetId: string, level: number, startBin: number, count: number) => WaveformTileDto | null,
 ): void {
   if (!clip.asset_id || clipW < 4 || bodyH < 10) return;
   const asset = project.assets.find((item) => item.id === clip.asset_id);
   const sampleRate = asset?.sample_rate ?? project.sample_rate;
   const clipFrames = Math.max(1, tickToFrame(durationTick, project.tempo_bpm, sampleRate));
+  const rate = Number.isFinite(clip.playback_rate) && clip.playback_rate > 0
+    ? Math.min(4, Math.max(0.25, clip.playback_rate)) : 1;
+  const sourceSpanFrames = Math.max(1, Math.round(clipFrames * rate));
   const offsetFrames = clip.source_offset_frames ?? 0;
-  const framesPerPx = clipFrames / Math.max(1, clipW);
+  const framesPerPx = sourceSpanFrames / Math.max(1, clipW);
   const level = pickMipmapLevel(framesPerPx);
   const spb = WAVEFORM_MIPMAP_LEVELS[level];
   const startBin = Math.floor(offsetFrames / spb);
-  const binCount = Math.min(2048, Math.max(8, Math.ceil(clipFrames / spb)));
+  const requestedBins = Math.max(1, Math.ceil(sourceSpanFrames / spb));
+  const binCount = Math.min(2048, Math.max(8, requestedBins));
   const tile = requestTile(clip.asset_id, level, startBin, binCount);
   if (!tile || tile.max_left.length === 0) return;
 
@@ -369,9 +393,16 @@ function drawAudioStereoWaveform(
   const leftCenter = bodyY + halfH * 0.5;
   const rightCenter = bodyY + halfH * 1.5;
   const ampScale = halfH * 0.45;
-  const bins = tile.max_left.length;
-  const colStep = Math.max(1, Math.floor(bins / Math.max(1, clipW)));
-  const colW = Math.max(1, clipW / (bins / colStep));
+  const available = Math.min(
+    tile.max_left.length, tile.min_left.length, tile.max_right.length, tile.min_right.length,
+  );
+  const count = Math.min(available, requestedBins);
+  if (count <= 0) return;
+  const spanBins = Math.max(count, Math.min(2048, requestedBins));
+  const drawW = clipW * (count / spanBins);
+  const reversed = Boolean(clip.reversed);
+  const colStep = Math.max(1, Math.floor(count / Math.max(1, drawW)));
+  const colW = Math.max(1, drawW / (count / colStep));
 
   ctx.strokeStyle = 'rgba(15, 118, 110, 0.22)';
   ctx.lineWidth = 1;
@@ -383,17 +414,19 @@ function drawAudioStereoWaveform(
   ctx.stroke();
 
   ctx.fillStyle = '#0f766e';
-  for (let i = 0; i < bins; i += colStep) {
-    const px = clipX + (i / bins) * clipW;
-    const topL = leftCenter - tile.max_left[i] * ampScale;
-    const botL = leftCenter - tile.min_left[i] * ampScale;
+  for (let i = 0; i < count; i += colStep) {
+    const srcIdx = reversed ? count - 1 - i : i;
+    const px = clipX + (i / count) * drawW;
+    const topL = leftCenter - tile.max_left[srcIdx] * ampScale;
+    const botL = leftCenter - tile.min_left[srcIdx] * ampScale;
     ctx.fillRect(px, topL, colW, Math.max(1, botL - topL));
   }
   ctx.fillStyle = '#0d9488';
-  for (let i = 0; i < bins; i += colStep) {
-    const px = clipX + (i / bins) * clipW;
-    const topR = rightCenter - tile.max_right[i] * ampScale;
-    const botR = rightCenter - tile.min_right[i] * ampScale;
+  for (let i = 0; i < count; i += colStep) {
+    const srcIdx = reversed ? count - 1 - i : i;
+    const px = clipX + (i / count) * drawW;
+    const topR = rightCenter - tile.max_right[srcIdx] * ampScale;
+    const botR = rightCenter - tile.min_right[srcIdx] * ampScale;
     ctx.fillRect(px, topR, colW, Math.max(1, botR - topR));
   }
 }
