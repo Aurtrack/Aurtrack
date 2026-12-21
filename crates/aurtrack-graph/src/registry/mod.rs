@@ -29,21 +29,32 @@ pub mod node_types {
     pub const MATH_EXP: &str = "math.exp";
     pub const MATH_ABS: &str = "math.abs";
     pub const MATH_SQRT: &str = "math.sqrt";
+    pub const MATH_TANH: &str = "math.tanh";
     pub const MATH_CLAMP: &str = "math.clamp";
     pub const MATH_MAP_RANGE: &str = "math.map_range";
     pub const MATH_SELECT: &str = "math.select";
 
     pub const OSC_SINE: &str = "osc.sine";
     pub const OSC_SAW: &str = "osc.saw";
+    pub const OSC_SQUARE: &str = "osc.square";
+    pub const OSC_TRIANGLE: &str = "osc.triangle";
     pub const OSC_NOISE: &str = "osc.noise";
     pub const ENV_ADSR: &str = "env.adsr";
+    pub const ENV_FOLLOWER: &str = "env.follower";
     pub const FILTER_BIQUAD_LOWPASS: &str = "filter.biquad.lowpass";
     pub const FILTER_BIQUAD_HIGHPASS: &str = "filter.biquad.highpass";
+    pub const FILTER_BIQUAD_BANDPASS: &str = "filter.biquad.bandpass";
+    pub const FILTER_BIQUAD_NOTCH: &str = "filter.biquad.notch";
+    pub const FILTER_BIQUAD_PEAKING: &str = "filter.biquad.peaking";
+    pub const FILTER_BIQUAD_LOWSHELF: &str = "filter.biquad.lowshelf";
+    pub const FILTER_BIQUAD_HIGHSHELF: &str = "filter.biquad.highshelf";
+    pub const DYNAMICS_COMPRESSOR: &str = "dynamics.compressor";
     pub const DELAY_STEREO: &str = "delay.stereo";
     pub const BUFFER_SAMPLE: &str = "buffer.sample";
     pub const STEREO_PAN: &str = "stereo.pan";
     pub const STEREO_MIX: &str = "stereo.mix";
     pub const STEREO_GAIN: &str = "stereo.gain";
+    pub const STEREO_WIDTH: &str = "stereo.width";
     pub const STEREO_FROM_MONO: &str = "stereo.from_mono";
     pub const MONO_TO_STEREO_SPLIT: &str = "mono.to_stereo_split";
 
@@ -164,6 +175,13 @@ const NODE_REGISTRY: &[NodeTypeSpec] = &[
         p::CTRL_OUT,
     ),
     spec(
+        nt::MATH_TANH,
+        "双曲正切 / 软削波",
+        Cat::Math,
+        p::MATH_UNARY_X,
+        p::CTRL_OUT,
+    ),
+    spec(
         nt::MATH_CLAMP,
         "范围钳制",
         Cat::Math,
@@ -200,6 +218,20 @@ const NODE_REGISTRY: &[NodeTypeSpec] = &[
         p::MONO_OUT,
     ),
     spec(
+        nt::OSC_SQUARE,
+        "方波/脉冲振荡器",
+        Cat::Oscillator,
+        p::OSC_SQUARE_IN,
+        p::MONO_OUT,
+    ),
+    spec(
+        nt::OSC_TRIANGLE,
+        "三角波振荡器",
+        Cat::Oscillator,
+        p::OSC_TONE_IN,
+        p::MONO_OUT,
+    ),
+    spec(
         nt::OSC_NOISE,
         "白噪声源",
         Cat::Oscillator,
@@ -226,6 +258,55 @@ const NODE_REGISTRY: &[NodeTypeSpec] = &[
         Cat::Filter,
         p::FILTER_HP_IN,
         p::MONO_OUT,
+    ),
+    spec(
+        nt::FILTER_BIQUAD_BANDPASS,
+        "二阶带通滤波器",
+        Cat::Filter,
+        p::FILTER_BP_IN,
+        p::MONO_OUT,
+    ),
+    spec(
+        nt::FILTER_BIQUAD_NOTCH,
+        "二阶陷波滤波器",
+        Cat::Filter,
+        p::FILTER_NOTCH_IN,
+        p::MONO_OUT,
+    ),
+    spec(
+        nt::FILTER_BIQUAD_PEAKING,
+        "二阶峰值均衡",
+        Cat::Filter,
+        p::FILTER_PEAKING_IN,
+        p::MONO_OUT,
+    ),
+    spec(
+        nt::FILTER_BIQUAD_LOWSHELF,
+        "二阶低架均衡",
+        Cat::Filter,
+        p::FILTER_LOWSHELF_IN,
+        p::MONO_OUT,
+    ),
+    spec(
+        nt::FILTER_BIQUAD_HIGHSHELF,
+        "二阶高架均衡",
+        Cat::Filter,
+        p::FILTER_HIGHSHELF_IN,
+        p::MONO_OUT,
+    ),
+    spec(
+        nt::ENV_FOLLOWER,
+        "包络跟随器",
+        Cat::Dynamics,
+        p::ENV_FOLLOWER_IN,
+        p::CTRL_OUT,
+    ),
+    spec(
+        nt::DYNAMICS_COMPRESSOR,
+        "立体声压缩器",
+        Cat::Dynamics,
+        p::COMPRESSOR_IN,
+        p::STEREO_OUT,
     ),
     spec(
         nt::DELAY_STEREO,
@@ -260,6 +341,13 @@ const NODE_REGISTRY: &[NodeTypeSpec] = &[
         "立体声增益",
         Cat::Routing,
         p::GAIN_IN,
+        p::STEREO_OUT,
+    ),
+    spec(
+        nt::STEREO_WIDTH,
+        "立体声宽度",
+        Cat::Routing,
+        p::STEREO_WIDTH_IN,
         p::STEREO_OUT,
     ),
     spec(

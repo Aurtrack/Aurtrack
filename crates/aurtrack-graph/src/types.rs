@@ -57,6 +57,7 @@ pub enum NodeCategory {
     Math,
     Envelope,
     Filter,
+    Dynamics,
     Delay,
     Sampler,
     Routing,

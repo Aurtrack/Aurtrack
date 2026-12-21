@@ -2,14 +2,15 @@ mod presets;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use aurtrack_core::{GroupId, NodeId};
+use aurtrack_core::{GroupId, NodeId, ParameterUnit};
 use schemars::schema_for;
 
 use crate::{
-    Connection, GraphError, GroupSocket, MAX_REPEAT_ITERATIONS, Node, NodeGraph, NodeGroup,
-    NodeGroupInterface, NodeTypeInfo, PRESET_FX_GAIN, PortRef, RepeatCarrySlot, RepeatZoneSpec,
-    SocketType, all_node_type_infos, all_node_types, builtin_groups, find_node_type,
-    is_socket_compatible, node_types, validate_graph, validate_group, validate_group_library,
+    Connection, GraphError, GroupSocket, MAX_REPEAT_ITERATIONS, Node, NodeCategory, NodeGraph,
+    NodeGroup, NodeGroupInterface, NodeTypeInfo, PRESET_FX_GAIN, PortRef, RepeatCarrySlot,
+    RepeatZoneSpec, SocketType, all_node_type_infos, all_node_types, builtin_groups,
+    find_node_type, is_socket_compatible, node_types, validate_graph, validate_group,
+    validate_group_library,
 };
 
 pub(super) type BoxError = Box<dyn std::error::Error>;
@@ -38,7 +39,7 @@ pub(super) fn conn(
 #[test]
 fn registry_catalog_is_unique_and_schema_exportable() -> TestResult {
     let specs = all_node_types();
-    assert_eq!(specs.len(), 37);
+    assert_eq!(specs.len(), 48);
 
     let mut seen = BTreeSet::new();
     for spec in specs {
@@ -406,5 +407,124 @@ fn repeat_zone_validation_enforces_pairing_bounds_and_causality() -> TestResult 
         validate_graph(&bad_slot, &BTreeMap::new()),
         Err(GraphError::InvalidRepeatZone { .. })
     ));
+    Ok(())
+}
+
+#[test]
+fn m4_primitives_and_dynamics_category_are_registered() -> TestResult {
+    assert_eq!(
+        serde_json::to_string(&NodeCategory::Dynamics)?,
+        "\"dynamics\""
+    );
+
+    let cases: [(&str, NodeCategory, &[&str], SocketType); 11] = [
+        (
+            node_types::OSC_SQUARE,
+            NodeCategory::Oscillator,
+            &["freq", "phase", "pulse_width"],
+            SocketType::AudioMono,
+        ),
+        (
+            node_types::OSC_TRIANGLE,
+            NodeCategory::Oscillator,
+            &["freq", "phase"],
+            SocketType::AudioMono,
+        ),
+        (
+            node_types::MATH_TANH,
+            NodeCategory::Math,
+            &["x"],
+            SocketType::Control,
+        ),
+        (
+            node_types::FILTER_BIQUAD_BANDPASS,
+            NodeCategory::Filter,
+            &["audio", "cutoff", "q"],
+            SocketType::AudioMono,
+        ),
+        (
+            node_types::FILTER_BIQUAD_NOTCH,
+            NodeCategory::Filter,
+            &["audio", "cutoff", "q"],
+            SocketType::AudioMono,
+        ),
+        (
+            node_types::FILTER_BIQUAD_PEAKING,
+            NodeCategory::Filter,
+            &["audio", "cutoff", "q", "gain_db"],
+            SocketType::AudioMono,
+        ),
+        (
+            node_types::FILTER_BIQUAD_LOWSHELF,
+            NodeCategory::Filter,
+            &["audio", "cutoff", "q", "gain_db"],
+            SocketType::AudioMono,
+        ),
+        (
+            node_types::FILTER_BIQUAD_HIGHSHELF,
+            NodeCategory::Filter,
+            &["audio", "cutoff", "q", "gain_db"],
+            SocketType::AudioMono,
+        ),
+        (
+            node_types::ENV_FOLLOWER,
+            NodeCategory::Dynamics,
+            &["audio", "attack_ms", "release_ms"],
+            SocketType::Control,
+        ),
+        (
+            node_types::DYNAMICS_COMPRESSOR,
+            NodeCategory::Dynamics,
+            &[
+                "audio",
+                "threshold_db",
+                "ratio",
+                "attack_ms",
+                "release_ms",
+                "knee_db",
+                "makeup_db",
+            ],
+            SocketType::AudioStereo,
+        ),
+        (
+            node_types::STEREO_WIDTH,
+            NodeCategory::Routing,
+            &["audio", "width"],
+            SocketType::AudioStereo,
+        ),
+    ];
+
+    for (type_id, category, expected_inputs, out_socket) in cases {
+        let Some(spec) = find_node_type(type_id) else {
+            panic!("缺少 M4 节点类型：{type_id}");
+        };
+        assert_eq!(spec.category, category);
+        let input_ids: Vec<&str> = spec.inputs.iter().map(|p| p.id).collect();
+        assert_eq!(input_ids.as_slice(), expected_inputs);
+        assert_eq!(spec.outputs.len(), 1);
+        assert_eq!(spec.outputs[0].id, "out");
+        assert_eq!(spec.outputs[0].socket_type, out_socket);
+    }
+
+    let Some(comp) = find_node_type(node_types::DYNAMICS_COMPRESSOR) else {
+        panic!("缺少立体声压缩器原语");
+    };
+    let Some(thresh) = comp.find_input("threshold_db") else {
+        panic!("缺少 threshold_db 端口");
+    };
+    assert_eq!(thresh.default_value, Some(-18.0));
+    assert_eq!(thresh.min, Some(-60.0));
+    assert_eq!(thresh.max, Some(0.0));
+    assert_eq!(thresh.unit, ParameterUnit::Decibels);
+
+    let Some(sq) = find_node_type(node_types::OSC_SQUARE) else {
+        panic!("缺少方波原语");
+    };
+    let Some(pw) = sq.find_input("pulse_width") else {
+        panic!("缺少 pulse_width 端口");
+    };
+    assert_eq!(pw.default_value, Some(0.5));
+    assert_eq!(pw.min, Some(0.05));
+    assert_eq!(pw.max, Some(0.95));
     Ok(())
 }

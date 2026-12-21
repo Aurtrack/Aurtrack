@@ -24,9 +24,10 @@ mod tests;
 pub use error::GraphError;
 pub use graph::{Connection, GroupSocket, Node, NodeGraph, NodeGroup, NodeGroupInterface, PortRef};
 pub use presets::{
-    PRESET_FX_CHORUS, PRESET_FX_DELAY, PRESET_FX_GAIN, PRESET_FX_LOWPASS, PRESET_FX_REVERB,
+    PRESET_DRUM_KICK, PRESET_FX_CHORUS, PRESET_FX_COMPRESSOR, PRESET_FX_DELAY, PRESET_FX_EQ3,
+    PRESET_FX_GAIN, PRESET_FX_LOWPASS, PRESET_FX_REVERB, PRESET_FX_SATURATOR,
     PRESET_PIANO_TRANSPARENT, PRESET_SAMPLER_BASIC, PRESET_SYNTH_BASIC, PRESET_SYNTH_FM,
-    builtin_groups,
+    PRESET_SYNTH_LEAD, PRESET_SYNTH_PAD, builtin_groups,
 };
 pub use registry::{
     REPEAT_ITERATION_PORT, all_node_type_infos, all_node_types, find_node_type, node_types,

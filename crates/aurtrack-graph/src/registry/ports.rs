@@ -3,6 +3,53 @@ use aurtrack_core::ParameterUnit;
 use super::REPEAT_ITERATION_PORT;
 use crate::types::{PortSpecRef, SocketType};
 
+const fn ctrl_ranged(
+    id: &'static str,
+    name: &'static str,
+    default_value: f64,
+    min: f64,
+    max: f64,
+    unit: ParameterUnit,
+) -> PortSpecRef {
+    PortSpecRef::ranged(id, name, SocketType::Control, default_value, min, max, unit)
+}
+
+const fn biquad_in(cutoff_name: &'static str, cutoff: f64, q: f64) -> [PortSpecRef; 3] {
+    [
+        PortSpecRef::basic("audio", "音频输入", SocketType::AudioMono),
+        ctrl_ranged(
+            "cutoff",
+            cutoff_name,
+            cutoff,
+            20.0,
+            20_000.0,
+            ParameterUnit::Hertz,
+        ),
+        ctrl_ranged("q", "共振 Q 值", q, 0.1, 20.0, ParameterUnit::Generic),
+    ]
+}
+
+const fn biquad_eq_in(
+    cutoff_name: &'static str,
+    cutoff: f64,
+    q: f64,
+    q_max: f64,
+) -> [PortSpecRef; 4] {
+    [
+        PortSpecRef::basic("audio", "音频输入", SocketType::AudioMono),
+        ctrl_ranged(
+            "cutoff",
+            cutoff_name,
+            cutoff,
+            20.0,
+            20_000.0,
+            ParameterUnit::Hertz,
+        ),
+        ctrl_ranged("q", "共振 Q 值", q, 0.1, q_max, ParameterUnit::Generic),
+        ctrl_ranged("gain_db", "增益", 0.0, -24.0, 24.0, ParameterUnit::Decibels),
+    ]
+}
+
 pub(super) const EMPTY: &[PortSpecRef] = &[];
 pub(super) const NOTE: &[PortSpecRef] = &[PortSpecRef::basic("note", "音符", SocketType::Note)];
 pub(super) const STEREO: &[PortSpecRef] = &[PortSpecRef::basic(
@@ -133,6 +180,18 @@ pub(super) const OSC_TONE_IN: &[PortSpecRef] = &[
         ParameterUnit::Generic,
     ),
 ];
+pub(super) const OSC_SQUARE_IN: &[PortSpecRef] = &[
+    ctrl_ranged("freq", "频率", 440.0, 0.0, 24_000.0, ParameterUnit::Hertz),
+    ctrl_ranged("phase", "相位偏移", 0.0, -1.0, 1.0, ParameterUnit::Generic),
+    ctrl_ranged(
+        "pulse_width",
+        "脉冲宽度",
+        0.5,
+        0.05,
+        0.95,
+        ParameterUnit::Generic,
+    ),
+];
 pub(super) const OSC_NOISE_IN: &[PortSpecRef] = &[PortSpecRef::ranged(
     "seed",
     "随机种子",
@@ -189,46 +248,75 @@ pub(super) const ADSR_IN: &[PortSpecRef] = &[
         ParameterUnit::Seconds,
     ),
 ];
-pub(super) const FILTER_LP_IN: &[PortSpecRef] = &[
+pub(super) const FILTER_LP_IN: &[PortSpecRef] = &biquad_in("截止频率", 2000.0, 0.707);
+pub(super) const FILTER_HP_IN: &[PortSpecRef] = &biquad_in("截止频率", 120.0, 0.707);
+pub(super) const FILTER_BP_IN: &[PortSpecRef] = &biquad_in("中心频率", 1000.0, 1.0);
+pub(super) const FILTER_NOTCH_IN: &[PortSpecRef] = &biquad_in("陷波频率", 1000.0, 2.0);
+pub(super) const FILTER_PEAKING_IN: &[PortSpecRef] = &biquad_eq_in("中心频率", 1000.0, 1.0, 20.0);
+pub(super) const FILTER_LOWSHELF_IN: &[PortSpecRef] = &biquad_eq_in("转折频率", 200.0, 0.707, 4.0);
+pub(super) const FILTER_HIGHSHELF_IN: &[PortSpecRef] =
+    &biquad_eq_in("转折频率", 4000.0, 0.707, 4.0);
+pub(super) const ENV_FOLLOWER_IN: &[PortSpecRef] = &[
     PortSpecRef::basic("audio", "音频输入", SocketType::AudioMono),
-    PortSpecRef::ranged(
-        "cutoff",
-        "截止频率",
-        SocketType::Control,
-        2000.0,
-        20.0,
-        20_000.0,
-        ParameterUnit::Hertz,
-    ),
-    PortSpecRef::ranged(
-        "q",
-        "共振 Q 值",
-        SocketType::Control,
-        0.707,
+    ctrl_ranged(
+        "attack_ms",
+        "启动时间",
+        10.0,
         0.1,
-        20.0,
-        ParameterUnit::Generic,
+        500.0,
+        ParameterUnit::Milliseconds,
+    ),
+    ctrl_ranged(
+        "release_ms",
+        "释放时间",
+        100.0,
+        1.0,
+        2000.0,
+        ParameterUnit::Milliseconds,
     ),
 ];
-pub(super) const FILTER_HP_IN: &[PortSpecRef] = &[
-    PortSpecRef::basic("audio", "音频输入", SocketType::AudioMono),
-    PortSpecRef::ranged(
-        "cutoff",
-        "截止频率",
-        SocketType::Control,
-        120.0,
-        20.0,
-        20_000.0,
-        ParameterUnit::Hertz,
+pub(super) const COMPRESSOR_IN: &[PortSpecRef] = &[
+    PortSpecRef::basic("audio", "音频输入", SocketType::AudioStereo),
+    ctrl_ranged(
+        "threshold_db",
+        "阈值",
+        -18.0,
+        -60.0,
+        0.0,
+        ParameterUnit::Decibels,
     ),
-    PortSpecRef::ranged(
-        "q",
-        "共振 Q 值",
-        SocketType::Control,
-        0.707,
+    ctrl_ranged("ratio", "压缩比", 4.0, 1.0, 20.0, ParameterUnit::Generic),
+    ctrl_ranged(
+        "attack_ms",
+        "启动时间",
+        10.0,
         0.1,
-        20.0,
-        ParameterUnit::Generic,
+        200.0,
+        ParameterUnit::Milliseconds,
+    ),
+    ctrl_ranged(
+        "release_ms",
+        "释放时间",
+        120.0,
+        5.0,
+        2000.0,
+        ParameterUnit::Milliseconds,
+    ),
+    ctrl_ranged(
+        "knee_db",
+        "拐点宽度",
+        6.0,
+        0.0,
+        24.0,
+        ParameterUnit::Decibels,
+    ),
+    ctrl_ranged(
+        "makeup_db",
+        "补偿增益",
+        0.0,
+        -12.0,
+        24.0,
+        ParameterUnit::Decibels,
     ),
 ];
 pub(super) const DELAY_IN: &[PortSpecRef] = &[
@@ -327,6 +415,10 @@ pub(super) const GAIN_IN: &[PortSpecRef] = &[
         4.0,
         ParameterUnit::Generic,
     ),
+];
+pub(super) const STEREO_WIDTH_IN: &[PortSpecRef] = &[
+    PortSpecRef::basic("audio", "音频输入", SocketType::AudioStereo),
+    ctrl_ranged("width", "宽度", 1.0, 0.0, 2.0, ParameterUnit::Generic),
 ];
 pub(super) const SPLIT_OUT: &[PortSpecRef] = &[
     PortSpecRef::basic("left", "左声道", SocketType::AudioMono),
