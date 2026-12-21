@@ -7,9 +7,10 @@ use aurtrack_doc::{
     Project, Track, TrackKind,
 };
 use aurtrack_graph::{
-    NodeGroup, PRESET_FX_CHORUS, PRESET_FX_DELAY, PRESET_FX_GAIN, PRESET_FX_LOWPASS,
-    PRESET_FX_REVERB, PRESET_PIANO_TRANSPARENT, PRESET_SAMPLER_BASIC, PRESET_SYNTH_BASIC,
-    PRESET_SYNTH_FM, SocketType, builtin_groups,
+    NodeGroup, PRESET_DRUM_KICK, PRESET_FX_CHORUS, PRESET_FX_COMPRESSOR, PRESET_FX_DELAY,
+    PRESET_FX_EQ3, PRESET_FX_GAIN, PRESET_FX_LOWPASS, PRESET_FX_REVERB, PRESET_FX_SATURATOR,
+    PRESET_PIANO_TRANSPARENT, PRESET_SAMPLER_BASIC, PRESET_SYNTH_BASIC, PRESET_SYNTH_FM,
+    PRESET_SYNTH_LEAD, PRESET_SYNTH_PAD, SocketType, builtin_groups,
 };
 use aurtrack_host::PluginKind;
 use aurtrack_io::OutputDeviceInfo;
@@ -86,7 +87,13 @@ pub fn built_in_preset_summaries() -> Vec<PresetSummaryDto> {
         PRESET_PIANO_TRANSPARENT,
         PRESET_SYNTH_BASIC,
         PRESET_SYNTH_FM,
+        PRESET_SYNTH_LEAD,
+        PRESET_SYNTH_PAD,
+        PRESET_DRUM_KICK,
         PRESET_SAMPLER_BASIC,
+        PRESET_FX_EQ3,
+        PRESET_FX_COMPRESSOR,
+        PRESET_FX_SATURATOR,
         PRESET_FX_LOWPASS,
         PRESET_FX_DELAY,
         PRESET_FX_REVERB,
@@ -436,7 +443,13 @@ fn is_builtin_preset_id(id: &str) -> bool {
         PRESET_PIANO_TRANSPARENT
             | PRESET_SYNTH_BASIC
             | PRESET_SYNTH_FM
+            | PRESET_SYNTH_LEAD
+            | PRESET_SYNTH_PAD
+            | PRESET_DRUM_KICK
             | PRESET_SAMPLER_BASIC
+            | PRESET_FX_EQ3
+            | PRESET_FX_COMPRESSOR
+            | PRESET_FX_SATURATOR
             | PRESET_FX_LOWPASS
             | PRESET_FX_DELAY
             | PRESET_FX_REVERB
@@ -450,7 +463,21 @@ fn describe_group(group: &NodeGroup) -> String {
         PRESET_PIANO_TRANSPARENT => "8 阶非谐性泛音重复区钢琴，公开节点原语直出立体声".to_owned(),
         PRESET_SYNTH_BASIC => "锯齿波与失谐副正弦减法合成器，内置低通滤波与 ADSR 包络".to_owned(),
         PRESET_SYNTH_FM => "透明双算子 FM 合成器，包络与力度联动调制指数并驱动载波正弦".to_owned(),
+        PRESET_SYNTH_LEAD => {
+            "LFO 脉宽调制方波叠加低八度三角波减法主音，配谐振低通与双曲正切染色".to_owned()
+        },
+        PRESET_SYNTH_PAD => {
+            "4 阶重复区失谐锯齿/三角波宽声场铺底，配立体声低通与 M/S 宽度控制".to_owned()
+        },
+        PRESET_DRUM_KICK => {
+            "指数音高扫描正弦主体叠加带通噪声敲击瞬态与软削波驱动的透明合成底鼓".to_owned()
+        },
         PRESET_SAMPLER_BASIC => "立体声音频采样回放乐器，支持根频映射与包络调制".to_owned(),
+        PRESET_FX_EQ3 => "双声道独立三段 RBJ 参数均衡器（低架、中频峰值、高架）".to_owned(),
+        PRESET_FX_COMPRESSOR => "立体声联动软拐点前馈压缩器，支持干湿平行混合与补偿增益".to_owned(),
+        PRESET_FX_SATURATOR => {
+            "前级增益驱动双声道双曲正切软削波，配高频音色低通滤波与干湿比".to_owned()
+        },
         PRESET_FX_LOWPASS => "双声道独立二阶低通滤波器，可调截止频率与共振 Q 值".to_owned(),
         PRESET_FX_DELAY => "立体声反馈延迟效果器，支持延迟时间、反馈量与干湿比".to_owned(),
         PRESET_FX_REVERB => "6 阶重复区错峰反馈梳状延迟混响，内置高频低通阻尼与干湿比".to_owned(),

@@ -54,7 +54,7 @@ fn headless_startup_seeds_playable_piano_starter_project() {
 
     assert_eq!(bootstrap.project.name, "未命名工程");
     assert_eq!(bootstrap.project.tracks.len(), 1);
-    assert_eq!(bootstrap.built_in_presets.len(), 9);
+    assert_eq!(bootstrap.built_in_presets.len(), 15);
     assert!(!bootstrap.audio_output_active);
     assert!(bootstrap.ipc_session_file.is_none());
 

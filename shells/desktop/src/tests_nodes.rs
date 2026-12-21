@@ -5,10 +5,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use aurtrack_core::{BusId, GroupId, NodeId, TrackId};
 use aurtrack_doc::{Bus, DeviceSlot, Project, Track, TrackKind};
 use aurtrack_graph::{
-    Connection, GroupSocket, Node, NodeGraph, NodeGroup, NodeGroupInterface, PRESET_FX_CHORUS,
-    PRESET_FX_DELAY, PRESET_FX_GAIN, PRESET_FX_LOWPASS, PRESET_FX_REVERB, PRESET_PIANO_TRANSPARENT,
-    PRESET_SAMPLER_BASIC, PRESET_SYNTH_BASIC, PRESET_SYNTH_FM, PortRef, SocketType, all_node_types,
-    node_types,
+    Connection, GroupSocket, Node, NodeGraph, NodeGroup, NodeGroupInterface, PRESET_DRUM_KICK,
+    PRESET_FX_CHORUS, PRESET_FX_COMPRESSOR, PRESET_FX_DELAY, PRESET_FX_EQ3, PRESET_FX_GAIN,
+    PRESET_FX_LOWPASS, PRESET_FX_REVERB, PRESET_FX_SATURATOR, PRESET_PIANO_TRANSPARENT,
+    PRESET_SAMPLER_BASIC, PRESET_SYNTH_BASIC, PRESET_SYNTH_FM, PRESET_SYNTH_LEAD, PRESET_SYNTH_PAD,
+    PortRef, SocketType, all_node_types, node_types,
 };
 use serde_json::json;
 
@@ -27,6 +28,7 @@ const VALID_CATEGORIES: &[&str] = &[
     "math",
     "envelope",
     "filter",
+    "dynamics",
     "delay",
     "sampler",
     "routing",
@@ -94,13 +96,19 @@ fn node_catalog_exposes_all_primitives_with_valid_snake_case_metadata() {
 }
 
 #[test]
-fn built_in_preset_summaries_returns_all_nine_presets_in_order() {
+fn built_in_preset_summaries_returns_all_fifteen_presets_in_order() {
     let presets = built_in_preset_summaries();
     let expected_ids = [
         PRESET_PIANO_TRANSPARENT,
         PRESET_SYNTH_BASIC,
         PRESET_SYNTH_FM,
+        PRESET_SYNTH_LEAD,
+        PRESET_SYNTH_PAD,
+        PRESET_DRUM_KICK,
         PRESET_SAMPLER_BASIC,
+        PRESET_FX_EQ3,
+        PRESET_FX_COMPRESSOR,
+        PRESET_FX_SATURATOR,
         PRESET_FX_LOWPASS,
         PRESET_FX_DELAY,
         PRESET_FX_REVERB,
@@ -112,7 +120,7 @@ fn built_in_preset_summaries_returns_all_nine_presets_in_order() {
     assert_eq!(actual_ids, expected_ids);
 
     for (idx, preset) in presets.iter().enumerate() {
-        let expected_cat = if idx < 4 { "instrument" } else { "effect" };
+        let expected_cat = if idx < 7 { "instrument" } else { "effect" };
         assert_eq!(
             preset.category, expected_cat,
             "预设 `{}` 分类不匹配",
