@@ -61,6 +61,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libasound2-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+          sudo apt-get install -y libfuse2t64 || sudo apt-get install -y libfuse2
 
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
@@ -121,6 +122,101 @@ jobs:
           done
           cp LICENSE README.md "${STAGE}/"
           tar -C release-stage -czf "release-artifacts/${BUNDLE_NAME}.tar.gz" "${BUNDLE_NAME}"
+
+      - name: 构建 Windows 原生安装包（NSIS / MSI）
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $tag = "${{ steps.version.outputs.tag }}"
+          $target = "${{ matrix.target }}"
+          $PSNativeCommandUseErrorActionPreference = $true
+          $binariesDir = "shells/desktop/binaries"
+          $overrideConfig = "shells/desktop/tauri.release.conf.json"
+          New-Item -ItemType Directory -Force -Path $binariesDir | Out-Null
+          Copy-Item "target/$target/release/aurtrack-plugin-scanner.exe" (Join-Path $binariesDir "aurtrack-plugin-scanner-$target.exe") -Force
+          if ($tag -match '^v(\d+\.\d+\.\d+)') {
+            $appVersion = $Matches[1]
+            $overrideJson = "{`"version`":`"$appVersion`",`"bundle`":{`"externalBin`":[`"binaries/aurtrack-plugin-scanner`"]}}"
+          } else {
+            $overrideJson = '{"bundle":{"externalBin":["binaries/aurtrack-plugin-scanner"]}}'
+          }
+          Set-Content -Path $overrideConfig -Value $overrideJson -Encoding utf8NoBOM
+          try {
+            Push-Location "shells/desktop"
+            try {
+              pnpm dlx @tauri-apps/cli@2 build --target $target --bundles nsis,msi --config tauri.release.conf.json
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            } finally {
+              Pop-Location
+            }
+          } finally {
+            Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $binariesDir, $overrideConfig
+          }
+          New-Item -ItemType Directory -Force -Path "release-artifacts" | Out-Null
+          $nsis = Get-ChildItem -Path "target/$target/release/bundle/nsis" -Filter "*.exe" -File | Select-Object -First 1
+          if (-not $nsis) { throw "未找到生成的 NSIS 安装包 (.exe)" }
+          Copy-Item $nsis.FullName "release-artifacts/aurtrack-$tag-$target-setup.exe" -Force
+          $msi = Get-ChildItem -Path "target/$target/release/bundle/msi" -Filter "*.msi" -File | Select-Object -First 1
+          if (-not $msi) { throw "未找到生成的 MSI 安装包 (.msi)" }
+          Copy-Item $msi.FullName "release-artifacts/aurtrack-$tag-$target.msi" -Force
+
+      - name: 构建 macOS 原生安装包（DMG）
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${{ steps.version.outputs.tag }}"
+          TARGET="${{ matrix.target }}"
+          trap 'rm -rf shells/desktop/binaries shells/desktop/tauri.release.conf.json' EXIT
+          mkdir -p shells/desktop/binaries release-artifacts
+          cp "target/${TARGET}/release/aurtrack-plugin-scanner" "shells/desktop/binaries/aurtrack-plugin-scanner-${TARGET}"
+          chmod +x "shells/desktop/binaries/aurtrack-plugin-scanner-${TARGET}"
+          if [[ "${TAG}" =~ ^v([0-9]+\.[0-9]+\.[0-9]+) ]]; then
+            printf '{"version":"%s","bundle":{"externalBin":["binaries/aurtrack-plugin-scanner"]}}\n' "${BASH_REMATCH[1]}" > shells/desktop/tauri.release.conf.json
+          else
+            printf '{"bundle":{"externalBin":["binaries/aurtrack-plugin-scanner"]}}\n' > shells/desktop/tauri.release.conf.json
+          fi
+          (cd shells/desktop && pnpm dlx @tauri-apps/cli@2 build --target "${TARGET}" --bundles dmg --config tauri.release.conf.json)
+          DMG_FILE="$(find "target/${TARGET}/release/bundle/dmg" -maxdepth 1 -type f -name '*.dmg' | head -n 1)"
+          if [[ -z "${DMG_FILE}" ]]; then
+            echo "未找到生成的 macOS DMG 安装包" >&2
+            exit 1
+          fi
+          cp "${DMG_FILE}" "release-artifacts/aurtrack-${TAG}-${TARGET}.dmg"
+
+      - name: 构建 Linux 原生安装包（DEB / AppImage）
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+          NO_STRIP: 'true'
+        run: |
+          set -euo pipefail
+          TAG="${{ steps.version.outputs.tag }}"
+          TARGET="${{ matrix.target }}"
+          trap 'rm -rf shells/desktop/binaries shells/desktop/tauri.release.conf.json' EXIT
+          mkdir -p shells/desktop/binaries release-artifacts
+          cp "target/${TARGET}/release/aurtrack-plugin-scanner" "shells/desktop/binaries/aurtrack-plugin-scanner-${TARGET}"
+          chmod +x "shells/desktop/binaries/aurtrack-plugin-scanner-${TARGET}"
+          if [[ "${TAG}" =~ ^v([0-9]+\.[0-9]+\.[0-9]+) ]]; then
+            printf '{"version":"%s","bundle":{"externalBin":["binaries/aurtrack-plugin-scanner"]}}\n' "${BASH_REMATCH[1]}" > shells/desktop/tauri.release.conf.json
+          else
+            printf '{"bundle":{"externalBin":["binaries/aurtrack-plugin-scanner"]}}\n' > shells/desktop/tauri.release.conf.json
+          fi
+          (cd shells/desktop && pnpm dlx @tauri-apps/cli@2 build --target "${TARGET}" --bundles deb,appimage --config tauri.release.conf.json)
+          DEB_FILE="$(find "target/${TARGET}/release/bundle/deb" -maxdepth 1 -type f -name '*.deb' | head -n 1)"
+          if [[ -z "${DEB_FILE}" ]]; then
+            echo "未找到生成的 Linux DEB 安装包" >&2
+            exit 1
+          fi
+          cp "${DEB_FILE}" "release-artifacts/aurtrack-${TAG}-${TARGET}.deb"
+          APPIMAGE_FILE="$(find "target/${TARGET}/release/bundle/appimage" -maxdepth 1 -type f -name '*.AppImage' | head -n 1)"
+          if [[ -z "${APPIMAGE_FILE}" ]]; then
+            echo "未找到生成的 Linux AppImage 安装包" >&2
+            exit 1
+          fi
+          cp "${APPIMAGE_FILE}" "release-artifacts/aurtrack-${TAG}-${TARGET}.AppImage"
+          chmod +x "release-artifacts/aurtrack-${TAG}-${TARGET}.AppImage"
 
       - name: 上传平台发行工件
         uses: actions/upload-artifact@v4
