@@ -74,6 +74,7 @@ pub enum IrOp {
     Const(f32),
     ZeroStereo,
     AudioInput,
+    SidechainInput,
     LoadParam(u32),
     NoteField(NoteField),
     /// 仅在优化展开前存在的临时复制指令，会在拷贝传播与 DCE 阶段消去。
@@ -139,6 +140,7 @@ pub enum IrOp {
     },
     CompressorStereo {
         audio: ValId,
+        sidechain: Option<ValId>,
         threshold_db: ValId,
         ratio: ValId,
         attack_ms: ValId,
@@ -210,6 +212,7 @@ impl IrOp {
             Self::Const(_)
             | Self::ZeroStereo
             | Self::AudioInput
+            | Self::SidechainInput
             | Self::LoadParam(_)
             | Self::NoteField(_) => {},
             Self::Copy(v)
@@ -297,6 +300,7 @@ impl IrOp {
             },
             Self::CompressorStereo {
                 audio: v0,
+                sidechain,
                 threshold_db: v1,
                 ratio: v2,
                 attack_ms: v3,
@@ -307,6 +311,9 @@ impl IrOp {
             } => {
                 for id in [*v0, *v1, *v2, *v3, *v4, *v5, *v6] {
                     visit(id);
+                }
+                if let Some(sc) = sidechain {
+                    visit(*sc);
                 }
             },
             Self::StereoMix { inputs } => {
@@ -323,6 +330,7 @@ impl IrOp {
             Self::Const(_)
             | Self::ZeroStereo
             | Self::AudioInput
+            | Self::SidechainInput
             | Self::LoadParam(_)
             | Self::NoteField(_) => {},
             Self::Copy(v)
@@ -410,6 +418,7 @@ impl IrOp {
             },
             Self::CompressorStereo {
                 audio: v0,
+                sidechain,
                 threshold_db: v1,
                 ratio: v2,
                 attack_ms: v3,
@@ -420,6 +429,9 @@ impl IrOp {
             } => {
                 for id in [v0, v1, v2, v3, v4, v5, v6] {
                     *id = map(*id);
+                }
+                if let Some(sc) = sidechain {
+                    *sc = map(*sc);
                 }
             },
             Self::StereoMix { inputs } => {

@@ -220,6 +220,7 @@ fn compute_eval_rate(op: &IrOp, rates: &[EvalRate], stats: &mut OptimizationStat
         ) => EvalRate::Scalar,
         IrOp::LoadParam(_) => EvalRate::ParamScalar,
         IrOp::AudioInput
+        | IrOp::SidechainInput
         | IrOp::NoteField(NoteField::Time)
         | IrOp::OscTone { .. }
         | IrOp::OscNoise { .. }

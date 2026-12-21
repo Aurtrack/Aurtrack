@@ -62,6 +62,8 @@ pub(crate) struct EvalContext<'a> {
     pub(crate) sample_rate: SampleRate,
     pub(crate) input_left: &'a [f32],
     pub(crate) input_right: &'a [f32],
+    pub(crate) sidechain_left: &'a [f32],
+    pub(crate) sidechain_right: &'a [f32],
     pub(crate) params: &'a ParamBlockBuffers,
     pub(crate) voice: Option<VoiceContext>,
 }
@@ -162,6 +164,7 @@ fn eval_instruction(
         IrOp::Const(_)
         | IrOp::ZeroStereo
         | IrOp::AudioInput
+        | IrOp::SidechainInput
         | IrOp::LoadParam(_)
         | IrOp::NoteField(_)
         | IrOp::Copy(_) => eval_source_op(compiled, instr, ctx, frames, run_scalar, &mut slices),
@@ -229,19 +232,10 @@ fn eval_source_op(
             }
         },
         IrOp::AudioInput => {
-            let (dst_l, rest) = slices.after.split_at_mut(1);
-            let dst_l = &mut dst_l[0];
-            let dst_r = &mut rest[0];
-            let in_len = ctx.input_left.len().min(ctx.input_right.len()).min(frames);
-            for i in 0..in_len {
-                dst_l[i] = sanitize_f32(ctx.input_left[i]);
-                dst_r[i] = sanitize_f32(ctx.input_right[i]);
-            }
-            if in_len < frames {
-                dst_l[in_len..frames].fill(0.0);
-                dst_r[in_len..frames].fill(0.0);
-            }
-            false
+            eval_stereo_external_input(ctx.input_left, ctx.input_right, frames, slices)
+        },
+        IrOp::SidechainInput => {
+            eval_stereo_external_input(ctx.sidechain_left, ctx.sidechain_right, frames, slices)
         },
         IrOp::LoadParam(param_id) => {
             let (curve, curve_scalar) = ctx.params.curve(param_id);
@@ -262,6 +256,27 @@ fn eval_source_op(
         IrOp::Copy(src) => eval_copy_op(compiled, instr.val_type, src, frames, run_scalar, slices),
         _ => false,
     }
+}
+
+fn eval_stereo_external_input(
+    src_left: &[f32],
+    src_right: &[f32],
+    frames: usize,
+    slices: &mut EvalSlices<'_>,
+) -> bool {
+    let (dst_l, rest) = slices.after.split_at_mut(1);
+    let dst_l = &mut dst_l[0];
+    let dst_r = &mut rest[0];
+    let in_len = src_left.len().min(src_right.len()).min(frames);
+    for i in 0..in_len {
+        dst_l[i] = sanitize_f32(src_left[i]);
+        dst_r[i] = sanitize_f32(src_right[i]);
+    }
+    if in_len < frames {
+        dst_l[in_len..frames].fill(0.0);
+        dst_r[in_len..frames].fill(0.0);
+    }
+    false
 }
 
 fn eval_copy_op(

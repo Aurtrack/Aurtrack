@@ -46,24 +46,36 @@ impl LowerCtx<'_, '_> {
         Ok(self.builder.emit_const(self.out, val as f32))
     }
 
+    /// 解析可选立体声输入端口：存在活跃连线时返回 `Some(ValId)`，未连接时返回 `None`。
+    pub(super) fn read_optional_stereo(
+        &self,
+        node: &Node,
+        port: &str,
+    ) -> Result<Option<ValId>, DspError> {
+        let key = (node.id.clone(), port.to_owned());
+        let Some(src) = self.incoming.single.get(&key) else {
+            return Ok(None);
+        };
+        let Some(&PortValue::Val(val_id, val_type)) = self.port_values.get(src) else {
+            return Err(DspError::InvalidPortBinding {
+                node: node.id.clone(),
+                port: port.to_owned(),
+                reason: format!("上游端口 {}.{} 未产生立体声值", src.0, src.1),
+            });
+        };
+        if val_type != ValType::Stereo {
+            return Err(DspError::InvalidPortBinding {
+                node: node.id.clone(),
+                port: port.to_owned(),
+                reason: "期望立体声输入，但上游输出为单声道/标量".to_owned(),
+            });
+        }
+        Ok(Some(val_id))
+    }
+
     /// 解析立体声输入端口：无活跃连线时返回零立体声。
     pub(super) fn read_stereo(&mut self, node: &Node, port: &str) -> Result<ValId, DspError> {
-        let key = (node.id.clone(), port.to_owned());
-        if let Some(src) = self.incoming.single.get(&key) {
-            let Some(&PortValue::Val(val_id, val_type)) = self.port_values.get(src) else {
-                return Err(DspError::InvalidPortBinding {
-                    node: node.id.clone(),
-                    port: port.to_owned(),
-                    reason: format!("上游端口 {}.{} 未产生立体声值", src.0, src.1),
-                });
-            };
-            if val_type != ValType::Stereo {
-                return Err(DspError::InvalidPortBinding {
-                    node: node.id.clone(),
-                    port: port.to_owned(),
-                    reason: "期望立体声输入，但上游输出为单声道/标量".to_owned(),
-                });
-            }
+        if let Some(val_id) = self.read_optional_stereo(node, port)? {
             return Ok(val_id);
         }
         Ok(self.builder.emit_zero_stereo(self.out))
@@ -137,6 +149,13 @@ pub(super) fn lower_primitive_node(
         node_types::AUDIO_INPUT => {
             let id = ctx.builder.emit(ctx.out, ValType::Stereo, IrOp::AudioInput);
             ctx.set_stereo(node, "audio", id);
+            Ok(())
+        },
+        node_types::IO_SIDECHAIN_IN => {
+            let id = ctx
+                .builder
+                .emit(ctx.out, ValType::Stereo, IrOp::SidechainInput);
+            ctx.set_stereo(node, "out", id);
             Ok(())
         },
         node_types::VALUE_FLOAT => {

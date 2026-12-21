@@ -183,6 +183,7 @@ pub(super) fn eval_dynamics_op(
         },
         IrOp::CompressorStereo {
             audio,
+            sidechain,
             threshold_db,
             ratio,
             attack_ms,
@@ -193,6 +194,7 @@ pub(super) fn eval_dynamics_op(
         } => {
             let inputs = CompressorInputs {
                 audio: stereo_in(compiled, slices.before, slices.flags, audio),
+                sidechain: sidechain.map(|sc| stereo_in(compiled, slices.before, slices.flags, sc)),
                 threshold_db: mono_in(compiled, slices.before, slices.flags, threshold_db),
                 ratio: mono_in(compiled, slices.before, slices.flags, ratio),
                 attack_ms: mono_in(compiled, slices.before, slices.flags, attack_ms),

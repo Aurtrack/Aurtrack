@@ -132,6 +132,7 @@ pub struct CompiledGraph {
     pub output: ValId,
     pub is_instrument: bool,
     pub uses_audio_input: bool,
+    pub uses_sidechain_input: bool,
     pub state_layout: StateLayout,
     pub parameters: Vec<ParameterDescriptor>,
     pub param_key_to_id: BTreeMap<String, u32>,
@@ -160,6 +161,12 @@ impl CompiledGraph {
 
     pub const fn stats(&self) -> OptimizationStats {
         self.stats
+    }
+
+    /// 查询编译后的节点图是否包含 `io.sidechain_in` 外部侧链输入节点。
+    #[inline]
+    pub const fn has_sidechain_input(&self) -> bool {
+        self.uses_sidechain_input
     }
 
     /// 查询 SSA 值在 `EvalBuffers` 中的起始单通道槽位偏移（越界时返回 `None`）。

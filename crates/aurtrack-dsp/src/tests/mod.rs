@@ -3,6 +3,7 @@ mod jit_abi;
 mod m4_presets;
 mod m4_primitives;
 mod presets_extended;
+mod sidechain;
 
 use std::collections::BTreeMap;
 use std::f32::consts::TAU;

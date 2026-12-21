@@ -37,6 +37,7 @@ pub(super) fn eval_env_follower(
 /// 立体声动态压缩器输入打包结构。
 pub(super) struct CompressorInputs<'a> {
     pub(super) audio: StereoIn<'a>,
+    pub(super) sidechain: Option<StereoIn<'a>>,
     pub(super) threshold_db: MonoIn<'a>,
     pub(super) ratio: MonoIn<'a>,
     pub(super) attack_ms: MonoIn<'a>,
@@ -45,7 +46,7 @@ pub(super) struct CompressorInputs<'a> {
     pub(super) makeup_db: MonoIn<'a>,
 }
 
-/// 立体声联动软拐点前馈压缩器块求值。
+/// 立体声联动软拐点前馈压缩器块求值（支持可选外部侧链检测输入）。
 pub(super) fn eval_compressor_stereo(
     inputs: &CompressorInputs<'_>,
     out_left: &mut [f32; DEFAULT_BLOCK_SIZE],
@@ -55,13 +56,23 @@ pub(super) fn eval_compressor_stereo(
     state: &mut CompressorState,
 ) {
     let audio_mask = inputs.audio.mask();
+    let sidechain_mask = inputs.sidechain.map_or(0, StereoIn::mask);
     let mut env_db = state.env_db;
 
     for i in 0..frames {
         let idx = i & audio_mask;
         let in_l = sanitize_f32(inputs.audio.left[idx]);
         let in_r = sanitize_f32(inputs.audio.right[idx]);
-        let peak = f64::from(in_l.abs().max(in_r.abs()));
+        let (det_l, det_r) = if let Some(sc) = inputs.sidechain {
+            let sc_idx = i & sidechain_mask;
+            (
+                sanitize_f32(sc.left[sc_idx]),
+                sanitize_f32(sc.right[sc_idx]),
+            )
+        } else {
+            (in_l, in_r)
+        };
+        let peak = f64::from(det_l.abs().max(det_r.abs()));
 
         let threshold_db = safe_clamp_f64(f64::from(inputs.threshold_db.sample(i)), -60.0, 0.0);
         let ratio = safe_clamp_f64(f64::from(inputs.ratio.sample(i)), 1.0, 20.0).max(1.0);

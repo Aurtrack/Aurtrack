@@ -206,6 +206,11 @@ impl CompiledGroupProcessor {
         self.compiled.is_instrument
     }
 
+    /// 查询当前处理器对应的节点图是否使用了外部侧链输入（`io.sidechain_in`）。
+    pub fn has_sidechain_input(&self) -> bool {
+        self.compiled.has_sidechain_input()
+    }
+
     /// 返回共享只读的已编译 SSA 图句柄（便于外部 JIT 后端零深拷贝引用）。
     pub const fn compiled(&self) -> &Arc<CompiledGraph> {
         &self.compiled
@@ -252,6 +257,7 @@ impl CompiledGroupProcessor {
         start: usize,
         end: usize,
         input: StereoSlice<'_>,
+        sidechain: Option<StereoSlice<'_>>,
         output: &mut StereoSliceMut<'_>,
     ) {
         let frames = end - start;
@@ -261,6 +267,10 @@ impl CompiledGroupProcessor {
             (&input.left()[start..end], &input.right()[start..end])
         } else {
             (&[][..], &[][..])
+        };
+        let (sc_left, sc_right) = match sidechain {
+            Some(sc) if sc.frames() >= end => (&sc.left()[start..end], &sc.right()[start..end]),
+            _ => (&[][..], &[][..]),
         };
 
         let (out_left_all, out_right_all) = output.channels_mut();
@@ -274,6 +284,8 @@ impl CompiledGroupProcessor {
                     sample_rate: self.sample_rate,
                     input_left: in_left,
                     input_right: in_right,
+                    sidechain_left: sc_left,
+                    sidechain_right: sc_right,
                     params: &self.params,
                     voice: None,
                 };
@@ -305,6 +317,8 @@ impl CompiledGroupProcessor {
                         sample_rate: self.sample_rate,
                         input_left: in_left,
                         input_right: in_right,
+                        sidechain_left: sc_left,
+                        sidechain_right: sc_right,
                         params: &self.params,
                         voice: Some(VoiceContext {
                             pitch_hz: voice.pitch_hz,
@@ -484,6 +498,17 @@ impl BlockProcessor for CompiledGroupProcessor {
         &mut self,
         context: &ProcessContext,
         input: StereoSlice<'_>,
+        output: StereoSliceMut<'_>,
+        events: &EventBuffer,
+    ) -> Result<(), CoreError> {
+        self.process_with_sidechain(context, input, None, output, events)
+    }
+
+    fn process_with_sidechain(
+        &mut self,
+        context: &ProcessContext,
+        input: StereoSlice<'_>,
+        sidechain: Option<StereoSlice<'_>>,
         mut output: StereoSliceMut<'_>,
         events: &EventBuffer,
     ) -> Result<(), CoreError> {
@@ -503,6 +528,15 @@ impl BlockProcessor for CompiledGroupProcessor {
                 max: input.frames(),
             });
         }
+        if self.compiled.uses_sidechain_input
+            && let Some(sc) = sidechain
+            && sc.frames() < total_frames
+        {
+            return Err(CoreError::BlockSizeExceeded {
+                actual: total_frames,
+                max: sc.frames(),
+            });
+        }
 
         let mut chunk_start = 0usize;
         while chunk_start < total_frames {
@@ -511,7 +545,7 @@ impl BlockProcessor for CompiledGroupProcessor {
             while cursor < chunk_end {
                 self.apply_events_at(cursor, events);
                 let next = next_event_boundary(cursor, chunk_end, events);
-                self.render_subblock(cursor, next, input, &mut output);
+                self.render_subblock(cursor, next, input, sidechain, &mut output);
                 cursor = next;
             }
             chunk_start = chunk_end;

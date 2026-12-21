@@ -182,6 +182,7 @@ fn lower_stereo_dsp_node(ctx: &mut LowerCtx<'_, '_>, node: &Node) -> Result<(), 
             if node.bypassed {
                 audio
             } else {
+                let sidechain = ctx.read_optional_stereo(node, "sidechain")?;
                 let threshold_db = ctx.read_scalar(node, "threshold_db", -18.0)?;
                 let ratio = ctx.read_scalar(node, "ratio", 4.0)?;
                 let attack_ms = ctx.read_scalar(node, "attack_ms", 10.0)?;
@@ -193,6 +194,7 @@ fn lower_stereo_dsp_node(ctx: &mut LowerCtx<'_, '_>, node: &Node) -> Result<(), 
                     ValType::Stereo,
                     IrOp::CompressorStereo {
                         audio,
+                        sidechain,
                         threshold_db,
                         ratio,
                         attack_ms,

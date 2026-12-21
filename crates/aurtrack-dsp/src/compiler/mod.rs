@@ -287,12 +287,17 @@ fn finish_compilation(
         .instructions
         .iter()
         .any(|instr| matches!(instr.op, IrOp::AudioInput));
+    let uses_sidechain_input = finalized
+        .instructions
+        .iter()
+        .any(|instr| matches!(instr.op, IrOp::SidechainInput));
 
     Ok(CompiledGraph {
         instructions: finalized.instructions,
         output: finalized.output,
         is_instrument,
         uses_audio_input,
+        uses_sidechain_input,
         state_layout: finalized.state_layout,
         parameters,
         param_key_to_id,

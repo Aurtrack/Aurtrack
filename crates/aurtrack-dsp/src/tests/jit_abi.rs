@@ -22,6 +22,7 @@ struct TrampolineBackend {
     calls: AtomicU32,
     saw_smoothing: AtomicBool,
     saw_audio_in: AtomicBool,
+    saw_sidechain_in: AtomicBool,
     saw_note: AtomicBool,
     saw_subblock: AtomicBool,
 }
@@ -33,6 +34,7 @@ impl TrampolineBackend {
             calls: AtomicU32::new(0),
             saw_smoothing: AtomicBool::new(false),
             saw_audio_in: AtomicBool::new(false),
+            saw_sidechain_in: AtomicBool::new(false),
             saw_note: AtomicBool::new(false),
             saw_subblock: AtomicBool::new(false),
         }
@@ -59,6 +61,14 @@ impl SubblockBackend for TrampolineBackend {
         } else {
             assert!(frame.audio_in_left.is_null());
             assert!(frame.audio_in_right.is_null());
+        }
+        if frame.has_sidechain_in != 0 {
+            assert!(!frame.sidechain_in_left.is_null());
+            assert!(!frame.sidechain_in_right.is_null());
+            self.saw_sidechain_in.store(true, Ordering::Relaxed);
+        } else {
+            assert!(frame.sidechain_in_left.is_null());
+            assert!(frame.sidechain_in_right.is_null());
         }
         if frame.has_note != 0 {
             assert!(frame.note_pitch_hz > 0.0);
@@ -101,6 +111,8 @@ fn jit_call_frame_offsets_and_compiled_graph_accessors() -> TestResult {
         offset_of!(JitCallFrame, params_scalar_ptr),
         offset_of!(JitCallFrame, audio_in_left),
         offset_of!(JitCallFrame, audio_in_right),
+        offset_of!(JitCallFrame, sidechain_in_left),
+        offset_of!(JitCallFrame, sidechain_in_right),
         offset_of!(JitCallFrame, note_elapsed_frames),
         offset_of!(JitCallFrame, note_pitch_hz),
         offset_of!(JitCallFrame, note_velocity),
@@ -110,6 +122,7 @@ fn jit_call_frame_offsets_and_compiled_graph_accessors() -> TestResult {
         offset_of!(JitCallFrame, note_index),
         offset_of!(JitCallFrame, any_smoothing),
         offset_of!(JitCallFrame, has_audio_in),
+        offset_of!(JitCallFrame, has_sidechain_in),
         offset_of!(JitCallFrame, has_note),
         offset_of!(JitCallFrame, _pad),
     ];
@@ -217,6 +230,7 @@ fn trampoline_backend_matches_interpreter_bit_exact_on_piano() -> TestResult {
     assert!(backend.calls.load(Ordering::Relaxed) > 0);
     assert!(backend.saw_note.load(Ordering::Relaxed));
     assert!(!backend.saw_audio_in.load(Ordering::Relaxed));
+    assert!(!backend.saw_sidechain_in.load(Ordering::Relaxed));
     assert!(backend.saw_subblock.load(Ordering::Relaxed));
     Ok(())
 }

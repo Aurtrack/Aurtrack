@@ -64,7 +64,8 @@ impl fmt::Debug for JitEvalHost<'_> {
 /// 3. 每次调用 [`jit_eval_instr`] 返回后，必须重新从本结构体加载 `slots_ptr` 与
 ///    `is_scalar_ptr`，严禁复用调用前缓存的旧指针（保证满足 Stacked Borrows / Tree Borrows）。
 /// 4. 仅当 `has_audio_in != 0` 时，`audio_in_left` 与 `audio_in_right` 才保证非空且各包含
-///    至少 `frames` 个可读 `f32`。
+///    至少 `frames` 个可读 `f32`；同理仅当 `has_sidechain_in != 0` 时，`sidechain_in_left`
+///    与 `sidechain_in_right` 才保证非空且各包含至少 `frames` 个可读 `f32`。
 /// 5. 仅当 `has_note != 0` 时，`note_*` 字段对应当前活跃复音声部的音符快照；否则均为 `0`。
 #[non_exhaustive]
 #[repr(C)]
@@ -82,6 +83,10 @@ pub struct JitCallFrame {
     pub audio_in_left: *const f32,
     /// 只读右声道音频输入切片首地址（`has_audio_in == 0` 时为空指针）。
     pub audio_in_right: *const f32,
+    /// 只读左声道侧链输入切片首地址（`has_sidechain_in == 0` 时为空指针）。
+    pub sidechain_in_left: *const f32,
+    /// 只读右声道侧链输入切片首地址（`has_sidechain_in == 0` 时为空指针）。
+    pub sidechain_in_right: *const f32,
     /// 当前声部自触发起已流逝的采样帧数（`has_note == 0` 时为 `0`）。
     pub note_elapsed_frames: i64,
     /// 当前声部基频（Hz）。
@@ -100,6 +105,8 @@ pub struct JitCallFrame {
     pub any_smoothing: u8,
     /// 当前子块是否提供有效双声道音频输入（`0` 否，`1` 是）。
     pub has_audio_in: u8,
+    /// 当前子块是否提供有效外部侧链立体声输入（`0` 否，`1` 是）。
+    pub has_sidechain_in: u8,
     /// 当前子块是否处于复音乐器声部上下文中（`0` 否，`1` 是）。
     pub has_note: u8,
     /// 显式尾部对齐填充字节（恒为 `0`）。
@@ -172,6 +179,13 @@ pub(crate) fn invoke_backend(
     } else {
         (ptr::null(), ptr::null())
     };
+    let has_sidechain_in =
+        frames > 0 && ctx.sidechain_left.len() >= frames && ctx.sidechain_right.len() >= frames;
+    let (sidechain_in_left, sidechain_in_right) = if has_sidechain_in {
+        (ctx.sidechain_left.as_ptr(), ctx.sidechain_right.as_ptr())
+    } else {
+        (ptr::null(), ptr::null())
+    };
     let (note_elapsed_frames, note_pitch_hz, note_velocity, note_gate, note_index, has_note) =
         ctx.voice.map_or((0, 0.0, 0.0, 0.0, 0, 0_u8), |voice| {
             (
@@ -200,6 +214,8 @@ pub(crate) fn invoke_backend(
         params_scalar_ptr: ctx.params.is_scalar_ptr(),
         audio_in_left,
         audio_in_right,
+        sidechain_in_left,
+        sidechain_in_right,
         note_elapsed_frames,
         note_pitch_hz,
         note_velocity,
@@ -209,6 +225,7 @@ pub(crate) fn invoke_backend(
         note_index,
         any_smoothing: u8::from(any_smoothing),
         has_audio_in: u8::from(has_audio_in),
+        has_sidechain_in: u8::from(has_sidechain_in),
         has_note,
         _pad: 0,
     };
