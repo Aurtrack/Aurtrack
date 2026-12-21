@@ -10,6 +10,7 @@ members = [
     "crates/aurtrack-host",
     "crates/aurtrack-clap-fixture",
     "crates/aurtrack-command",
+    "crates/aurtrack-extension",
     "crates/aurtrack-ipc",
     "crates/aurtrack-io",
     "crates/aurtrack-engine",

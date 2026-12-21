@@ -1,0 +1,21 @@
+[package]
+name = "aurtrack-extension"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+aurtrack-core = { path = "../aurtrack-core" }
+aurtrack-command = { path = "../aurtrack-command" }
+dirs.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true
