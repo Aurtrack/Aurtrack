@@ -4,7 +4,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use aurtrack_core::{Frame, MidiPitch, NodeId, SampleRate, Tempo, TrackId, Velocity};
 use aurtrack_graph::PRESET_PIANO_TRANSPARENT;
 use aurtrack_io::{InputDeviceInfo, MidiInputPortInfo};
-use aurtrack_runtime::{RecordingPhase, RecordingStatus};
+use aurtrack_runtime::{LiveMeterSnapshot, RecordingPhase, RecordingStatus, SPECTRUM_BAND_COUNT};
 use serde_json::{Value, json};
 
 use crate::dto_recording::{
@@ -204,6 +204,7 @@ fn telemetry_gate_suppresses_idle_noise_and_emits_decay_tail() {
             count_in_remaining_beats: beats,
             input_peak,
         };
+        let meter = LiveMeterSnapshot::silent();
         build_telemetry_event(
             Frame(24_000),
             playing,
@@ -212,6 +213,7 @@ fn telemetry_gate_suppresses_idle_noise_and_emits_decay_tail() {
             Tempo::DEFAULT,
             SampleRate::DEFAULT,
             rec,
+            &meter,
         )
     };
 
@@ -219,6 +221,8 @@ fn telemetry_gate_suppresses_idle_noise_and_emits_decay_tail() {
     let playing = mk(true, (0.0, 0.0), &[(0.0, 0.0)], idle);
     assert_eq!(playing.transport_tick, 960.0);
     assert_eq!(playing.recording_phase, "idle");
+    assert_eq!(playing.spectrum_bands.len(), SPECTRUM_BAND_COUNT);
+    assert_eq!(playing.lufs_momentary, -120.0);
     assert!(should_emit_telemetry(&playing, Some(&playing)));
 
     // 2. 停播但存在试听余音峰值（> 0.0001）时持续放行。

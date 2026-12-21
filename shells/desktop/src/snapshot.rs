@@ -18,8 +18,8 @@ use aurtrack_runtime::WaveformTile;
 
 use crate::dto::{
     AssetDto, AudioDeviceDto, BusDto, BusSendDto, ClipDto, DeviceParamDto, DeviceParamOverrideDto,
-    DeviceSlotDto, GroupSummaryDto, HistoryStatusDto, MixerDto, NoteDto, PresetSummaryDto,
-    ProjectSnapshotDto, TrackDto, WaveformTileDto,
+    DeviceSlotDto, GroupSummaryDto, HistoryStatusDto, MarkerDto, MixerDto, NoteDto,
+    PresetSummaryDto, ProjectSnapshotDto, TrackDto, WaveformTileDto,
 };
 
 use crate::snapshot_automation::automation_lanes_to_dto;
@@ -48,6 +48,17 @@ pub fn project_to_dto_with_gui_state(
     let assets = project.assets.values().map(asset_to_dto).collect();
     let groups = project.groups.values().map(group_summary_to_dto).collect();
 
+    let markers = project
+        .markers
+        .iter()
+        .map(|marker| MarkerDto {
+            id: marker.id.as_str().to_owned(),
+            name: marker.name.clone(),
+            tick: marker.tick.as_i64() as f64,
+            color: marker.color.clone(),
+        })
+        .collect();
+
     ProjectSnapshotDto {
         id: project_id.to_owned(),
         name: project.name.clone(),
@@ -65,6 +76,7 @@ pub fn project_to_dto_with_gui_state(
         assets,
         groups,
         automation: automation_lanes_to_dto(project),
+        markers,
     }
 }
 

@@ -177,6 +177,16 @@ pub struct AutomationLaneDto {
     pub points: Vec<AutomationPointDto>,
 }
 
+/// 工程时间线段落标记快照（时间单位为 960 PPQ `Tick`）。
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+pub struct MarkerDto {
+    pub id: String,
+    pub name: String,
+    pub tick: f64,
+    pub color: Option<String>,
+}
+
 /// 完整音乐工程的桌面前端只读快照。
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
@@ -197,6 +207,7 @@ pub struct ProjectSnapshotDto {
     pub assets: Vec<AssetDto>,
     pub groups: Vec<GroupSummaryDto>,
     pub automation: Vec<AutomationLaneDto>,
+    pub markers: Vec<MarkerDto>,
 }
 
 /// 撤销与重做栈状态摘要。
@@ -334,4 +345,14 @@ pub struct TelemetryEvent {
     pub count_in_remaining_beats: u32,
     pub input_peak_left: f32,
     pub input_peak_right: f32,
+    /// 主总线瞬时响度（ITU-R BS.1770-4，400 ms，静音为 `-120.0` LUFS）。
+    pub lufs_momentary: f32,
+    /// 主总线短时响度（3.0 s，静音为 `-120.0` LUFS）。
+    pub lufs_short_term: f32,
+    /// 主总线门控综合响度（静音为 `-120.0` LUFS）。
+    pub lufs_integrated: f32,
+    /// 主总线立体声相位相关系数（`-1.0..=1.0`）。
+    pub stereo_correlation: f32,
+    /// 主总线 24 段 ISO 对数实时频谱归一化幅度（`0.0..=1.0`）。
+    pub spectrum_bands: Vec<f32>,
 }

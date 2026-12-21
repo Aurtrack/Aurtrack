@@ -398,3 +398,18 @@ fn scan_plugins_blocking(search_paths: Vec<String>, config: &ScannerConfig) -> P
 
     PluginScanResultDto { plugins, failures }
 }
+
+/// 重置主总线实时综合响度（Integrated LUFS）与频谱保持状态。
+#[allow(clippy::needless_pass_by_value)]
+#[tauri::command]
+#[specta::specta]
+pub async fn reset_loudness_meter(state: State<'_, DesktopState>) -> Result<(), String> {
+    let session = state.session_arc();
+    run_blocking(move || {
+        lock_session(&session, |rt| {
+            rt.reset_loudness_meter();
+            Ok(())
+        })
+    })
+    .await
+}

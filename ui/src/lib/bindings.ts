@@ -52,6 +52,8 @@ export const commands = {
 	setArmedTrack: (trackId: string | null, options?: InvokeOptions) => typedError<RecordingStatusDto, string>(__TAURI_INVOKE("set_armed_track", { trackId }, options)),
 	/**  读取当前实时录音状态机、节拍器、输入设备选择与输入峰值快照。 */
 	getRecordingStatus: (options?: InvokeOptions) => typedError<RecordingStatusDto, string>(__TAURI_INVOKE("get_recording_status", undefined, options)),
+	/**  重置主总线实时综合响度（Integrated LUFS）与频谱保持状态。 */
+	resetLoudnessMeter: (options?: InvokeOptions) => typedError<null, string>(__TAURI_INVOKE("reset_loudness_meter", undefined, options)),
 	/**  在后台阻塞线程池中执行隔离 CLAP 插件扫描，绝不阻塞 UI 主线程与音频会话锁。 */
 	scanPlugins: (searchPaths: string[], options?: InvokeOptions) => typedError<PluginScanResultDto, string>(__TAURI_INVOKE("scan_plugins", { searchPaths }, options)),
 	/**  打开（或唤醒聚焦已打开的）指定 CLAP 设备槽的原生嵌入式 GUI 宿主窗口。 */
@@ -283,6 +285,14 @@ export type InputDeviceDto = {
 	default_channels: number,
 };
 
+/**  工程时间线段落标记快照（时间单位为 960 PPQ `Tick`）。 */
+export type MarkerDto = {
+	id: string,
+	name: string,
+	tick: number,
+	color: string | null,
+};
+
 /**  本机可用外部 MIDI 输入端口摘要。 */
 export type MidiInputPortDto = {
 	name: string,
@@ -406,6 +416,7 @@ export type ProjectSnapshotDto = {
 	assets: AssetDto[],
 	groups: GroupSummaryDto[],
 	automation: AutomationLaneDto[],
+	markers: MarkerDto[],
 };
 
 /**  实时录音状态机、节拍器、输入设备选择与输入峰值快照。 */
@@ -452,6 +463,16 @@ export type TelemetryEvent = {
 	count_in_remaining_beats: number,
 	input_peak_left: number,
 	input_peak_right: number,
+	/**  主总线瞬时响度（ITU-R BS.1770-4，400 ms，静音为 `-120.0` LUFS）。 */
+	lufs_momentary: number,
+	/**  主总线短时响度（3.0 s，静音为 `-120.0` LUFS）。 */
+	lufs_short_term: number,
+	/**  主总线门控综合响度（静音为 `-120.0` LUFS）。 */
+	lufs_integrated: number,
+	/**  主总线立体声相位相关系数（`-1.0..=1.0`）。 */
+	stereo_correlation: number,
+	/**  主总线 24 段 ISO 对数实时频谱归一化幅度（`0.0..=1.0`）。 */
+	spectrum_bands: number[],
 };
 
 /**  音轨快照。 */

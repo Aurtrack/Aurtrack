@@ -46,7 +46,7 @@ use tauri_specta::{Builder, ErrorHandlingMode, collect_commands, collect_events}
 use crate::commands::{
     audition_note, execute_command, get_bootstrap, get_device_parameters, get_waveform_tile,
     list_audio_devices, preview_bus_mixer, preview_device_param, preview_master_mixer,
-    preview_track_mixer, scan_plugins, select_audio_device,
+    preview_track_mixer, reset_loudness_meter, scan_plugins, select_audio_device,
 };
 use crate::commands_nodes::{
     get_group_graph, get_node_catalog, get_preset_directory, list_user_presets, load_ui_layout,
@@ -97,6 +97,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             select_midi_input,
             set_armed_track,
             get_recording_status,
+            reset_loudness_meter,
             scan_plugins,
             open_plugin_gui,
             close_plugin_gui,

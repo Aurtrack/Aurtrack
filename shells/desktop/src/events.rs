@@ -6,7 +6,9 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use aurtrack_core::{Frame, SampleRate, Tempo, Tick};
-use aurtrack_runtime::{ClapGuiRegistry, RecordingPhase, RuntimeEvent, RuntimeSession};
+use aurtrack_runtime::{
+    ClapGuiRegistry, LiveMeterSnapshot, RecordingPhase, RuntimeEvent, RuntimeSession,
+};
 use tauri::AppHandle;
 use tauri_specta::Event;
 
@@ -84,7 +86,8 @@ pub(crate) fn spawn_telemetry_loop(
         .map_err(|err| format!("启动桌面 60Hz 遥测线程失败：{err}"))
 }
 
-/// 将底层峰值、播放头帧与录音状态组装为前端 `TelemetryEvent`，同时清洗次阈值浮点尾噪。
+/// 将底层峰值、播放头帧、录音状态与主总线实时响度/频谱组装为前端 `TelemetryEvent`。
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn build_telemetry_event(
     transport_frame: Frame,
     is_playing: bool,
@@ -93,12 +96,24 @@ pub(crate) fn build_telemetry_event(
     tempo: Tempo,
     sample_rate: SampleRate,
     recording: RecordingTelemetry,
+    meter: &LiveMeterSnapshot,
 ) -> TelemetryEvent {
     let tick = Tick::from_frame(transport_frame, tempo, sample_rate);
     let clean_master = [sanitize_peak(master_peak.0), sanitize_peak(master_peak.1)];
     let clean_tracks = raw_track_peaks
         .iter()
         .map(|&(left, right)| [sanitize_peak(left), sanitize_peak(right)])
+        .collect();
+    let spectrum_bands = meter
+        .spectrum_bands
+        .iter()
+        .map(|&v| {
+            if v.is_finite() && v > 0.001 {
+                v.clamp(0.0, 1.0)
+            } else {
+                0.0
+            }
+        })
         .collect();
 
     TelemetryEvent {
@@ -111,6 +126,15 @@ pub(crate) fn build_telemetry_event(
         count_in_remaining_beats: recording.count_in_remaining_beats,
         input_peak_left: sanitize_peak(recording.input_peak.0),
         input_peak_right: sanitize_peak(recording.input_peak.1),
+        lufs_momentary: sanitize_lufs(meter.momentary_lufs),
+        lufs_short_term: sanitize_lufs(meter.short_term_lufs),
+        lufs_integrated: sanitize_lufs(meter.integrated_lufs),
+        stereo_correlation: if meter.stereo_correlation.is_finite() {
+            meter.stereo_correlation.clamp(-1.0, 1.0)
+        } else {
+            0.0
+        },
+        spectrum_bands,
     }
 }
 
@@ -178,6 +202,7 @@ fn sample_telemetry_snapshot(
     // 使用 try_lock 避免慢速命令（如离线导出或素材导入）阻塞遥测周期的优雅退出检查。
     let mut guard = session.try_lock().ok()?;
     let frame = guard.poll_telemetry();
+    let meter = guard.poll_live_meter();
     let rec_status = guard.recording_status();
     let recording = RecordingTelemetry {
         phase: rec_status.phase,
@@ -205,7 +230,16 @@ fn sample_telemetry_snapshot(
         tempo,
         sample_rate,
         recording,
+        &meter,
     ))
+}
+
+fn sanitize_lufs(value: f32) -> f32 {
+    if !value.is_finite() || value <= -120.0 {
+        -120.0
+    } else {
+        value.min(12.0)
+    }
 }
 
 fn sanitize_peak(value: f32) -> f32 {
