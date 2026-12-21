@@ -82,7 +82,7 @@ impl Default for MixerChannel {
     }
 }
 
-/// 轨道指向某条混音总线的显式发送路由。
+/// 轨道或总线指向某条混音总线的显式发送路由。
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct BusSend {
@@ -115,14 +115,19 @@ impl BusSend {
     }
 }
 
-/// 辅助/子混音总线：汇总多条轨道的输出或发送信号，并串联总线级设备链。
+/// 辅助/子混音总线：汇总多条轨道或上游子混音总线的输出/发送信号，串联总线级设备链并支持向下游总线路由与发送。
 #[non_exhaustive]
+#[allow(clippy::struct_field_names)]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Bus {
     pub id: BusId,
     pub name: String,
     #[serde(default)]
     pub mixer: MixerChannel,
+    #[serde(default = "master_bus_id")]
+    pub output_bus: BusId,
+    #[serde(default)]
+    pub sends: Vec<BusSend>,
     #[serde(default)]
     pub devices: Vec<DeviceSlot>,
 }
@@ -133,6 +138,8 @@ impl Bus {
             id,
             name: name.into(),
             mixer: MixerChannel::default(),
+            output_bus: master_bus_id(),
+            sends: Vec::new(),
             devices: Vec::new(),
         }
     }
@@ -145,6 +152,18 @@ impl Bus {
     #[must_use]
     pub fn with_mixer(mut self, mixer: MixerChannel) -> Self {
         self.mixer = mixer;
+        self
+    }
+
+    #[must_use]
+    pub fn with_output_bus(mut self, bus_id: BusId) -> Self {
+        self.output_bus = bus_id;
+        self
+    }
+
+    #[must_use]
+    pub fn with_send(mut self, send: BusSend) -> Self {
+        self.sends.push(send);
         self
     }
 

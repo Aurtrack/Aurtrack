@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::PathBuf;
 
 use aurtrack_core::{
@@ -25,6 +25,7 @@ pub fn validate_project(project: &Project) -> Result<(), DocError> {
     bus_ids.insert(master_bus_id());
 
     let mut node_ids = BTreeSet::new();
+    validate_master_devices(project, &mut node_ids)?;
     validate_buses(project, &mut bus_ids, &mut node_ids)?;
     validate_tracks(project, &bus_ids, &mut node_ids)?;
     validate_automation(project)?;
@@ -132,6 +133,16 @@ pub(crate) fn validate_media_asset(key: &AssetId, asset: &MediaAsset) -> Result<
     sanitize_relative_path(&asset.relative_path)
 }
 
+fn validate_master_devices(
+    project: &Project,
+    node_ids: &mut BTreeSet<NodeId>,
+) -> Result<(), DocError> {
+    for device in &project.master_devices {
+        validate_device_slot(device, project, node_ids)?;
+    }
+    Ok(())
+}
+
 fn validate_buses(
     project: &Project,
     bus_ids: &mut BTreeSet<BusId>,
@@ -149,6 +160,87 @@ fn validate_buses(
         for device in &bus.devices {
             validate_device_slot(device, project, node_ids)?;
         }
+    }
+    for bus in &project.buses {
+        if !bus_ids.contains(&bus.output_bus) {
+            return Err(DocError::MissingReference {
+                kind: "bus",
+                id: bus.output_bus.to_string(),
+            });
+        }
+        for send in &bus.sends {
+            if !bus_ids.contains(&send.target) {
+                return Err(DocError::MissingReference {
+                    kind: "bus",
+                    id: send.target.to_string(),
+                });
+            }
+            validate_gain(
+                send.gain,
+                &format!("总线 {} 发送至总线 {}", bus.id, send.target),
+            )?;
+        }
+    }
+    validate_bus_routing_acyclic(project)
+}
+
+/// 使用 Kahn 拓扑排序校验自定义总线间的输出与发送边是否构成有向无环图（DAG）。
+fn validate_bus_routing_acyclic(project: &Project) -> Result<(), DocError> {
+    let count = project.buses.len();
+    if count == 0 {
+        return Ok(());
+    }
+    let master_id = master_bus_id();
+    let mut id_to_idx = BTreeMap::new();
+    for (idx, bus) in project.buses.iter().enumerate() {
+        id_to_idx.insert(bus.id.as_str(), idx);
+    }
+
+    let mut adj = vec![Vec::<usize>::new(); count];
+    let mut in_degree = vec![0_usize; count];
+
+    for (src_idx, bus) in project.buses.iter().enumerate() {
+        let targets =
+            std::iter::once(&bus.output_bus).chain(bus.sends.iter().map(|send| &send.target));
+        for target in targets {
+            if *target == master_id {
+                continue;
+            }
+            if let Some(&dst_idx) = id_to_idx.get(target.as_str()) {
+                if dst_idx == src_idx {
+                    return Err(DocError::Validation(format!(
+                        "检测到总线路由环路：总线 `{}` 不能将输出或发送指向自身",
+                        bus.id
+                    )));
+                }
+                adj[src_idx].push(dst_idx);
+                in_degree[dst_idx] += 1;
+            }
+        }
+    }
+
+    let mut queue = VecDeque::new();
+    for (idx, &deg) in in_degree.iter().enumerate() {
+        if deg == 0 {
+            queue.push_back(idx);
+        }
+    }
+
+    let mut visited = 0_usize;
+    while let Some(node) = queue.pop_front() {
+        visited += 1;
+        for &next in &adj[node] {
+            in_degree[next] -= 1;
+            if in_degree[next] == 0 {
+                queue.push_back(next);
+            }
+        }
+    }
+
+    if visited != count {
+        return Err(DocError::Validation(
+            "检测到总线路由环路：自定义总线之间的输出与发送必须构成有向无环图（DAG）".to_owned(),
+        ));
     }
     Ok(())
 }

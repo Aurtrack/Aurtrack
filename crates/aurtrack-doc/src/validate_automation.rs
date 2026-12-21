@@ -15,7 +15,7 @@ pub(crate) fn missing_ref(kind: &'static str, id: impl Into<String>) -> DocError
     }
 }
 
-/// 在轨道与总线设备链中查找设备槽，校验目标参数键与端口类型并返回 `(min, max)` 数值边界。
+/// 在轨道、总线与主总线设备链中查找设备槽，校验目标参数键与端口类型并返回 `(min, max)` 数值边界。
 pub(crate) fn device_param_bounds(
     project: &Project,
     device_id: &NodeId,
@@ -26,6 +26,7 @@ pub(crate) fn device_param_bounds(
         .iter()
         .flat_map(|track| track.devices.iter())
         .chain(project.buses.iter().flat_map(|bus| bus.devices.iter()))
+        .chain(project.master_devices.iter())
         .find(|slot| slot.id() == device_id)
         .ok_or_else(|| missing_ref("device", device_id.to_string()))?;
 

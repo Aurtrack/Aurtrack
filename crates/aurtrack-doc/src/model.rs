@@ -45,6 +45,8 @@ pub struct Project {
     #[serde(default)]
     pub master: MixerChannel,
     #[serde(default)]
+    pub master_devices: Vec<DeviceSlot>,
+    #[serde(default)]
     pub buses: Vec<Bus>,
     #[serde(default)]
     pub tracks: Vec<Track>,
@@ -79,6 +81,7 @@ impl Project {
             loop_start: Tick::ZERO,
             loop_end: default_length,
             master: MixerChannel::default(),
+            master_devices: Vec::new(),
             buses: Vec::new(),
             tracks: Vec::new(),
             groups: builtin_groups(),
@@ -133,6 +136,12 @@ impl Project {
     #[must_use]
     pub fn with_master(mut self, master: MixerChannel) -> Self {
         self.master = master;
+        self
+    }
+
+    #[must_use]
+    pub fn with_master_device(mut self, device: DeviceSlot) -> Self {
+        self.master_devices.push(device);
         self
     }
 

@@ -44,6 +44,10 @@ pub enum AutomationTarget {
     BusMute {
         bus_id: BusId,
     },
+    BusSendGain {
+        bus_id: BusId,
+        target_bus_id: BusId,
+    },
     MasterGain,
     MasterPan,
     DeviceParam {
@@ -65,6 +69,10 @@ impl fmt::Display for AutomationTarget {
             Self::BusGain { bus_id } => write!(formatter, "bus:{bus_id}:gain"),
             Self::BusPan { bus_id } => write!(formatter, "bus:{bus_id}:pan"),
             Self::BusMute { bus_id } => write!(formatter, "bus:{bus_id}:mute"),
+            Self::BusSendGain {
+                bus_id,
+                target_bus_id,
+            } => write!(formatter, "bus:{bus_id}:send:{target_bus_id}"),
             Self::MasterGain => formatter.write_str("master:gain"),
             Self::MasterPan => formatter.write_str("master:pan"),
             Self::DeviceParam {
@@ -208,6 +216,22 @@ pub fn automation_target_bounds(
         AutomationTarget::BusGain { bus_id } => bus(bus_id, gain),
         AutomationTarget::BusPan { bus_id } => bus(bus_id, pan),
         AutomationTarget::BusMute { bus_id } => bus(bus_id, mute),
+        AutomationTarget::BusSendGain {
+            bus_id,
+            target_bus_id,
+        } => {
+            let found_bus = project
+                .find_bus(bus_id)
+                .ok_or_else(|| missing_ref("bus", bus_id.to_string()))?;
+            if !found_bus
+                .sends
+                .iter()
+                .any(|send| send.target == *target_bus_id)
+            {
+                return Err(missing_ref("send", format!("{bus_id}->{target_bus_id}")));
+            }
+            Ok(gain)
+        },
         AutomationTarget::MasterGain => Ok(gain),
         AutomationTarget::MasterPan => Ok(pan),
         AutomationTarget::DeviceParam {
