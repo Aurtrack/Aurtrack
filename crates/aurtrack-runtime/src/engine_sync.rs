@@ -93,6 +93,9 @@ impl RuntimeSession {
     }
 
     fn fast_sync_bus_update(&mut self, raw_args: &serde_json::Value) -> Result<bool, CommandError> {
+        if raw_args.get("output_bus").is_some_and(|val| !val.is_null()) {
+            return Ok(false);
+        }
         let Some(project) = self.doc.project() else {
             return Ok(false);
         };
@@ -282,6 +285,7 @@ impl RuntimeSession {
             .iter()
             .flat_map(|track| track.devices.iter())
             .chain(project.buses.iter().flat_map(|bus| bus.devices.iter()))
+            .chain(project.master_devices.iter())
         {
             if let Some(params) = session.device_parameters(slot.id()) {
                 self.device_params_cache

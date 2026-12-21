@@ -16,6 +16,7 @@ aurtrack-doc = { path = "../aurtrack-doc" }
 aurtrack-dsp = { path = "../aurtrack-dsp" }
 aurtrack-dsp-jit = { path = "../aurtrack-dsp-jit" }
 aurtrack-engine = { path = "../aurtrack-engine" }
+aurtrack-extension = { path = "../aurtrack-extension" }
 aurtrack-graph = { path = "../aurtrack-graph" }
 aurtrack-host = { path = "../aurtrack-host" }
 aurtrack-io = { path = "../aurtrack-io" }

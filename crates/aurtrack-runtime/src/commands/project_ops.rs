@@ -5,15 +5,21 @@ use aurtrack_command::args::{
     MediaImportArgs, ProjectExportArchiveArgs, ProjectSaveArgs, RenderWavArgs,
 };
 use aurtrack_command::{CommandError, CommandRequest, CommandResponse};
-use aurtrack_core::{Frame, SampleRate, Tick};
+use aurtrack_core::{Frame, SampleRate};
 use aurtrack_doc::{Project, export_archive, save_folder, validate_project};
-use aurtrack_engine::{RenderedAudio, render_offline_with_dsp_backend};
-use aurtrack_media::write_wav_f32;
+use aurtrack_engine::{
+    NormalizeMode, RenderedAudio, analyze_audio, apply_normalization,
+    render_offline_with_dsp_backend,
+};
 use serde_json::{Value, json};
 
 use super::{parse_args, resolve_save_dir};
 use crate::media;
 use crate::plugin::{capture_project_clap_states, project_has_clap_plugins};
+use crate::stems::{
+    bit_depth_as_str, parse_bit_depth, parse_normalize_mode, resolve_render_window_ticks,
+    write_wav_by_depth,
+};
 use crate::{RuntimeError, RuntimeEvent, RuntimeSession};
 
 impl RuntimeSession {
@@ -28,8 +34,19 @@ impl RuntimeSession {
             ));
         }
 
+        let bit_depth =
+            parse_bit_depth(args.bit_depth.as_deref()).map_err(RuntimeError::into_command_error)?;
+        let normalize_mode =
+            parse_normalize_mode(args.normalize_mode.as_deref(), args.normalize_target_db)
+                .map_err(RuntimeError::into_command_error)?;
+
         let project = self.require_project_cmd()?.clone();
-        let (start_frame, total_frames, render_sr) = resolve_render_window(&project, &args)?;
+        let (start_frame, total_frames, render_sr) = resolve_render_window_ticks(
+            &project,
+            args.start_tick,
+            args.end_tick,
+            args.sample_rate,
+        )?;
         let duration_seconds = Frame(total_frames as i64).to_seconds(render_sr);
 
         if request.dry_run {
@@ -40,13 +57,21 @@ impl RuntimeSession {
                 "sample_rate": render_sr,
                 "frames": total_frames,
                 "duration_seconds": duration_seconds,
+                "bit_depth": bit_depth_as_str(bit_depth),
+                "applied_gain": 1.0_f32,
                 "analysis": Value::Null,
             });
             return Ok(CommandResponse::ok(data, self.doc.revision(), true));
         }
 
-        let rendered =
+        let mut rendered =
             self.render_project_offline(&project, render_sr, start_frame, total_frames)?;
+        let applied_gain = apply_normalization(
+            rendered.sample_rate,
+            &mut rendered.left,
+            &mut rendered.right,
+            normalize_mode,
+        );
 
         let out_path = Path::new(&args.output_path);
         if let Some(parent) = out_path.parent()
@@ -59,20 +84,35 @@ impl RuntimeSession {
                 ))
             })?;
         }
-        write_wav_f32(
+        write_wav_by_depth(
             out_path,
             rendered.sample_rate,
             &rendered.left,
             &rendered.right,
+            bit_depth,
         )
-        .map_err(|err| CommandError::InternalError(err.to_string()))?;
+        .map_err(RuntimeError::into_command_error)?;
 
-        let analysis = args.analyze.then_some(rendered.analysis);
+        let analysis = if args.analyze {
+            if matches!(normalize_mode, NormalizeMode::None) {
+                Some(rendered.analysis)
+            } else {
+                Some(analyze_audio(
+                    rendered.sample_rate,
+                    &rendered.left,
+                    &rendered.right,
+                ))
+            }
+        } else {
+            None
+        };
         let data = json!({
             "output_path": args.output_path,
             "sample_rate": rendered.sample_rate,
             "frames": rendered.frames() as u64,
             "duration_seconds": duration_seconds,
+            "bit_depth": bit_depth_as_str(bit_depth),
+            "applied_gain": applied_gain,
             "analysis": analysis,
         });
         Ok(CommandResponse::ok(data, self.doc.revision(), false))
@@ -250,40 +290,4 @@ impl RuntimeSession {
         )
         .map_err(|err| CommandError::InternalError(err.to_string()))
     }
-}
-
-fn resolve_render_window(
-    project: &Project,
-    args: &RenderWavArgs,
-) -> Result<(Frame, u64, SampleRate), CommandError> {
-    let start_tick = args.start_tick.unwrap_or(Tick::ZERO);
-    let end_tick = args.end_tick.unwrap_or_else(|| project.total_ticks());
-    if start_tick < Tick::ZERO {
-        return Err(CommandError::ValidationFailed(format!(
-            "渲染起始音乐刻不能为负数：{}",
-            start_tick.as_i64()
-        )));
-    }
-    if end_tick <= start_tick {
-        return Err(CommandError::ValidationFailed(format!(
-            "渲染结束音乐刻（{}）必须严格大于起始音乐刻（{}）",
-            end_tick.as_i64(),
-            start_tick.as_i64()
-        )));
-    }
-
-    let render_sr = match args.sample_rate {
-        Some(rate) => SampleRate::new(rate.as_u32())?,
-        None => project.sample_rate,
-    };
-    let start_frame = start_tick.to_frame(project.tempo, render_sr);
-    let end_frame = end_tick.to_frame(project.tempo, render_sr);
-    if end_frame <= start_frame {
-        return Err(CommandError::ValidationFailed(
-            "换算后的渲染采样帧区间为空，请增大起止音乐刻差值".to_owned(),
-        ));
-    }
-
-    let total_frames = (end_frame.as_i64() - start_frame.as_i64()) as u64;
-    Ok((start_frame, total_frames, render_sr))
 }

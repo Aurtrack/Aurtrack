@@ -82,12 +82,23 @@ fn runtime_jit_matches_interpreter_and_realtime_offline_is_bit_exact() -> TestRe
     let jit_meta = exec(
         &mut jit_session,
         cmd_ids::RENDER_WAV,
-        json!({ "output_path": jit_wav, "start_tick": 0, "end_tick": 480, "analyze": true }),
+        json!({
+            "output_path": jit_wav,
+            "start_tick": 0,
+            "end_tick": 480,
+            "bit_depth": "f32",
+            "analyze": true
+        }),
     )?;
     let _ = exec(
         &mut ref_session,
         cmd_ids::RENDER_WAV,
-        json!({ "output_path": ref_wav, "start_tick": 0, "end_tick": 480 }),
+        json!({
+            "output_path": ref_wav,
+            "start_tick": 0,
+            "end_tick": 480,
+            "bit_depth": "f32"
+        }),
     )?;
 
     let jit_audio = decode_file(&jit_wav)?;

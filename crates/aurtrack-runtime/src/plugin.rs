@@ -138,6 +138,7 @@ pub(crate) fn project_has_clap_plugins(project: &Project) -> bool {
         .iter()
         .flat_map(|track| track.devices.iter())
         .chain(project.buses.iter().flat_map(|bus| bus.devices.iter()))
+        .chain(project.master_devices.iter())
         .any(|slot| matches!(slot, DeviceSlot::ClapPlugin { .. }))
 }
 
@@ -152,6 +153,7 @@ pub(crate) fn capture_project_clap_states(project: &Project) -> Result<Project, 
     for bus in &mut enriched.buses {
         capture_chain_clap_states(&mut bus.devices, sample_rate)?;
     }
+    capture_chain_clap_states(&mut enriched.master_devices, sample_rate)?;
     Ok(enriched)
 }
 

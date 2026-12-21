@@ -83,7 +83,7 @@ impl RuntimeSession {
         self.gui_registry.clone()
     }
 
-    /// 按设备槽位 ID 在当前工程的轨道与总线中查找 `DeviceSlot::ClapPlugin` 并解析其活跃 GUI 句柄。
+    /// 按设备槽位 ID 在当前工程的轨道、总线与主总线中查找 `DeviceSlot::ClapPlugin` 并解析其活跃 GUI 句柄。
     pub fn resolve_clap_gui(&self, slot_id: &NodeId) -> Option<ClapGuiHandle> {
         let project = self.doc.project()?;
         let DeviceSlot::ClapPlugin {
@@ -299,5 +299,6 @@ pub(crate) fn find_device_slot<'a>(
         .iter()
         .flat_map(|track| track.devices.iter())
         .chain(project.buses.iter().flat_map(|bus| bus.devices.iter()))
+        .chain(project.master_devices.iter())
         .find(|slot| slot.id() == node_id)
 }

@@ -239,6 +239,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "aurtrack-extension"
+version = "0.1.0-alpha.0"
+dependencies = [
+ "aurtrack-command",
+ "aurtrack-core",
+ "dirs",
+ "schemars 0.8.22",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "aurtrack-graph"
 version = "0.1.0-alpha.0"
 dependencies = [
@@ -327,6 +340,7 @@ dependencies = [
  "aurtrack-dsp",
  "aurtrack-dsp-jit",
  "aurtrack-engine",
+ "aurtrack-extension",
  "aurtrack-graph",
  "aurtrack-host",
  "aurtrack-io",

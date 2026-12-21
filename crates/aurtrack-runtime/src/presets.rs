@@ -7,8 +7,8 @@ use aurtrack_command::CommandError;
 use aurtrack_command::args::PresetExportArgs;
 use aurtrack_core::{AssetId, BusId, GroupId, NodeId, TrackId};
 use aurtrack_doc::{
-    DEFAULT_POLYPHONY, DeviceSlot, PRESET_FILE_EXTENSION, PresetExportOptions, PresetSummary,
-    Project, inspect_preset_archive, load_ui_layout,
+    DEFAULT_POLYPHONY, DeviceSlot, MASTER_BUS_ID, PRESET_FILE_EXTENSION, PresetExportOptions,
+    PresetSummary, Project, inspect_preset_archive, load_ui_layout,
 };
 
 /// 用户预设库在配置根目录下的子目录名。
@@ -17,10 +17,11 @@ const PRESETS_DIR_NAME: &str = "presets";
 /// 从透明节点组设备槽提取的默认参数、复音数与可选采样引用。
 pub(crate) type SlotDefaults = (BTreeMap<String, f64>, u16, Option<AssetId>);
 
-/// `preset.import` 解析后的有效挂载目标（轨道或自定义混音总线）。
+/// `preset.import` 解析后的有效挂载目标（轨道、自定义混音总线或主总线）。
 pub(crate) enum MountTarget {
     Track(TrackId),
     Bus(BusId),
+    Master,
 }
 
 /// 跨平台默认用户预设目录：优先读取 `AURTRACK_CONFIG_DIR/presets`，
@@ -114,7 +115,7 @@ pub(crate) fn build_export_options(
     options
 }
 
-/// 在全工程轨道与总线设备链中查找透明节点组槽位并复制其默认值；缺失或为 CLAP 槽位时返回明确错误。
+/// 在全工程轨道、总线与主总线设备链中查找透明节点组槽位并复制其默认值；缺失或为 CLAP 槽位时返回明确错误。
 pub(crate) fn extract_slot_defaults(
     project: &Project,
     slot_id: &NodeId,
@@ -124,6 +125,7 @@ pub(crate) fn extract_slot_defaults(
         .iter()
         .flat_map(|track| track.devices.iter())
         .chain(project.buses.iter().flat_map(|bus| bus.devices.iter()))
+        .chain(project.master_devices.iter())
         .find(|slot| slot.id() == slot_id);
     match found {
         Some(DeviceSlot::NodeGroup {
@@ -142,13 +144,16 @@ pub(crate) fn extract_slot_defaults(
     }
 }
 
-/// 校验并返回预设导入后的挂载目标（轨道或自定义混音总线）。
+/// 校验并返回预设导入后的挂载目标（轨道、自定义混音总线或 `"bus-master"` 主总线）。
 pub(crate) fn resolve_mount_target(
     project: &Project,
     raw_id: &str,
 ) -> Result<MountTarget, CommandError> {
     if raw_id.trim().is_empty() {
         return Err(CommandError::InvalidArgs("挂载目标 ID 不能为空".to_owned()));
+    }
+    if raw_id == MASTER_BUS_ID {
+        return Ok(MountTarget::Master);
     }
     if let Some(track) = project.tracks.iter().find(|t| t.id.as_str() == raw_id) {
         return Ok(MountTarget::Track(track.id.clone()));
@@ -191,6 +196,7 @@ pub(crate) fn attach_mounted_device(
             .ok_or_else(|| CommandError::NotFound(format!("总线 `{id}` 不存在")))?
             .devices
             .push(slot),
+        MountTarget::Master => project.master_devices.push(slot),
     }
     Ok(device_id)
 }
@@ -203,6 +209,7 @@ fn allocate_fresh_device_id(project: &Project) -> NodeId {
             .iter()
             .flat_map(|track| track.devices.iter())
             .chain(project.buses.iter().flat_map(|bus| bus.devices.iter()))
+            .chain(project.master_devices.iter())
             .any(|slot| slot.id() == &candidate);
         if !exists {
             return candidate;

@@ -18,6 +18,7 @@ pub mod config;
 mod dsp_backend;
 mod engine_sync;
 pub mod error;
+mod extensions;
 mod media;
 pub mod plugin;
 mod plugin_feedback;
@@ -27,9 +28,12 @@ mod recording;
 mod recording_commit;
 mod recording_io;
 pub mod session;
+mod stems;
 
 #[cfg(test)]
 mod dsp_backend_tests;
+#[cfg(test)]
+mod m6_tests;
 #[cfg(test)]
 mod midi_freeze_tests;
 #[cfg(test)]
@@ -44,7 +48,10 @@ mod recording_tests;
 mod tests;
 
 pub use aurtrack_doc::PresetSummary;
-pub use aurtrack_engine::{LiveMeterSnapshot, SPECTRUM_BAND_COUNT};
+pub use aurtrack_engine::{
+    LiveMeterSnapshot, MAX_TELEMETRY_BUSES, NormalizeMode, SPECTRUM_BAND_COUNT, StemKind,
+    WavBitDepth,
+};
 pub use aurtrack_host::{ClapGuiHandle, ClapGuiRegistry, GuiEvent, GuiInfo, MainThreadDispatcher};
 pub use aurtrack_io::{InputDeviceInfo, MidiInputPortInfo};
 pub use config::{RuntimeConfig, RuntimeEvent, WaveformTile};

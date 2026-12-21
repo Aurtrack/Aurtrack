@@ -200,6 +200,9 @@ impl RuntimeSession {
         let track_peaks: Vec<[f32; 2]> = (0..telemetry.track_count)
             .filter_map(|idx| telemetry.track_peak(idx).map(|(l, r)| [l, r]))
             .collect();
+        let bus_peaks: Vec<[f32; 2]> = (0..telemetry.bus_count)
+            .filter_map(|idx| telemetry.bus_peak(idx).map(|(l, r)| [l, r]))
+            .collect();
 
         let data = json!({
             "is_playing": telemetry.is_playing,
@@ -212,6 +215,7 @@ impl RuntimeSession {
             "loop_end_tick": loop_end_tick,
             "master_peak": [telemetry.master_peak.0, telemetry.master_peak.1],
             "track_peaks": track_peaks,
+            "bus_peaks": bus_peaks,
             "audio_output_active": self.is_audio_output_active(),
             "audio_device": self.active_audio_device(),
         });
