@@ -7,7 +7,7 @@
 
 A free, open-source stereo Digital Audio Workstation (GPL-3.0-or-later) that brings together a **Swiss-drafting blueprint modular desktop UI**, a **fully transparent unified node-graph DSP kernel ("Audio Blender")**, and an **AI-native headless architecture (Desktop, CLI, and MCP sharing the exact same command bus)**.
 
-**Current status:** Milestone 1 (stereo DAW foundation), Milestone 2.1 (unified visual node-graph editor), Milestone 2.2 (timeline parameter automation, real-time audio/MIDI recording, and native CLAP plugin GUI windows), Milestone 3 (`.aurpreset` transparent preset packages, standard MIDI import/export, audio clip fades, lossless track freeze, and Cranelift cross-platform native JIT backend), and Milestone 4 (48 public DSP primitives across 12 categories and 15 transparent built-in mixing/instrument presets synced with Cranelift JIT) are all complete, with passing cross-platform CI on Linux, macOS, and Windows.
+**Current status:** Milestone 1 (stereo DAW foundation), Milestone 2.1 (unified visual node-graph editor), Milestone 2.2 (timeline automation, real-time audio/MIDI recording & native CLAP plugin GUIs), Milestone 3 (`.aurpreset` packages, standard MIDI I/O, clip fades, lossless track freeze & Cranelift JIT), Milestone 4 (48 public DSP primitives & 15 transparent built-in presets), and Milestone 5 (clip splitting, section markers, piano roll quantize/swing/scale-highlight/clipboard & live 24-band FFT spectrum / BS.1770 LUFS metering) are all complete, with passing cross-platform CI on Linux, macOS, and Windows.
 
 - License: [GPL-3.0-or-later](LICENSE)
 - Contributing: [CONTRIBUTING.md](CONTRIBUTING.md)
@@ -19,9 +19,9 @@ A free, open-source stereo Digital Audio Workstation (GPL-3.0-or-later) that bri
 
 ### Blueprint Modular Desktop UI (Tauri 2 + Svelte 5)
 - **Blender-style recursive split workspaces:** 5 workspace presets (`Layout`, `Edit`, `Mix`, `Devices`, `Nodes`) and 9 dockable, freely splittable panels (`[01] Timeline`, `[02] Tracks`, `[03] Clips`, `[04] Mixer`, `[05] Devices`, `[06] Transport`, `[07] Piano Roll`, `[08] Command Log`, `[09] Node Graph`), with built-in Chinese / English switching.
-- **Stereo multitrack arrangement, fades, track freeze & automation:** Timeline with MIDI clip previews, stereo WAV/FLAC/MP3 waveform peaks, standard SMF MIDI (`.mid` Format 0/1, 960 PPQ) import/export, 4-curve audio clip fades (`Linear`, `EqualPower`, `Exponential`, `Logarithmic`) with draggable handles, in-place lossless track freeze/unfreeze (32-bit float stereo WAV stem, leading PDC trim, edit guards while keeping mixer and track automation live), loop regions, smooth playhead scrubbing, and expandable **parameter automation lanes** for track/bus/master gain, pan, mute, sends, and any exposed `NodeGroup` or CLAP parameter (`Linear`, `Smooth`, and `Step` curves, gesture-coalesced undo, evaluated bit-exact against offline WAV export).
+- **Stereo multitrack arrangement, splitting, markers, fades, track freeze & automation:** Timeline with MIDI clip previews, stereo WAV/FLAC/MP3 waveform peaks, sample-accurate clip splitting at the playhead (`S`, advancing audio frame offsets & splitting crossing MIDI notes), draggable section markers (`M` + quick jump), standard SMF MIDI (`.mid` Format 0/1, 960 PPQ) import/export, 4-curve audio clip fades with draggable handles, in-place lossless track freeze/unfreeze (32-bit float WAV stem + leading PDC trim), expandable **parameter automation lanes** (`Linear / Smooth / Step`, bit-exact against offline export), plus a pro Piano Roll with 12-root × 8-mode scale highlighting & scale snap, grid quantize/swing/deterministic humanize, semitone/octave transpose, and `Ctrl+C/V/D` multi-note clipboard.
 - **Real-time audio/MIDI recording & native metronome:** Zero-allocation engine-native metronome (1200 Hz accent / 800 Hz beat, optional `0 / 1 / 2`-bar non-blocking count-in, never leaked into offline exports); `cpal` audio input capture (lock-free `rtrb` ring buffer, automatic resampling, WAV encoding, `blake3`-deduplicated storage) and `midir` external MIDI keyboard input (plus live computer-keyboard/piano-roll capture), per-track record arm (`R`), live input meters, and single-step undo per take.
-- **Low-latency mixer & full PDC:** 60 Hz stereo peak telemetry, equal-power panning, mute/solo, aux bus sends, and full-graph plugin delay compensation.
+- **Low-latency mixer, live spectrum/LUFS metering & full PDC:** 60 Hz stereo peak telemetry, zero-RT-cost 24-band ISO log spectrum analyzer (31.5 Hz – 16 kHz), ITU-R BS.1770-4 Momentary/Short-Term/Integrated LUFS & stereo phase correlation meter, equal-power panning, mute/solo, aux bus sends, and full-graph plugin delay compensation.
 
 ### Unified Visual Node-Graph Editor ("Audio Blender")
 - **Dual-layer Geometry-Nodes-style hierarchy:** Top level displays the active track/bus device chain flow (input → transparent `NodeGroup` / CLAP slots → bus/master output). Double-click or press `Tab` on any `NodeGroup` to drill into its internal DSP graph with nested group breadcrumbs.
@@ -38,7 +38,7 @@ A free, open-source stereo Digital Audio Workstation (GPL-3.0-or-later) that bri
 
 ### Folder Projects & Human–AI Parity (CLI / MCP)
 - **Folder projects & safe archives:** `project.json` (pure musical/DSP data) + optional `ui_layout.json` sidecar + `blake3`-deduplicated `media/` + rebuildable `cache/`, plus Zip-Slip-safe `.aurtrack.zip` export/import.
-- **76 orthogonal unified commands:** Desktop UI, CLI (`aurtrack`), and MCP (`aurtrack-mcp`) share one static command registry and `schemars`-generated JSON Schemas, synced via 256-bit random Bearer-token localhost IPC with `transaction.batch` atomic undo, `dry_run` preview, and objective audio analysis (Peak, RMS, ITU-R BS.1770 LUFS, 3-band energy).
+- **81 orthogonal unified commands:** Desktop UI, CLI (`aurtrack`), and MCP (`aurtrack-mcp`) share one static command registry and `schemars`-generated JSON Schemas, synced via 256-bit random Bearer-token localhost IPC with `transaction.batch` atomic undo, `dry_run` preview, and objective audio analysis (Peak, RMS, ITU-R BS.1770 LUFS, 3-band energy).
 
 ## Repository Layout
 
@@ -47,14 +47,14 @@ crates/
   aurtrack-core/          Stereo audio blocks, strongly typed IDs, Tick/Frame clock & BlockProcessor
   aurtrack-graph/         Unified node graph, 48 public primitives (12 categories), validator & 15 transparent presets
   aurtrack-media/         WAV/FLAC/MP3 decode, WAV encode, SMF MIDI I/O, resampling, blake3 & peak mipmaps
-  aurtrack-doc/           Folder project model, automation, fades/freeze, ui_layout.json, .aurpreset & ZIP
+  aurtrack-doc/           Folder project model, automation, markers, fades/freeze, ui_layout.json, .aurpreset & ZIP
   aurtrack-dsp/           Block-level SSA compiler, optimizer, reference executor & zero-unsafe JIT ABI
   aurtrack-dsp-jit/       Cranelift native JIT backend (x86_64 / aarch64, isolated unsafe boundary)
   aurtrack-host/          CLAP host (native GUI embedding, param feedback) & isolated scanner binary
   aurtrack-clap-fixture/  In-repo CLAP test fixture (safe GUI gain + polyphonic synth)
-  aurtrack-engine/        Multitrack scheduler, automation, fades/freeze render, metronome, PDC & analysis
+  aurtrack-engine/        Multitrack scheduler, automation, fades/freeze, 24-band FFT/LUFS metering, PDC & analysis
   aurtrack-io/            Cross-platform cpal audio I/O & midir external MIDI input
-  aurtrack-command/       76 unified orthogonal commands, undo/redo, gesture coalescing & queries
+  aurtrack-command/       81 unified orthogonal commands, undo/redo, gesture coalescing & queries
   aurtrack-ipc/           127.0.0.1 token-authenticated session server & auto-reconnect client
   aurtrack-runtime/       Runtime composition root, recording state machine & E2E regressions
   aurtrack-cli/           Headless CLI (desktop IPC, --local, --stdin JSONL)
@@ -106,3 +106,4 @@ On Windows, you can also double-click `scripts/start-desktop.bat` (or pass `-Dev
 - **M2.2 (Done):** Timeline parameter automation lanes (bit-exact, `Linear/Smooth/Step`), real-time audio/MIDI recording & engine-native metronome, and native CLAP plugin GUI windows with bidirectional parameter sync.
 - **M3 (Done):** Shareable `.aurpreset` transparent preset packages & Preset Browser, standard SMF MIDI (`.mid`) import/export, 4-curve audio clip fades, in-place lossless track freeze/unfreeze (32-bit float + PDC alignment), and cross-platform Cranelift native JIT backend (`aurtrack-dsp-jit`, `x86_64` / `aarch64`) on the existing block-level SSA IR (76 unified commands).
 - **M4 (Done):** 48 public DSP primitives (PolyBLEP square/PWM, PolyBLAMP triangle, full 7-mode RBJ EQ/filters, `math.tanh`, envelope follower, stereo soft-knee compressor, M/S stereo width & `Dynamics` category), 15 zero-black-box transparent presets (adding 3-Band EQ, Parallel Compressor, Warm Saturator, PWM Lead, 4-layer `RepeatZone` Wide Pad & Analog Kick), legacy-project preset auto-seeding, and full Cranelift JIT parity/zero-alloc verification.
+- **M5 (Done):** Sample-accurate clip splitting (`clip.split`) & section markers (`marker.*` + `/markers` query), Piano Roll pro tools (`note.quantize` with grid/strength/swing/deterministic humanize, 12-root × 8-mode scale highlighting & snap, transpose, and `Ctrl+C/V/D` multi-note clipboard), and zero-RT-cost 24-band ISO log FFT spectrum analyzer + ITU-R BS.1770-4 Momentary/Short-Term/Integrated LUFS & stereo phase correlation metering (81 unified commands).
