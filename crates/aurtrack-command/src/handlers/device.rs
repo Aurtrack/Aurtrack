@@ -1,5 +1,5 @@
 use aurtrack_core::{BusId, GroupId, NodeId, TrackId};
-use aurtrack_doc::{DeviceSlot, Project};
+use aurtrack_doc::{DeviceSlot, MASTER_BUS_ID, Project};
 use aurtrack_graph::{NodeGroup, SocketType, builtin_groups};
 use serde_json::{Value, json};
 
@@ -138,6 +138,20 @@ pub(crate) fn handle_device_remove(
                 "deleted": true,
             }));
         }
+    }
+    if let Some(pos) = project
+        .master_devices
+        .iter()
+        .position(|slot| *slot.id() == args.device_id)
+    {
+        project.master_devices.remove(pos);
+        prune_automation_for_device(&mut project.automation, &args.device_id);
+        return Ok(json!({
+            "device_id": args.device_id,
+            "owner_kind": "master",
+            "owner_id": MASTER_BUS_ID,
+            "deleted": true,
+        }));
     }
     Err(CommandError::NotFound(format!(
         "设备槽 `{}` 不存在",
@@ -298,6 +312,7 @@ fn resolve_device_chain_mut<'a>(
             ensure_track_not_frozen(track)?;
             Ok(&mut track.devices)
         },
+        (None, Some(bid)) if bid.as_str() == MASTER_BUS_ID => Ok(&mut project.master_devices),
         (None, Some(bid)) => project
             .find_bus_mut(bid)
             .map(|bus| &mut bus.devices)
@@ -359,7 +374,10 @@ pub(super) fn find_device<'a>(project: &'a Project, device_id: &NodeId) -> Optio
             return Some(slot);
         }
     }
-    None
+    project
+        .master_devices
+        .iter()
+        .find(|slot| slot.id() == device_id)
 }
 
 pub(super) fn find_device_mut<'a>(
@@ -376,7 +394,10 @@ pub(super) fn find_device_mut<'a>(
             return Some(slot);
         }
     }
-    None
+    project
+        .master_devices
+        .iter_mut()
+        .find(|slot| slot.id() == device_id)
 }
 
 fn validate_group_param_key(group: &NodeGroup, param: &str) -> Result<(), CommandError> {

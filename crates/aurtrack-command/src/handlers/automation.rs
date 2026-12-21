@@ -232,7 +232,24 @@ pub(super) fn prune_automation_for_track_send(
     });
 }
 
-/// 删除总线后级联清理指向该总线、发往该总线的发送增益及其设备链上设备的全部自动化通道。
+/// 移除总线发送路由后级联清理对应的 `BusSendGain` 自动化通道。
+pub(super) fn prune_automation_for_bus_send(
+    automation: &mut Vec<AutomationLane>,
+    source_bus_id: &BusId,
+    removed_target_bus_id: &BusId,
+) {
+    automation.retain(|lane| {
+        !matches!(
+            &lane.target,
+            AutomationTarget::BusSendGain {
+                bus_id,
+                target_bus_id,
+            } if bus_id == source_bus_id && target_bus_id == removed_target_bus_id
+        )
+    });
+}
+
+/// 删除总线后级联清理指向该总线、与其相关的发送增益及其设备链上设备的全部自动化通道。
 pub(super) fn prune_automation_for_bus(
     automation: &mut Vec<AutomationLane>,
     removed_bus_id: &BusId,
@@ -250,6 +267,12 @@ pub(super) fn prune_automation_for_bus(
             &lane.target,
             AutomationTarget::TrackSendGain { target_bus_id, .. }
                 if target_bus_id == removed_bus_id
+        ) && !matches!(
+            &lane.target,
+            AutomationTarget::BusSendGain {
+                bus_id,
+                target_bus_id,
+            } if bus_id == removed_bus_id || target_bus_id == removed_bus_id
         ) && !matches!(
             &lane.target,
             AutomationTarget::DeviceParam { device_id, .. } if device_ids.contains(device_id)
@@ -304,6 +327,7 @@ pub(super) fn prune_automation_for_group_interface(project: &mut Project, group_
         .iter()
         .flat_map(|track| track.devices.iter())
         .chain(project.buses.iter().flat_map(|bus| bus.devices.iter()))
+        .chain(project.master_devices.iter())
         .filter_map(|slot| match slot {
             DeviceSlot::NodeGroup {
                 id,

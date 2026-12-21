@@ -38,13 +38,14 @@ pub use self::project::{
     ProjectQueryArgs, ProjectSaveArgs, ProjectUpdateArgs,
 };
 pub use self::runtime::{
-    MediaImportArgs, MidiExportArgs, MidiImportArgs, PluginInspectArgs, PluginScanArgs,
-    PresetExportArgs, PresetImportArgs, RecordStartArgs, RenderWavArgs, TrackFreezeArgs,
-    TransportAuditionArgs, TransportMetronomeSetArgs, TransportPlayArgs, TransportSeekArgs,
-    TransportStateArgs, TransportStopArgs,
+    ExtensionListArgs, ExtensionRunArgs, MediaImportArgs, MidiExportArgs, MidiImportArgs,
+    PluginInspectArgs, PluginScanArgs, PresetExportArgs, PresetImportArgs, RecordStartArgs,
+    RenderStemsArgs, RenderWavArgs, TrackFreezeArgs, TransportAuditionArgs,
+    TransportMetronomeSetArgs, TransportPlayArgs, TransportSeekArgs, TransportStateArgs,
+    TransportStopArgs,
 };
 pub use self::track::{
-    BusCreateArgs, BusDeleteArgs, BusUpdateArgs, TrackCreateArgs, TrackDeleteArgs,
+    BusCreateArgs, BusDeleteArgs, BusSendSetArgs, BusUpdateArgs, TrackCreateArgs, TrackDeleteArgs,
     TrackSendSetArgs, TrackUnfreezeArgs, TrackUpdateArgs,
 };
 

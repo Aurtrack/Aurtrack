@@ -26,6 +26,7 @@ pub mod cmd_ids {
     pub const BUS_CREATE: &str = "bus.create";
     pub const BUS_DELETE: &str = "bus.delete";
     pub const BUS_UPDATE: &str = "bus.update";
+    pub const BUS_SEND_SET: &str = "bus.send_set";
 
     pub const DEVICE_ADD_GROUP: &str = "device.add_group";
     pub const DEVICE_ADD_CLAP: &str = "device.add_clap";
@@ -90,6 +91,7 @@ pub mod cmd_ids {
     pub const RECORD_STATE: &str = "record.state";
 
     pub const RENDER_WAV: &str = "render.wav";
+    pub const RENDER_STEMS: &str = "render.stems";
     pub const MEDIA_IMPORT: &str = "media.import";
     pub const MIDI_IMPORT: &str = "midi.import";
     pub const MIDI_EXPORT: &str = "midi.export";
@@ -98,6 +100,9 @@ pub mod cmd_ids {
 
     pub const PRESET_EXPORT: &str = "preset.export";
     pub const PRESET_IMPORT: &str = "preset.import";
+
+    pub const EXTENSION_LIST: &str = "extension.list";
+    pub const EXTENSION_RUN: &str = "extension.run";
 }
 
 /// 返回全量静态命令注册表切片。

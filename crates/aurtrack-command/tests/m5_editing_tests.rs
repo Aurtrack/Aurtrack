@@ -84,8 +84,8 @@ fn audio_props(clip: &Clip) -> (u64, Gain, u64, u64, FadeCurve, FadeCurve) {
 }
 
 #[test]
-fn m5_registry_bijection_total_81_and_strict_object_schemas() {
-    assert_eq!(registry().len(), 81);
+fn m5_registry_bijection_total_85_and_strict_object_schemas() {
+    assert_eq!(registry().len(), 85);
     let specs = [
         (
             c::CLIP_SPLIT,

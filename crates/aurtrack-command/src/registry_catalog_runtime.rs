@@ -2,10 +2,11 @@ use schemars::schema::RootSchema;
 use schemars::{JsonSchema, schema_for};
 
 use crate::args::{
-    EmptyArgs, MediaImportArgs, MidiExportArgs, MidiImportArgs, PluginInspectArgs, PluginScanArgs,
-    PresetExportArgs, PresetImportArgs, RecordStartArgs, RenderWavArgs, TrackFreezeArgs,
-    TransportAuditionArgs, TransportMetronomeSetArgs, TransportPlayArgs, TransportSeekArgs,
-    TransportStateArgs, TransportStopArgs,
+    EmptyArgs, ExtensionListArgs, ExtensionRunArgs, MediaImportArgs, MidiExportArgs,
+    MidiImportArgs, PluginInspectArgs, PluginScanArgs, PresetExportArgs, PresetImportArgs,
+    RecordStartArgs, RenderStemsArgs, RenderWavArgs, TrackFreezeArgs, TransportAuditionArgs,
+    TransportMetronomeSetArgs, TransportPlayArgs, TransportSeekArgs, TransportStateArgs,
+    TransportStopArgs,
 };
 use crate::protocol::{CommandRoute as Route, CommandSpec, UndoPolicy as Undo};
 use crate::registry::cmd_ids;
@@ -107,7 +108,15 @@ pub(crate) const RUNTIME_COMMANDS: &[CommandSpec] = &[
         Route::Runtime,
         Undo::None,
         RenderWavArgs,
-        "离线渲染工程为立体声 WAV 并可选附带客观音频分析（运行时路由）"
+        "离线渲染工程为立体声 WAV（支持位深、响度归一化与客观音频分析，运行时路由）"
+    ),
+    entry!(
+        cmd_ids::RENDER_STEMS,
+        "aurtrack_render_stems",
+        Route::Runtime,
+        Undo::None,
+        RenderStemsArgs,
+        "批量离线导出指定轨道、总线与主总线的分轨 WAV 文件（运行时路由）"
     ),
     entry!(
         cmd_ids::MEDIA_IMPORT,
@@ -172,5 +181,21 @@ pub(crate) const RUNTIME_COMMANDS: &[CommandSpec] = &[
         Undo::None,
         PresetImportArgs,
         "导入预设归档节点组到当前工程并可选立即挂载到轨道或总线（运行时路由）"
+    ),
+    entry!(
+        cmd_ids::EXTENSION_LIST,
+        "aurtrack_extension_list",
+        Route::Runtime,
+        Undo::None,
+        ExtensionListArgs,
+        "列出全部已发现的内置、用户与工程级扩展及其脱敏动作摘要（运行时路由）"
+    ),
+    entry!(
+        cmd_ids::EXTENSION_RUN,
+        "aurtrack_extension_run",
+        Route::Runtime,
+        Undo::None,
+        ExtensionRunArgs,
+        "按声明权限规划并原子事务执行指定扩展动作（运行时路由）"
     ),
 ];

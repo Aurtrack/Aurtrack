@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use aurtrack_core::{AssetId, AutomationLaneId, BusId, ClipId, GroupId, MarkerId, TrackId};
+use aurtrack_core::{AssetId, AutomationLaneId, BusId, ClipId, GroupId, MarkerId, NodeId, TrackId};
 use aurtrack_doc::{ClipContent, MASTER_BUS_ID, Project, Track};
 use aurtrack_graph::NodeGroup;
 use serde_json::{Value, json};
@@ -39,6 +39,8 @@ pub(crate) fn handle_project_query(project: &Project, raw: Value) -> Result<Valu
         ["tracks", track_id, "clips", clip_id] => query_clip(project, track_id, clip_id, &args),
         ["buses"] => query_buses(project, &args),
         ["buses", bus_id] => query_bus(project, bus_id, &args),
+        ["master_devices"] => query_master_devices(project, &args),
+        ["master_devices", device_id] => query_master_device(project, device_id, &args),
         ["groups"] => query_groups(project, &args),
         ["groups", group_id] => query_group(project, group_id, &args),
         ["assets"] => query_assets(project, &args),
@@ -49,8 +51,9 @@ pub(crate) fn handle_project_query(project: &Project, raw: Value) -> Result<Valu
         ["markers", marker_id] => query_marker(project, marker_id, &args),
         _ => Err(CommandError::InvalidArgs(format!(
             "不支持的查询路径 `{}`，可用路径：/tracks、/tracks/{{id}}、/tracks/{{id}}/clips、\
-             /tracks/{{id}}/clips/{{cid}}、/buses、/buses/{{id}}、/groups、/groups/{{gid}}、\
-             /assets、/assets/{{aid}}、/automation、/automation/{{id}}、/markers、/markers/{{id}}",
+             /tracks/{{id}}/clips/{{cid}}、/buses、/buses/{{id}}、/master_devices、\
+             /master_devices/{{id}}、/groups、/groups/{{gid}}、/assets、/assets/{{aid}}、\
+             /automation、/automation/{{id}}、/markers、/markers/{{id}}",
             args.path
         ))),
     }
@@ -71,7 +74,7 @@ fn parse_query_path(path: &str) -> Result<Vec<&str>, CommandError> {
         .collect();
     if segments.is_empty() {
         return Err(CommandError::InvalidArgs(
-            "查询路径不能为空，请指定如 /tracks、/buses、/groups、/assets、/automation 或 /markers"
+            "查询路径不能为空，请指定如 /tracks、/buses、/master_devices、/groups、/assets、/automation 或 /markers"
                 .to_owned(),
         ));
     }
@@ -234,6 +237,7 @@ fn query_buses(project: &Project, args: &ProjectQueryArgs) -> Result<Value, Comm
         "master": {
             "id": MASTER_BUS_ID,
             "mixer": project.master,
+            "device_count": project.master_devices.len(),
         },
         "total": total,
         "offset": args.offset,
@@ -255,6 +259,7 @@ fn query_bus(
                 "name": "主总线",
                 "is_master": true,
                 "mixer": project.master,
+                "devices": project.master_devices,
             }
         }));
     }
@@ -265,6 +270,44 @@ fn query_bus(
     Ok(json!({
         "path": args.path,
         "bus": to_json(bus)?,
+    }))
+}
+
+fn query_master_devices(project: &Project, args: &ProjectQueryArgs) -> Result<Value, CommandError> {
+    let total = project.master_devices.len();
+    let (start, end, limit) = page_bounds(total, args)?;
+    let mut items = Vec::with_capacity(end - start);
+    for device in &project.master_devices[start..end] {
+        items.push(to_json(device)?);
+    }
+
+    Ok(json!({
+        "path": args.path,
+        "total": total,
+        "offset": args.offset,
+        "limit": limit,
+        "items": items,
+    }))
+}
+
+fn query_master_device(
+    project: &Project,
+    raw_device_id: &str,
+    args: &ProjectQueryArgs,
+) -> Result<Value, CommandError> {
+    let device_id = NodeId::new(raw_device_id)?;
+    let Some(device) = project
+        .master_devices
+        .iter()
+        .find(|slot| slot.id() == &device_id)
+    else {
+        return Err(CommandError::NotFound(format!(
+            "主总线设备槽 `{device_id}` 不存在"
+        )));
+    };
+    Ok(json!({
+        "path": args.path,
+        "device": to_json(device)?,
     }))
 }
 

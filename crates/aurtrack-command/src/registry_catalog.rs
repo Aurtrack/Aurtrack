@@ -4,12 +4,12 @@ use schemars::schema::RootSchema;
 use schemars::{JsonSchema, schema_for};
 
 use crate::args::{
-    BusCreateArgs, BusDeleteArgs, BusUpdateArgs, ClipCreateArgs, ClipDeleteArgs, ClipSplitArgs,
-    ClipUpdateArgs, EmptyArgs, MarkerCreateArgs, MarkerDeleteArgs, MarkerUpdateArgs, NoteAddArgs,
-    NoteDeleteArgs, NoteQuantizeArgs, NoteUpdateArgs, ProjectCreateArgs, ProjectExportArchiveArgs,
-    ProjectImportArchiveArgs, ProjectOpenArgs, ProjectQueryArgs, ProjectSaveArgs,
-    ProjectUpdateArgs, SystemDescribeArgs, SystemNodeTypesArgs, TrackCreateArgs, TrackDeleteArgs,
-    TrackSendSetArgs, TrackUnfreezeArgs, TrackUpdateArgs, TransactionBatchArgs,
+    BusCreateArgs, BusDeleteArgs, BusSendSetArgs, BusUpdateArgs, ClipCreateArgs, ClipDeleteArgs,
+    ClipSplitArgs, ClipUpdateArgs, EmptyArgs, MarkerCreateArgs, MarkerDeleteArgs, MarkerUpdateArgs,
+    NoteAddArgs, NoteDeleteArgs, NoteQuantizeArgs, NoteUpdateArgs, ProjectCreateArgs,
+    ProjectExportArchiveArgs, ProjectImportArchiveArgs, ProjectOpenArgs, ProjectQueryArgs,
+    ProjectSaveArgs, ProjectUpdateArgs, SystemDescribeArgs, SystemNodeTypesArgs, TrackCreateArgs,
+    TrackDeleteArgs, TrackSendSetArgs, TrackUnfreezeArgs, TrackUpdateArgs, TransactionBatchArgs,
 };
 use crate::protocol::{CommandRoute as Route, CommandSpec, UndoPolicy as Undo};
 use crate::registry::cmd_ids;
@@ -81,7 +81,7 @@ const CORE_HEAD_COMMANDS: &[CommandSpec] = &[
         Route::Document,
         Undo::None,
         ProjectQueryArgs,
-        "按寻址路径与分页查询轨道、片段、总线、节点组、媒体素材、自动化通道或段落标记"
+        "按寻址路径与分页查询轨道、片段、总线、主总线设备、节点组、媒体素材、自动化通道或段落标记"
     ),
     entry!(
         cmd_ids::PROJECT_UPDATE,
@@ -177,7 +177,7 @@ const CORE_HEAD_COMMANDS: &[CommandSpec] = &[
         Route::Document,
         Undo::Snapshot,
         BusDeleteArgs,
-        "删除自定义混音总线（可选将引用轨道重定向回主总线）"
+        "删除自定义混音总线（可选将引用轨道与引用总线重定向回主总线）"
     ),
     entry!(
         cmd_ids::BUS_UPDATE,
@@ -185,7 +185,15 @@ const CORE_HEAD_COMMANDS: &[CommandSpec] = &[
         Route::Document,
         Undo::CoalesceByGesture,
         BusUpdateArgs,
-        "更新混音总线或主总线的名称与混音参数（支持手势合并撤销）"
+        "更新混音总线输出路由或主总线与自定义总线的混音参数（支持手势合并撤销）"
+    ),
+    entry!(
+        cmd_ids::BUS_SEND_SET,
+        "aurtrack_bus_send_set",
+        Route::Document,
+        Undo::CoalesceByGesture,
+        BusSendSetArgs,
+        "设置、更新或移除自定义混音总线指向另一总线的发送路由"
     ),
 ];
 

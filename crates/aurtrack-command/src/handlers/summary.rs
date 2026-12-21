@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 pub(crate) fn build_project_summary(project: &Project, project_dir: Option<&Path>) -> Value {
     let mut total_clips = 0usize;
     let mut total_notes = 0usize;
-    let mut total_devices = 0usize;
+    let mut total_devices = project.master_devices.len();
 
     let mut track_items = Vec::with_capacity(project.tracks.len());
     for track in &project.tracks {
@@ -41,6 +41,7 @@ pub(crate) fn build_project_summary(project: &Project, project_dir: Option<&Path
         "loop_start": project.loop_start,
         "loop_end": project.loop_end,
         "master": project.master,
+        "master_device_count": project.master_devices.len(),
         "automation_lane_count": project.automation.len(),
         "marker_count": project.markers.len(),
         "counts": {
@@ -91,10 +92,12 @@ pub(crate) fn summarize_bus(bus: &Bus) -> Value {
     json!({
         "id": bus.id,
         "name": bus.name,
+        "output_bus": bus.output_bus,
         "gain": bus.mixer.gain,
         "pan": bus.mixer.pan,
         "muted": bus.mixer.muted,
         "solo": bus.mixer.solo,
+        "send_count": bus.sends.len(),
         "device_count": bus.devices.len(),
     })
 }

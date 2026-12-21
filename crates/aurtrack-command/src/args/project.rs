@@ -24,7 +24,8 @@ pub struct ProjectCreateArgs {
 #[serde(deny_unknown_fields)]
 pub struct ProjectQueryArgs {
     /// 支持路径：`/tracks`、`/tracks/{id}`、`/tracks/{id}/clips`、`/tracks/{id}/clips/{cid}`、
-    /// `/buses`、`/buses/{id}`、`/groups`、`/groups/{gid}`、`/assets`、`/assets/{aid}`、
+    /// `/buses`、`/buses/{id}`、`/master_devices`、`/master_devices/{id}`、
+    /// `/groups`、`/groups/{gid}`、`/assets`、`/assets/{aid}`、
     /// `/automation`、`/automation/{id}`、`/markers`、`/markers/{id}`。
     pub path: String,
     /// 列表或 MIDI 音符分页起始偏移，默认 `0`。

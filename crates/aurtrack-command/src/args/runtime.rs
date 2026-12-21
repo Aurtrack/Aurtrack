@@ -1,6 +1,9 @@
-use aurtrack_core::{GroupId, MidiPitch, NodeId, SampleRate, Tick, TrackId, Velocity};
+use std::collections::BTreeMap;
+
+use aurtrack_core::{BusId, GroupId, MidiPitch, NodeId, SampleRate, Tick, TrackId, Velocity};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use super::default_true;
 
@@ -91,7 +94,57 @@ pub struct RenderWavArgs {
     /// 可选覆盖渲染采样率；缺省沿用工程采样率。
     #[serde(default)]
     pub sample_rate: Option<SampleRate>,
+    /// 可选输出位深（`"i16"` | `"i24"` | `"f32"`）；缺省为 `"i16"`。
+    #[serde(default)]
+    pub bit_depth: Option<String>,
+    /// 可选归一化模式（`"none"` | `"peak"` | `"lufs"`）；缺省为 `"none"`。
+    #[serde(default)]
+    pub normalize_mode: Option<String>,
+    /// 可选归一化目标电平（dBFS 或 LUFS）。
+    #[serde(default)]
+    pub normalize_target_db: Option<f64>,
     /// 是否计算并返回 RMS、峰值、波峰因数、削波计数与频带能量分析；默认 `true`。
+    #[serde(default = "default_true")]
+    pub analyze: bool,
+}
+
+/// `render.stems` 参数（运行时路由）：批量离线导出指定轨道、总线与主总线的分轨 WAV 文件。
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RenderStemsArgs {
+    /// 分轨 WAV 输出目录路径。
+    pub output_dir: String,
+    /// 待导出的轨道 ID 列表（空列表且未指定总线与主总线时由运行时按默认策略导出）。
+    #[serde(default)]
+    pub track_ids: Vec<TrackId>,
+    /// 待导出的自定义总线 ID 列表。
+    #[serde(default)]
+    pub bus_ids: Vec<BusId>,
+    /// 是否一并导出主总线混音分轨；默认 `false`。
+    #[serde(default)]
+    pub include_master: bool,
+    /// 是否推子前导出（跳过目标通道自身推子增益与声像）；默认 `false`。
+    #[serde(default)]
+    pub pre_fader: bool,
+    /// 可选渲染起始音乐刻；缺省为 `0`。
+    #[serde(default)]
+    pub start_tick: Option<Tick>,
+    /// 可选渲染结束音乐刻；缺省为工程总音乐刻数。
+    #[serde(default)]
+    pub end_tick: Option<Tick>,
+    /// 可选覆盖渲染采样率；缺省沿用工程采样率。
+    #[serde(default)]
+    pub sample_rate: Option<SampleRate>,
+    /// 可选输出位深（`"i16"` | `"i24"` | `"f32"`）；缺省为 `"i16"`。
+    #[serde(default)]
+    pub bit_depth: Option<String>,
+    /// 可选归一化模式（`"none"` | `"peak"` | `"lufs"`）；缺省为 `"none"`。
+    #[serde(default)]
+    pub normalize_mode: Option<String>,
+    /// 可选归一化目标电平（dBFS 或 LUFS）。
+    #[serde(default)]
+    pub normalize_target_db: Option<f64>,
+    /// 是否为每条分轨计算客观音频分析；默认 `true`。
     #[serde(default = "default_true")]
     pub analyze: bool,
 }
@@ -207,4 +260,31 @@ pub struct TrackFreezeArgs {
     #[serde(default)]
     #[schemars(range(min = 0.0, max = 30.0))]
     pub tail_seconds: Option<f64>,
+}
+
+/// `extension.list` 参数（运行时路由）：列举全部已发现的内置、用户与工程级扩展清单摘要。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ExtensionListArgs {}
+
+/// `extension.run` 参数（运行时路由）：按权限约束规划并执行指定扩展动作。
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ExtensionRunArgs {
+    /// 目标扩展稳定标识（如 `"builtin.mastering_chain"`）。
+    pub extension_id: String,
+    /// 目标扩展内声明的动作标识（如 `"apply_mastering_chain"`）。
+    pub action_id: String,
+    /// 可选动作参数键值表（由扩展清单参数规范校验并补齐默认值）。
+    #[serde(default)]
+    pub params: BTreeMap<String, Value>,
+    /// 可选编辑器当前选中的轨道 ID，供扩展上下文读取。
+    #[serde(default)]
+    pub selected_track_id: Option<TrackId>,
+    /// 可选编辑器当前选中的总线 ID，供扩展上下文读取。
+    #[serde(default)]
+    pub selected_bus_id: Option<BusId>,
+    /// 可选播放头音乐刻位置，供扩展上下文读取。
+    #[serde(default)]
+    pub playhead_tick: Option<Tick>,
 }

@@ -115,6 +115,7 @@ pub(crate) fn is_project_mutation(cmd: &str) -> bool {
             | cmd_ids::BUS_CREATE
             | cmd_ids::BUS_DELETE
             | cmd_ids::BUS_UPDATE
+            | cmd_ids::BUS_SEND_SET
             | cmd_ids::DEVICE_ADD_GROUP
             | cmd_ids::DEVICE_ADD_CLAP
             | cmd_ids::DEVICE_REMOVE
@@ -174,6 +175,7 @@ pub(crate) fn execute_project_mutation(
         cmd_ids::BUS_CREATE => track::handle_bus_create(project, args),
         cmd_ids::BUS_DELETE => track::handle_bus_delete(project, args),
         cmd_ids::BUS_UPDATE => track::handle_bus_update(project, args),
+        cmd_ids::BUS_SEND_SET => track::handle_bus_send_set(project, args),
         cmd_ids::DEVICE_ADD_GROUP => device::handle_device_add_group(project, args),
         cmd_ids::DEVICE_ADD_CLAP => device::handle_device_add_clap(project, args),
         cmd_ids::DEVICE_REMOVE => device::handle_device_remove(project, args),

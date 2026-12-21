@@ -89,18 +89,21 @@ pub struct BusCreateArgs {
 #[serde(deny_unknown_fields)]
 pub struct BusDeleteArgs {
     pub bus_id: BusId,
-    /// 若仍有轨道输出或发送指向该总线，为 `true` 时自动重定向到主总线并移除对应发送；默认 `false` 拒绝删除。
+    /// 若仍有轨道或其他总线输出/发送指向该总线，为 `true` 时自动重定向到主总线并移除对应发送；默认 `false` 拒绝删除。
     #[serde(default)]
     pub reassign_to_master: bool,
 }
 
-/// `bus.update` 参数：更新总线名称或混音通道参数（支持 `"bus-master"` 与 `gesture_id` 合并撤销）。
+/// `bus.update` 参数：更新总线名称、输出路由或混音通道参数（支持 `"bus-master"` 与 `gesture_id` 合并撤销）。
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct BusUpdateArgs {
     pub bus_id: BusId,
     #[serde(default)]
     pub name: Option<String>,
+    /// 目标输出总线（仅自定义总线可修改，主总线不可设置外部输出总线）。
+    #[serde(default)]
+    pub output_bus: Option<BusId>,
     #[serde(default)]
     pub gain: Option<Gain>,
     #[serde(default)]
@@ -109,4 +112,21 @@ pub struct BusUpdateArgs {
     pub muted: Option<bool>,
     #[serde(default)]
     pub solo: Option<bool>,
+}
+
+/// `bus.send_set` 参数：新增、更新或移除自定义混音总线指向另一总线的发送路由。
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BusSendSetArgs {
+    pub bus_id: BusId,
+    pub target_bus_id: BusId,
+    /// 发送线性增益（新增时缺省为 `1.0`；`remove = true` 时忽略）。
+    #[serde(default)]
+    pub gain: Option<Gain>,
+    /// 是否推子前发送（新增时缺省为 `false`）。
+    #[serde(default)]
+    pub pre_fader: Option<bool>,
+    /// 为 `true` 时移除该总线指向 `target_bus_id` 的发送路由。
+    #[serde(default)]
+    pub remove: bool,
 }

@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use aurtrack_core::GroupId;
-use aurtrack_doc::{DeviceSlot, Project};
+use aurtrack_doc::{DeviceSlot, MASTER_BUS_ID, Project};
 use aurtrack_graph::{NodeGroup, SocketType};
 use serde_json::{Value, json};
 
@@ -186,6 +186,9 @@ fn find_device_chain_by_target_mut<'a>(
     project: &'a mut Project,
     target_id: &str,
 ) -> Result<&'a mut Vec<DeviceSlot>, CommandError> {
+    if target_id == MASTER_BUS_ID {
+        return Ok(&mut project.master_devices);
+    }
     if let Some(track) = project
         .tracks
         .iter_mut()

@@ -16,7 +16,7 @@ pub struct DeviceAddGroupArgs {
     /// 目标轨道 ID（与 `bus_id` 必须二选一）。
     #[serde(default)]
     pub track_id: Option<TrackId>,
-    /// 目标总线 ID（与 `track_id` 必须二选一）。
+    /// 目标总线 ID（支持 `"bus-master"`；与 `track_id` 必须二选一）。
     #[serde(default)]
     pub bus_id: Option<BusId>,
     /// 引用的工程节点组 ID（例如 `"preset.synth.basic"`）。
@@ -47,7 +47,7 @@ pub struct DeviceAddClapArgs {
     /// 目标轨道 ID（与 `bus_id` 必须二选一）。
     #[serde(default)]
     pub track_id: Option<TrackId>,
-    /// 目标总线 ID（与 `track_id` 必须二选一）。
+    /// 目标总线 ID（支持 `"bus-master"`；与 `track_id` 必须二选一）。
     #[serde(default)]
     pub bus_id: Option<BusId>,
     pub plugin_id: String,
@@ -120,7 +120,7 @@ pub struct DeviceRebindGroupArgs {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DeviceReorderArgs {
-    /// 目标轨道 ID 或混音总线 ID。
+    /// 目标轨道 ID、自定义总线 ID 或主总线 `"bus-master"`。
     pub target_id: String,
     /// 待移动的设备槽 ID。
     pub node_id: NodeId,

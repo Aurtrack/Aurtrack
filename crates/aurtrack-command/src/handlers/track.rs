@@ -3,13 +3,14 @@ use aurtrack_doc::{Bus, BusSend, MASTER_BUS_ID, MixerChannel, Project, Track, ma
 use serde_json::{Value, json};
 
 use crate::args::{
-    BusCreateArgs, BusDeleteArgs, BusUpdateArgs, TrackCreateArgs, TrackDeleteArgs,
+    BusCreateArgs, BusDeleteArgs, BusSendSetArgs, BusUpdateArgs, TrackCreateArgs, TrackDeleteArgs,
     TrackSendSetArgs, TrackUnfreezeArgs, TrackUpdateArgs,
 };
 use crate::error::CommandError;
 
 use super::automation::{
-    prune_automation_for_bus, prune_automation_for_track, prune_automation_for_track_send,
+    prune_automation_for_bus, prune_automation_for_bus_send, prune_automation_for_track,
+    prune_automation_for_track_send,
 };
 use super::{apply_mixer_patch, ensure_non_empty_name, parse_args};
 
@@ -219,13 +220,14 @@ pub(crate) fn handle_bus_create(project: &mut Project, raw: Value) -> Result<Val
     let response = json!({
         "bus_id": id,
         "name": bus.name,
+        "output_bus": bus.output_bus,
         "mixer": bus.mixer,
     });
     project.buses.push(bus);
     Ok(response)
 }
 
-/// 处理 `bus.delete`：删除自定义混音总线，可选将引用轨道重置到主总线。
+/// 处理 `bus.delete`：删除自定义混音总线，可选将引用轨道及其他引用总线重置到主总线。
 pub(crate) fn handle_bus_delete(project: &mut Project, raw: Value) -> Result<Value, CommandError> {
     let args: BusDeleteArgs = parse_args(raw)?;
     if args.bus_id == master_bus_id() {
@@ -250,6 +252,12 @@ pub(crate) fn handle_bus_delete(project: &mut Project, raw: Value) -> Result<Val
             }
             track.sends.retain(|send| send.target != args.bus_id);
         }
+        for bus in &mut project.buses {
+            if bus.output_bus == args.bus_id {
+                bus.output_bus = master.clone();
+            }
+            bus.sends.retain(|send| send.target != args.bus_id);
+        }
     }
 
     Ok(json!({
@@ -259,7 +267,7 @@ pub(crate) fn handle_bus_delete(project: &mut Project, raw: Value) -> Result<Val
     }))
 }
 
-/// 处理 `bus.update`：更新自定义总线或主总线（`"bus-master"`）参数。
+/// 处理 `bus.update`：更新自定义总线或主总线（`"bus-master"`）参数及输出路由。
 pub(crate) fn handle_bus_update(project: &mut Project, raw: Value) -> Result<Value, CommandError> {
     let args: BusUpdateArgs = parse_args(raw)?;
     if args.bus_id == master_bus_id() {
@@ -267,6 +275,11 @@ pub(crate) fn handle_bus_update(project: &mut Project, raw: Value) -> Result<Val
             return Err(CommandError::ValidationFailed(format!(
                 "主总线 `{MASTER_BUS_ID}` 名称固定，不可修改"
             )));
+        }
+        if args.output_bus.is_some() {
+            return Err(CommandError::InvalidArgs(
+                "主总线不能设置外部输出总线".to_owned(),
+            ));
         }
         apply_direct_mixer_fields(
             &mut project.master,
@@ -292,12 +305,93 @@ pub(crate) fn handle_bus_update(project: &mut Project, raw: Value) -> Result<Val
         ensure_non_empty_name(&name, "总线名称")?;
         bus.name = name;
     }
+    if let Some(output_bus) = args.output_bus {
+        bus.output_bus = BusId::new(output_bus.as_str())?;
+    }
     apply_direct_mixer_fields(&mut bus.mixer, args.gain, args.pan, args.muted, args.solo);
 
     Ok(json!({
         "bus_id": bus.id,
         "name": bus.name,
+        "output_bus": bus.output_bus,
         "mixer": bus.mixer,
+    }))
+}
+
+/// 处理 `bus.send_set`：新增、更新或移除自定义混音总线指向另一总线的发送路由。
+pub(crate) fn handle_bus_send_set(
+    project: &mut Project,
+    raw: Value,
+) -> Result<Value, CommandError> {
+    let args: BusSendSetArgs = parse_args(raw)?;
+    let bus_id = BusId::new(args.bus_id.as_str())?;
+    let target_bus_id = BusId::new(args.target_bus_id.as_str())?;
+    if bus_id.as_str() == MASTER_BUS_ID {
+        return Err(CommandError::InvalidArgs(
+            "主总线不能配置对外发送路由".to_owned(),
+        ));
+    }
+    if bus_id == target_bus_id {
+        return Err(CommandError::ValidationFailed(format!(
+            "总线 `{bus_id}` 不能配置指向自身的发送路由"
+        )));
+    }
+    if project.find_bus(&bus_id).is_none() {
+        return Err(CommandError::NotFound(format!("总线 `{bus_id}` 不存在")));
+    }
+    if target_bus_id.as_str() != MASTER_BUS_ID && project.find_bus(&target_bus_id).is_none() {
+        return Err(CommandError::NotFound(format!(
+            "目标总线 `{target_bus_id}` 不存在"
+        )));
+    }
+
+    let Some(bus) = project.find_bus_mut(&bus_id) else {
+        return Err(CommandError::NotFound(format!("总线 `{bus_id}` 不存在")));
+    };
+
+    if args.remove {
+        let Some(pos) = bus
+            .sends
+            .iter()
+            .position(|send| send.target == target_bus_id)
+        else {
+            return Err(CommandError::NotFound(format!(
+                "总线 `{bus_id}` 未配置指向总线 `{target_bus_id}` 的发送路由"
+            )));
+        };
+        bus.sends.remove(pos);
+        prune_automation_for_bus_send(&mut project.automation, &bus_id, &target_bus_id);
+        return Ok(json!({
+            "bus_id": bus_id,
+            "target_bus_id": target_bus_id,
+            "removed": true,
+        }));
+    }
+
+    let send = if let Some(existing) = bus
+        .sends
+        .iter_mut()
+        .find(|send| send.target == target_bus_id)
+    {
+        if let Some(gain) = args.gain {
+            existing.gain = gain;
+        }
+        if let Some(pre_fader) = args.pre_fader {
+            existing.pre_fader = pre_fader;
+        }
+        existing.clone()
+    } else {
+        let created = BusSend::new(target_bus_id.clone(), args.gain.unwrap_or(Gain::UNITY))
+            .with_pre_fader(args.pre_fader.unwrap_or(false));
+        bus.sends.push(created.clone());
+        created
+    };
+
+    Ok(json!({
+        "bus_id": bus_id,
+        "target_bus_id": target_bus_id,
+        "send": send,
+        "removed": false,
     }))
 }
 
