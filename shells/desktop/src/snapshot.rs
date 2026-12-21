@@ -1,17 +1,14 @@
 //! 纯函数快照映射层：将核心文档、历史栈、波形瓦片与设备元数据转换为前端 Specta DTO。
 
+use std::collections::BTreeSet;
+
 use aurtrack_command::HistoryStatus;
-use aurtrack_core::{NodeId, ParameterDescriptor, ParameterUnit};
+use aurtrack_core::{NodeId, ParameterDescriptor, ParameterUnit, TempoCurve};
 use aurtrack_doc::{
     Bus, BusSend, Clip, ClipContent, DeviceSlot, MASTER_BUS_ID, MediaAsset, MixerChannel, Note,
     Project, Track, TrackKind,
 };
-use aurtrack_graph::{
-    NodeGroup, PRESET_DRUM_KICK, PRESET_FX_CHORUS, PRESET_FX_COMPRESSOR, PRESET_FX_DELAY,
-    PRESET_FX_EQ3, PRESET_FX_GAIN, PRESET_FX_LOWPASS, PRESET_FX_REVERB, PRESET_FX_SATURATOR,
-    PRESET_PIANO_TRANSPARENT, PRESET_SAMPLER_BASIC, PRESET_SYNTH_BASIC, PRESET_SYNTH_FM,
-    PRESET_SYNTH_LEAD, PRESET_SYNTH_PAD, SocketType, builtin_groups,
-};
+use aurtrack_graph::{NodeGroup, SocketType};
 use aurtrack_host::PluginKind;
 use aurtrack_io::OutputDeviceInfo;
 use aurtrack_runtime::WaveformTile;
@@ -19,10 +16,13 @@ use aurtrack_runtime::WaveformTile;
 use crate::dto::{
     AssetDto, AudioDeviceDto, BusDto, BusSendDto, ClipDto, DeviceParamDto, DeviceParamOverrideDto,
     DeviceSlotDto, GroupSummaryDto, HistoryStatusDto, MarkerDto, MixerDto, NoteDto,
-    PresetSummaryDto, ProjectSnapshotDto, TrackDto, WaveformTileDto,
+    ProjectSnapshotDto, TempoEventDto, TimeSignatureEventDto, TrackDto, WaveformTileDto,
 };
-
 use crate::snapshot_automation::automation_lanes_to_dto;
+pub use crate::snapshot_presets::built_in_preset_summaries;
+use crate::snapshot_presets::{
+    describe_group, group_uses_sidechain, is_builtin_preset_id, sidechain_source_to_dto,
+};
 
 /// 将纯数据工程文档映射为桌面端只读快照 DTO（不查询运行时 CLAP GUI 状态，统一置为 `false`）。
 pub fn project_to_dto(project: &Project, project_id: &str) -> ProjectSnapshotDto {
@@ -63,6 +63,26 @@ pub fn project_to_dto_with_gui_state(
             color: marker.color.clone(),
         })
         .collect();
+    let tempo_events = project
+        .tempo_events
+        .iter()
+        .map(|ev| TempoEventDto {
+            id: ev.id.as_str().to_owned(),
+            tick: ev.tick.as_i64() as f64,
+            bpm: ev.bpm.as_f64(),
+            curve: tempo_curve_to_str(ev.curve).to_owned(),
+        })
+        .collect();
+    let time_sig_events = project
+        .time_sig_events
+        .iter()
+        .map(|ev| TimeSignatureEventDto {
+            id: ev.id.as_str().to_owned(),
+            tick: ev.tick.as_i64() as f64,
+            numerator: ev.signature.numerator,
+            denominator: ev.signature.denominator,
+        })
+        .collect();
 
     ProjectSnapshotDto {
         id: project_id.to_owned(),
@@ -83,6 +103,8 @@ pub fn project_to_dto_with_gui_state(
         groups,
         automation: automation_lanes_to_dto(project),
         markers,
+        tempo_events,
+        time_sig_events,
     }
 }
 
@@ -96,46 +118,6 @@ pub fn history_to_dto(status: &HistoryStatus) -> HistoryStatusDto {
         last_undo_label: status.last_undo_label.clone(),
         last_redo_label: status.last_redo_label.clone(),
     }
-}
-
-/// 返回全部内置透明乐器与效果器预设目录（乐器在前、效果器在后）。
-pub fn built_in_preset_summaries() -> Vec<PresetSummaryDto> {
-    let groups = builtin_groups();
-    let ordered_ids = [
-        PRESET_PIANO_TRANSPARENT,
-        PRESET_SYNTH_BASIC,
-        PRESET_SYNTH_FM,
-        PRESET_SYNTH_LEAD,
-        PRESET_SYNTH_PAD,
-        PRESET_DRUM_KICK,
-        PRESET_SAMPLER_BASIC,
-        PRESET_FX_EQ3,
-        PRESET_FX_COMPRESSOR,
-        PRESET_FX_SATURATOR,
-        PRESET_FX_LOWPASS,
-        PRESET_FX_DELAY,
-        PRESET_FX_REVERB,
-        PRESET_FX_CHORUS,
-        PRESET_FX_GAIN,
-    ];
-
-    let mut presets = Vec::with_capacity(groups.len());
-    for preset_id in ordered_ids {
-        if let Some(group) = groups.values().find(|item| item.id.as_str() == preset_id) {
-            presets.push(PresetSummaryDto {
-                group_id: group.id.as_str().to_owned(),
-                name: group.name.clone(),
-                description: describe_group(group),
-                category: if group.is_instrument {
-                    "instrument".to_owned()
-                } else {
-                    "effect".to_owned()
-                },
-                node_count: group.graph.nodes.len() as u32,
-            });
-        }
-    }
-    presets
 }
 
 /// 结合工程中设备槽当前覆盖值，将统一参数元数据转换为前端旋钮列表 DTO。
@@ -301,6 +283,7 @@ fn device_slot_to_dto(
             params,
             polyphony,
             bypassed,
+            sidechain_source,
             ..
         } => {
             let group = project.groups.get(group_id);
@@ -322,6 +305,8 @@ fn device_slot_to_dto(
                     })
                     .collect()
             });
+            let mut visited = BTreeSet::new();
+            let has_sidechain_input = group_uses_sidechain(project, group_id, &mut visited);
 
             DeviceSlotDto {
                 id: id.as_str().to_owned(),
@@ -335,6 +320,8 @@ fn device_slot_to_dto(
                 has_gui: false,
                 gui_open: false,
                 params: overrides,
+                sidechain_source: sidechain_source.as_ref().map(sidechain_source_to_dto),
+                has_sidechain_input,
             }
         },
         DeviceSlot::ClapPlugin {
@@ -344,6 +331,7 @@ fn device_slot_to_dto(
             name,
             params,
             bypassed,
+            sidechain_source,
             ..
         } => {
             let (has_gui, gui_open) = gui_state(id);
@@ -365,6 +353,8 @@ fn device_slot_to_dto(
                         value,
                     })
                     .collect(),
+                sidechain_source: sidechain_source.as_ref().map(sidechain_source_to_dto),
+                has_sidechain_input: false,
             }
         },
         _ => DeviceSlotDto {
@@ -379,6 +369,8 @@ fn device_slot_to_dto(
             has_gui: false,
             gui_open: false,
             params: Vec::new(),
+            sidechain_source: None,
+            has_sidechain_input: false,
         },
     }
 }
@@ -398,6 +390,10 @@ fn clip_to_dto(clip: &Clip) -> ClipDto {
         fade_out_frames: None,
         fade_in_curve: None,
         fade_out_curve: None,
+        reversed: false,
+        playback_rate: 1.0,
+        pitch_semitones: 0.0,
+        preserve_pitch: false,
     };
     match &clip.content {
         ClipContent::Midi { notes } => dto.notes = notes.iter().map(note_to_dto).collect(),
@@ -409,6 +405,10 @@ fn clip_to_dto(clip: &Clip) -> ClipDto {
             fade_out_frames,
             fade_in_curve,
             fade_out_curve,
+            reversed,
+            playback_rate,
+            pitch_semitones,
+            preserve_pitch,
         } => {
             "audio".clone_into(&mut dto.kind);
             dto.asset_id = Some(asset_id.as_str().to_owned());
@@ -418,6 +418,10 @@ fn clip_to_dto(clip: &Clip) -> ClipDto {
             dto.fade_out_frames = Some(*fade_out_frames as f64);
             dto.fade_in_curve = Some(fade_in_curve.as_str().to_owned());
             dto.fade_out_curve = Some(fade_out_curve.as_str().to_owned());
+            dto.reversed = *reversed;
+            dto.playback_rate = *playback_rate;
+            dto.pitch_semitones = *pitch_semitones;
+            dto.preserve_pitch = *preserve_pitch;
         },
         _ => {},
     }
@@ -457,65 +461,10 @@ fn group_summary_to_dto(group: &NodeGroup) -> GroupSummaryDto {
     }
 }
 
-fn is_builtin_preset_id(id: &str) -> bool {
-    matches!(
-        id,
-        PRESET_PIANO_TRANSPARENT
-            | PRESET_SYNTH_BASIC
-            | PRESET_SYNTH_FM
-            | PRESET_SYNTH_LEAD
-            | PRESET_SYNTH_PAD
-            | PRESET_DRUM_KICK
-            | PRESET_SAMPLER_BASIC
-            | PRESET_FX_EQ3
-            | PRESET_FX_COMPRESSOR
-            | PRESET_FX_SATURATOR
-            | PRESET_FX_LOWPASS
-            | PRESET_FX_DELAY
-            | PRESET_FX_REVERB
-            | PRESET_FX_CHORUS
-            | PRESET_FX_GAIN
-    )
-}
-
-fn describe_group(group: &NodeGroup) -> String {
-    match group.id.as_str() {
-        PRESET_PIANO_TRANSPARENT => "8 阶非谐性泛音重复区钢琴，公开节点原语直出立体声".to_owned(),
-        PRESET_SYNTH_BASIC => "锯齿波与失谐副正弦减法合成器，内置低通滤波与 ADSR 包络".to_owned(),
-        PRESET_SYNTH_FM => "透明双算子 FM 合成器，包络与力度联动调制指数并驱动载波正弦".to_owned(),
-        PRESET_SYNTH_LEAD => {
-            "LFO 脉宽调制方波叠加低八度三角波减法主音，配谐振低通与双曲正切染色".to_owned()
-        },
-        PRESET_SYNTH_PAD => {
-            "4 阶重复区失谐锯齿/三角波宽声场铺底，配立体声低通与 M/S 宽度控制".to_owned()
-        },
-        PRESET_DRUM_KICK => {
-            "指数音高扫描正弦主体叠加带通噪声敲击瞬态与软削波驱动的透明合成底鼓".to_owned()
-        },
-        PRESET_SAMPLER_BASIC => "立体声音频采样回放乐器，支持根频映射与包络调制".to_owned(),
-        PRESET_FX_EQ3 => "双声道独立三段 RBJ 参数均衡器（低架、中频峰值、高架）".to_owned(),
-        PRESET_FX_COMPRESSOR => "立体声联动软拐点前馈压缩器，支持干湿平行混合与补偿增益".to_owned(),
-        PRESET_FX_SATURATOR => {
-            "前级增益驱动双声道双曲正切软削波，配高频音色低通滤波与干湿比".to_owned()
-        },
-        PRESET_FX_LOWPASS => "双声道独立二阶低通滤波器，可调截止频率与共振 Q 值".to_owned(),
-        PRESET_FX_DELAY => "立体声反馈延迟效果器，支持延迟时间、反馈量与干湿比".to_owned(),
-        PRESET_FX_REVERB => "6 阶重复区错峰反馈梳状延迟混响，内置高频低通阻尼与干湿比".to_owned(),
-        PRESET_FX_CHORUS => {
-            "反相双正弦 LFO 调制双路短延迟合唱效果器，支持速率深度与干湿比".to_owned()
-        },
-        PRESET_FX_GAIN => "透明立体声线性增益级，零染色调整轨道与总线电平".to_owned(),
-        _ => {
-            let role = if group.is_instrument {
-                "乐器"
-            } else {
-                "效果器"
-            };
-            format!(
-                "自定义透明{role}节点组（{} 个节点）",
-                group.graph.nodes.len()
-            )
-        },
+fn tempo_curve_to_str(curve: TempoCurve) -> &'static str {
+    match curve {
+        TempoCurve::Linear => "linear",
+        TempoCurve::Step | _ => "step",
     }
 }
 

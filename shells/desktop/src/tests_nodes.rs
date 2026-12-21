@@ -7,9 +7,9 @@ use aurtrack_doc::{Bus, DeviceSlot, Project, Track, TrackKind};
 use aurtrack_graph::{
     Connection, GroupSocket, Node, NodeGraph, NodeGroup, NodeGroupInterface, PRESET_DRUM_KICK,
     PRESET_FX_CHORUS, PRESET_FX_COMPRESSOR, PRESET_FX_DELAY, PRESET_FX_EQ3, PRESET_FX_GAIN,
-    PRESET_FX_LOWPASS, PRESET_FX_REVERB, PRESET_FX_SATURATOR, PRESET_PIANO_TRANSPARENT,
-    PRESET_SAMPLER_BASIC, PRESET_SYNTH_BASIC, PRESET_SYNTH_FM, PRESET_SYNTH_LEAD, PRESET_SYNTH_PAD,
-    PortRef, SocketType, all_node_types, node_types,
+    PRESET_FX_LOWPASS, PRESET_FX_REVERB, PRESET_FX_SATURATOR, PRESET_FX_SIDECHAIN_COMPRESSOR,
+    PRESET_PIANO_TRANSPARENT, PRESET_SAMPLER_BASIC, PRESET_SYNTH_BASIC, PRESET_SYNTH_FM,
+    PRESET_SYNTH_LEAD, PRESET_SYNTH_PAD, PortRef, SocketType, all_node_types, node_types,
 };
 use serde_json::json;
 
@@ -93,10 +93,16 @@ fn node_catalog_exposes_all_primitives_with_valid_snake_case_metadata() {
             .any(|port| port.id == "audio" && port.multi_input),
         "stereo.mix 的 audio 输入端口应标注 multi_input=true"
     );
+    assert!(
+        catalog
+            .iter()
+            .any(|item| item.id == node_types::IO_SIDECHAIN_IN),
+        "节点目录缺少 io.sidechain_in 原语"
+    );
 }
 
 #[test]
-fn built_in_preset_summaries_returns_all_fifteen_presets_in_order() {
+fn built_in_preset_summaries_returns_all_sixteen_presets_in_order() {
     let presets = built_in_preset_summaries();
     let expected_ids = [
         PRESET_PIANO_TRANSPARENT,
@@ -108,6 +114,7 @@ fn built_in_preset_summaries_returns_all_fifteen_presets_in_order() {
         PRESET_SAMPLER_BASIC,
         PRESET_FX_EQ3,
         PRESET_FX_COMPRESSOR,
+        PRESET_FX_SIDECHAIN_COMPRESSOR,
         PRESET_FX_SATURATOR,
         PRESET_FX_LOWPASS,
         PRESET_FX_DELAY,

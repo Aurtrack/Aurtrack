@@ -1,7 +1,10 @@
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use aurtrack_core::{Frame, MidiPitch, NodeId, SampleRate, Tempo, TrackId, Velocity};
+use aurtrack_core::{
+    Frame, MidiPitch, NodeId, SampleRate, Tempo, TempoCurve, TempoMap, TempoPoint, Tick,
+    TimeSigPoint, TimeSignature, TrackId, Velocity,
+};
 use aurtrack_graph::PRESET_PIANO_TRANSPARENT;
 use aurtrack_io::{InputDeviceInfo, MidiInputPortInfo};
 use aurtrack_runtime::{LiveMeterSnapshot, RecordingPhase, RecordingStatus, SPECTRUM_BAND_COUNT};
@@ -54,7 +57,7 @@ fn headless_startup_seeds_playable_piano_starter_project() {
 
     assert_eq!(bootstrap.project.name, "未命名工程");
     assert_eq!(bootstrap.project.tracks.len(), 1);
-    assert_eq!(bootstrap.built_in_presets.len(), 15);
+    assert_eq!(bootstrap.built_in_presets.len(), 16);
     assert!(!bootstrap.audio_output_active);
     assert!(bootstrap.ipc_session_file.is_none());
 
@@ -198,6 +201,7 @@ fn telemetry_gate_suppresses_idle_noise_and_emits_decay_tail() {
     use RecordingPhase as P;
     let eps = PEAK_SILENCE_EPSILON;
     let idle = (P::Idle, 0, (0.0, 0.0));
+    let default_map = TempoMap::default();
     let mk = |playing,
               master,
               tracks: &[(f32, f32)],
@@ -215,8 +219,7 @@ fn telemetry_gate_suppresses_idle_noise_and_emits_decay_tail() {
             master,
             tracks,
             buses,
-            Tempo::DEFAULT,
-            SampleRate::DEFAULT,
+            &default_map,
             rec,
             &meter,
         )
@@ -225,6 +228,11 @@ fn telemetry_gate_suppresses_idle_noise_and_emits_decay_tail() {
     // 1. 播放中始终放行。
     let playing = mk(true, (0.0, 0.0), &[(0.0, 0.0)], &[(0.0, 0.0)], idle);
     assert_eq!(playing.transport_tick, 960.0);
+    assert_eq!(playing.current_bpm, 120.0);
+    assert_eq!(
+        (playing.current_time_sig_num, playing.current_time_sig_den),
+        (4, 4)
+    );
     assert_eq!(playing.recording_phase, "idle");
     assert_eq!(playing.spectrum_bands.len(), SPECTRUM_BAND_COUNT);
     assert_eq!(playing.lufs_momentary, -120.0);
@@ -265,6 +273,51 @@ fn telemetry_gate_suppresses_idle_noise_and_emits_decay_tail() {
     assert_eq!(silent.input_peak_right, 0.0);
     assert!(should_emit_telemetry(&silent, Some(&hot)));
     assert!(!should_emit_telemetry(&silent, Some(&silent)));
+
+    // 5. 变速斜坡与 3/4 拍号下遥测实时跟随 TempoMap 上报瞬时 BPM 与拍号。
+    let ramp = TempoMap::compile(
+        Tempo::new(100.0).unwrap_or(Tempo::DEFAULT),
+        TimeSignature::default(),
+        &[
+            TempoPoint::new(
+                Tick::ZERO,
+                Tempo::new(100.0).unwrap_or(Tempo::DEFAULT),
+                TempoCurve::Linear,
+            ),
+            TempoPoint::new(
+                Tick(3_840),
+                Tempo::new(200.0).unwrap_or(Tempo::DEFAULT),
+                TempoCurve::Step,
+            ),
+        ],
+        &[TimeSigPoint::new(
+            Tick(3_840),
+            TimeSignature::new(3, 4).unwrap_or_default(),
+        )],
+        SampleRate::DEFAULT,
+    );
+    let rec = RecordingTelemetry {
+        phase: P::Idle,
+        count_in_remaining_beats: 0,
+        input_peak: (0.0, 0.0),
+    };
+    let meter = LiveMeterSnapshot::silent();
+    let bar2 = build_telemetry_event(
+        ramp.tick_to_frame(Tick(3_840)),
+        true,
+        (0.0, 0.0),
+        &[],
+        &[],
+        &ramp,
+        rec,
+        &meter,
+    );
+    assert_eq!(bar2.transport_tick, 3840.0);
+    assert!((bar2.current_bpm - 200.0).abs() < 1e-3);
+    assert_eq!(
+        (bar2.current_time_sig_num, bar2.current_time_sig_den),
+        (3, 4)
+    );
 }
 
 #[test]
@@ -302,6 +355,103 @@ fn recording_status_to_dto_maps_all_fields_without_bigint() {
     assert_eq!((port.name.as_str(), port.index), ("Keystep 37", 1));
 }
 
+const EXPECTED_BINDING_COMMANDS: &[&str] = &[
+    "getBootstrap",
+    "executeCommand",
+    "previewTrackMixer",
+    "previewBusMixer",
+    "previewMasterMixer",
+    "previewDeviceParam",
+    "auditionNote",
+    "getDeviceParameters",
+    "getWaveformTile",
+    "getNodeCatalog",
+    "getGroupGraph",
+    "loadUiLayout",
+    "saveUiLayout",
+    "listUserPresets",
+    "getPresetDirectory",
+    "listAudioDevices",
+    "selectAudioDevice",
+    "listAudioInputDevices",
+    "selectAudioInputDevice",
+    "listMidiInputs",
+    "selectMidiInput",
+    "setArmedTrack",
+    "getRecordingStatus",
+    "scanPlugins",
+    "openPluginGui",
+    "closePluginGui",
+    "pickProjectFolder",
+    "pickAudioFile",
+    "pickMidiFile",
+    "pickSaveWavPath",
+    "pickArchivePath",
+    "pickPresetPath",
+    "pickPluginFolder",
+    "pickExportDirectory",
+];
+
+const EXPECTED_BINDING_DTOS: &[&str] = &[
+    "DesktopBootstrapDto",
+    "ProjectSnapshotDto",
+    "AutomationTargetDto",
+    "AutomationPointDto",
+    "AutomationLaneDto",
+    "TrackDto",
+    "ClipDto",
+    "NoteDto",
+    "DeviceSlotDto",
+    "SidechainSourceDto",
+    "TempoEventDto",
+    "TimeSignatureEventDto",
+    "DeviceParamDto",
+    "WaveformTileDto",
+    "AudioDeviceDto",
+    "InputDeviceDto",
+    "MidiInputPortDto",
+    "RecordingStatusDto",
+    "PluginSummaryDto",
+    "PluginScanResultDto",
+    "PortSpecDto",
+    "NodeTypeInfoDto",
+    "GroupSocketDto",
+    "RepeatCarrySlotDto",
+    "RepeatZoneSpecDto",
+    "NodeParamEntryDto",
+    "GraphNodeDto",
+    "GraphConnectionDto",
+    "NodeGroupDetailDto",
+    "UserPresetDto",
+];
+
+const EXPECTED_BINDING_FIELDS: &[&str] = &[
+    "master_peak: [number, number]",
+    "bus_peaks: ([number, number])[]",
+    "master_devices: DeviceSlotDto[]",
+    "export type Result<T, E>",
+    "typedError<DesktopBootstrapDto, string>",
+    "has_gui: boolean",
+    "gui_open: boolean",
+    "fade_in_frames: number | null",
+    "fade_out_frames: number | null",
+    "fade_in_curve: string | null",
+    "fade_out_curve: string | null",
+    "frozen: boolean",
+    "freeze_frames: number | null",
+    "reversed: boolean",
+    "playback_rate: number",
+    "pitch_semitones: number",
+    "preserve_pitch: boolean",
+    "sidechain_source: SidechainSourceDto | null",
+    "has_sidechain_input: boolean",
+    "tempo_events: TempoEventDto[]",
+    "time_sig_events: TimeSignatureEventDto[]",
+    "current_bpm: number",
+    "current_time_sig_num: number",
+    "current_time_sig_den: number",
+];
+
 #[test]
 fn specta_bindings_export_is_valid_typescript() {
     let out_path = unique_temp_path("bindings", "ts");
@@ -315,46 +465,7 @@ fn specta_bindings_export_is_valid_typescript() {
     };
     let _ = std::fs::remove_file(&out_path);
 
-    assert_contains_all(
-        &content,
-        &[
-            "getBootstrap",
-            "executeCommand",
-            "previewTrackMixer",
-            "previewBusMixer",
-            "previewMasterMixer",
-            "previewDeviceParam",
-            "auditionNote",
-            "getDeviceParameters",
-            "getWaveformTile",
-            "getNodeCatalog",
-            "getGroupGraph",
-            "loadUiLayout",
-            "saveUiLayout",
-            "listUserPresets",
-            "getPresetDirectory",
-            "listAudioDevices",
-            "selectAudioDevice",
-            "listAudioInputDevices",
-            "selectAudioInputDevice",
-            "listMidiInputs",
-            "selectMidiInput",
-            "setArmedTrack",
-            "getRecordingStatus",
-            "scanPlugins",
-            "openPluginGui",
-            "closePluginGui",
-            "pickProjectFolder",
-            "pickAudioFile",
-            "pickMidiFile",
-            "pickSaveWavPath",
-            "pickArchivePath",
-            "pickPresetPath",
-            "pickPluginFolder",
-            "pickExportDirectory",
-        ],
-        "命令",
-    );
+    assert_contains_all(&content, EXPECTED_BINDING_COMMANDS, "命令");
     assert_contains_all(
         &content,
         &[
@@ -364,39 +475,7 @@ fn specta_bindings_export_is_valid_typescript() {
         ],
         "事件",
     );
-    assert_contains_all(
-        &content,
-        &[
-            "DesktopBootstrapDto",
-            "ProjectSnapshotDto",
-            "AutomationTargetDto",
-            "AutomationPointDto",
-            "AutomationLaneDto",
-            "TrackDto",
-            "ClipDto",
-            "NoteDto",
-            "DeviceSlotDto",
-            "DeviceParamDto",
-            "WaveformTileDto",
-            "AudioDeviceDto",
-            "InputDeviceDto",
-            "MidiInputPortDto",
-            "RecordingStatusDto",
-            "PluginSummaryDto",
-            "PluginScanResultDto",
-            "PortSpecDto",
-            "NodeTypeInfoDto",
-            "GroupSocketDto",
-            "RepeatCarrySlotDto",
-            "RepeatZoneSpecDto",
-            "NodeParamEntryDto",
-            "GraphNodeDto",
-            "GraphConnectionDto",
-            "NodeGroupDetailDto",
-            "UserPresetDto",
-        ],
-        "DTO 类型",
-    );
+    assert_contains_all(&content, EXPECTED_BINDING_DTOS, "DTO 类型");
 
     // 所有 DTO 均避开了 i64/u64/usize 并禁用 serde 双相位拆分，确保前端类型干净无冗余。
     assert!(
@@ -407,25 +486,7 @@ fn specta_bindings_export_is_valid_typescript() {
         !content.contains("_Serialize"),
         "生成的 TypeScript 绑定不应拆分为 _Serialize/_Deserialize 双相位类型"
     );
-    assert_contains_all(
-        &content,
-        &[
-            "master_peak: [number, number]",
-            "bus_peaks: ([number, number])[]",
-            "master_devices: DeviceSlotDto[]",
-            "export type Result<T, E>",
-            "typedError<DesktopBootstrapDto, string>",
-            "has_gui: boolean",
-            "gui_open: boolean",
-            "fade_in_frames: number | null",
-            "fade_out_frames: number | null",
-            "fade_in_curve: string | null",
-            "fade_out_curve: string | null",
-            "frozen: boolean",
-            "freeze_frames: number | null",
-        ],
-        "契约字段",
-    );
+    assert_contains_all(&content, EXPECTED_BINDING_FIELDS, "契约字段");
 }
 
 #[test]

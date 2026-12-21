@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use aurtrack_core::{Frame, SampleRate, Tempo, Tick};
+use aurtrack_core::{Frame, TempoMap};
 use aurtrack_runtime::{
     ClapGuiRegistry, LiveMeterSnapshot, RecordingPhase, RuntimeEvent, RuntimeSession,
 };
@@ -94,12 +94,13 @@ pub(crate) fn build_telemetry_event(
     master_peak: (f32, f32),
     raw_track_peaks: &[(f32, f32)],
     raw_bus_peaks: &[(f32, f32)],
-    tempo: Tempo,
-    sample_rate: SampleRate,
+    tempo_map: &TempoMap,
     recording: RecordingTelemetry,
     meter: &LiveMeterSnapshot,
 ) -> TelemetryEvent {
-    let tick = Tick::from_frame(transport_frame, tempo, sample_rate);
+    let tick = tempo_map.frame_to_tick(transport_frame);
+    let current_bpm = tempo_map.bpm_at_frame(transport_frame).as_f64();
+    let current_time_sig = tempo_map.time_signature_at_tick(tick);
     let clean_master = [sanitize_peak(master_peak.0), sanitize_peak(master_peak.1)];
     let clean_tracks = raw_track_peaks
         .iter()
@@ -125,6 +126,9 @@ pub(crate) fn build_telemetry_event(
         transport_frame: transport_frame.as_i64() as f64,
         transport_tick: tick.as_i64() as f64,
         is_playing,
+        current_bpm,
+        current_time_sig_num: current_time_sig.numerator,
+        current_time_sig_den: current_time_sig.denominator,
         master_peak: clean_master,
         track_peaks: clean_tracks,
         bus_peaks: clean_buses,
@@ -216,15 +220,8 @@ fn sample_telemetry_snapshot(
         count_in_remaining_beats: rec_status.count_in_remaining_beats,
         input_peak: (rec_status.input_peak_left, rec_status.input_peak_right),
     };
-    let tempo = guard
-        .project()
-        .map_or(Tempo::DEFAULT, |project| project.tempo);
-    let cached_hz = active_sample_rate_hz.load(Ordering::Acquire);
-    let sample_rate = SampleRate::new(cached_hz).unwrap_or_else(|_| {
-        guard
-            .project()
-            .map_or(SampleRate::DEFAULT, |project| project.sample_rate)
-    });
+    let tempo_map = guard.tempo_map();
+    active_sample_rate_hz.store(tempo_map.sample_rate().as_u32(), Ordering::Release);
 
     let raw_tracks: Vec<(f32, f32)> = (0..frame.track_count)
         .filter_map(|idx| frame.track_peak(idx))
@@ -238,8 +235,7 @@ fn sample_telemetry_snapshot(
         frame.master_peak,
         &raw_tracks,
         &raw_buses,
-        tempo,
-        sample_rate,
+        tempo_map,
         recording,
         &meter,
     ))

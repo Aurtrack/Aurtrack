@@ -25,12 +25,15 @@ mod plugin_gui_helpers;
 pub mod snapshot;
 pub mod snapshot_automation;
 pub mod snapshot_nodes;
+mod snapshot_presets;
 pub mod state;
 
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod tests_automation;
+#[cfg(test)]
+mod tests_m7;
 #[cfg(test)]
 mod tests_nodes;
 #[cfg(test)]

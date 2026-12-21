@@ -34,7 +34,18 @@ pub struct DeviceParamOverrideDto {
     pub value: f64,
 }
 
+/// 设备槽绑定的外部侧链调制输入源快照。
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct SidechainSourceDto {
+    /// `"track"` 或 `"bus"`。
+    pub kind: String,
+    pub id: String,
+    pub pre_fader: bool,
+}
+
 /// 轨道或总线设备链上的单个处理槽位快照（统一透明节点组与 CLAP 插件）。
+#[allow(clippy::struct_excessive_bools)]
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 pub struct DeviceSlotDto {
@@ -50,6 +61,8 @@ pub struct DeviceSlotDto {
     pub has_gui: bool,
     pub gui_open: bool,
     pub params: Vec<DeviceParamOverrideDto>,
+    pub sidechain_source: Option<SidechainSourceDto>,
+    pub has_sidechain_input: bool,
 }
 
 /// MIDI 片段中的单条音符快照（时间单位为 960 PPQ 相对刻）。
@@ -81,6 +94,10 @@ pub struct ClipDto {
     pub fade_out_frames: Option<f64>,
     pub fade_in_curve: Option<String>,
     pub fade_out_curve: Option<String>,
+    pub reversed: bool,
+    pub playback_rate: f64,
+    pub pitch_semitones: f64,
+    pub preserve_pitch: bool,
 }
 
 /// 音轨快照。
@@ -191,6 +208,27 @@ pub struct MarkerDto {
     pub color: Option<String>,
 }
 
+/// 工程时间线速度变更事件快照（时间单位为 960 PPQ `Tick`）。
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+pub struct TempoEventDto {
+    pub id: String,
+    pub tick: f64,
+    pub bpm: f64,
+    /// 速度过渡曲线形态：`"step"` | `"linear"`。
+    pub curve: String,
+}
+
+/// 工程时间线拍号变更事件快照（时间单位为 960 PPQ `Tick`）。
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+pub struct TimeSignatureEventDto {
+    pub id: String,
+    pub tick: f64,
+    pub numerator: u8,
+    pub denominator: u8,
+}
+
 /// 完整音乐工程的桌面前端只读快照。
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
@@ -213,6 +251,8 @@ pub struct ProjectSnapshotDto {
     pub groups: Vec<GroupSummaryDto>,
     pub automation: Vec<AutomationLaneDto>,
     pub markers: Vec<MarkerDto>,
+    pub tempo_events: Vec<TempoEventDto>,
+    pub time_sig_events: Vec<TimeSignatureEventDto>,
 }
 
 /// 撤销与重做栈状态摘要。
@@ -343,6 +383,12 @@ pub struct TelemetryEvent {
     pub transport_frame: f64,
     pub transport_tick: f64,
     pub is_playing: bool,
+    /// 当前播放头帧处基于 `TempoMap` 实时求解的瞬时速度（BPM）。
+    pub current_bpm: f64,
+    /// 当前播放头刻处生效的拍号分子。
+    pub current_time_sig_num: u8,
+    /// 当前播放头刻处生效的拍号分母。
+    pub current_time_sig_den: u8,
     pub master_peak: [f32; 2],
     pub track_peaks: Vec<[f32; 2]>,
     pub bus_peaks: Vec<[f32; 2]>,

@@ -212,15 +212,106 @@ fn cstr_to_string(value: Option<&CStr>) -> String {
     value.map_or_else(String::new, |item| item.to_string_lossy().into_owned())
 }
 
-fn scanner_binary_name() -> &'static str {
-    if cfg!(windows) {
-        "aurtrack-plugin-scanner.exe"
-    } else {
-        "aurtrack-plugin-scanner"
+const SCANNER_BIN_STEM: &str = "aurtrack-plugin-scanner";
+const SCANNER_BIN_SUFFIX: &str = if cfg!(windows) { ".exe" } else { "" };
+const SCANNER_BIN_NAME: &str = if cfg!(windows) {
+    "aurtrack-plugin-scanner.exe"
+} else {
+    "aurtrack-plugin-scanner"
+};
+
+fn current_target_triple() -> Option<&'static str> {
+    match (std::env::consts::ARCH, std::env::consts::OS) {
+        ("x86_64", "windows") if cfg!(target_env = "msvc") => Some("x86_64-pc-windows-msvc"),
+        ("aarch64", "windows") if cfg!(target_env = "msvc") => Some("aarch64-pc-windows-msvc"),
+        ("aarch64", "macos") => Some("aarch64-apple-darwin"),
+        ("x86_64", "macos") => Some("x86_64-apple-darwin"),
+        ("x86_64", "linux") if cfg!(target_env = "gnu") => Some("x86_64-unknown-linux-gnu"),
+        ("aarch64", "linux") if cfg!(target_env = "gnu") => Some("aarch64-unknown-linux-gnu"),
+        _ => None,
     }
 }
 
+fn is_sidecar_binary_name(name: &str) -> bool {
+    let rest = name.strip_prefix("aurtrack-plugin-scanner-");
+    let stem = if cfg!(windows) {
+        rest.and_then(|s| s.strip_suffix(".exe").or_else(|| s.strip_suffix(".EXE")))
+    } else {
+        rest
+    };
+    stem.is_some_and(|s| {
+        !s.is_empty()
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+    })
+}
+
+fn find_sidecar_in_dir(exe_dir: &Path, searched: &mut Vec<PathBuf>) -> Option<PathBuf> {
+    let preferred = current_target_triple()
+        .map(|t| exe_dir.join(format!("{SCANNER_BIN_STEM}-{t}{SCANNER_BIN_SUFFIX}")));
+    first_existing(preferred, searched).or_else(|| {
+        std::fs::read_dir(exe_dir)
+            .ok()?
+            .filter_map(Result::ok)
+            .map(|e| e.path())
+            .filter(|p| {
+                p.is_file()
+                    && p.file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(is_sidecar_binary_name)
+            })
+            .min()
+    })
+}
+
+fn exe_fallback_candidates(exe_dir: &Path) -> Vec<PathBuf> {
+    // 覆盖 Windows `resources/`、macOS `.app`、Linux `.deb/.AppImage` 与开发态 Cargo 目标目录。
+    let mut out = vec![exe_dir.join("resources").join(SCANNER_BIN_NAME)];
+    if let Some(p) = exe_dir.parent() {
+        for sub in ["Resources", "lib/aurtrack", "share/aurtrack"] {
+            out.push(p.join(sub).join(SCANNER_BIN_NAME));
+        }
+    }
+    out.push(exe_dir.join("deps").join(SCANNER_BIN_NAME));
+    out.extend(exe_dir.parent().map(|p| p.join(SCANNER_BIN_NAME)));
+    out
+}
+
 fn resolve_scanner_binary(explicit: Option<&Path>) -> Result<PathBuf, HostError> {
+    let env_bins: Vec<_> = ["AURTRACK_PLUGIN_SCANNER", "AURTRACK_PLUGIN_SCANNER_BIN"]
+        .into_iter()
+        .filter_map(std::env::var_os)
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .collect();
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(Path::to_path_buf));
+    let path_dirs: Vec<_> = std::env::var_os("PATH")
+        .map(|p| std::env::split_paths(&p).collect())
+        .unwrap_or_default();
+    resolve_scanner_binary_from(explicit, &env_bins, exe_dir.as_deref(), &path_dirs)
+}
+
+fn first_existing(
+    candidates: impl IntoIterator<Item = PathBuf>,
+    searched: &mut Vec<PathBuf>,
+) -> Option<PathBuf> {
+    for path in candidates {
+        if path.is_file() {
+            return Some(path);
+        }
+        searched.push(path);
+    }
+    None
+}
+
+fn resolve_scanner_binary_from(
+    explicit: Option<&Path>,
+    env_bins: &[PathBuf],
+    exe_dir: Option<&Path>,
+    path_dirs: &[PathBuf],
+) -> Result<PathBuf, HostError> {
     if let Some(path) = explicit {
         if path.is_file() {
             return Ok(path.to_path_buf());
@@ -230,43 +321,27 @@ fn resolve_scanner_binary(explicit: Option<&Path>) -> Result<PathBuf, HostError>
             reason: "显式指定的扫描器可执行文件不存在".to_string(),
         });
     }
-
-    if let Some(env_bin) = std::env::var_os("AURTRACK_PLUGIN_SCANNER_BIN")
-        && !env_bin.is_empty()
-    {
-        let candidate = PathBuf::from(env_bin);
-        if candidate.is_file() {
-            return Ok(candidate);
-        }
-    }
-
-    let bin_name = scanner_binary_name();
     let mut searched = Vec::new();
-    if let Ok(current_exe) = std::env::current_exe()
-        && let Some(exe_dir) = current_exe.parent()
-    {
-        let sibling = exe_dir.join(bin_name);
-        if sibling.is_file() {
-            return Ok(sibling);
-        }
-        searched.push(sibling);
-
-        // `cargo test` 将测试可执行文件放在 `target/<profile>/deps/`，而工作区二进制在上一级目录。
-        if let Some(parent_dir) = exe_dir.parent() {
-            let parent_bin = parent_dir.join(bin_name);
-            if parent_bin.is_file() {
-                return Ok(parent_bin);
-            }
-            searched.push(parent_bin);
-        }
-    }
-
-    Err(HostError::Scanner {
-        path: bin_name.to_string(),
-        reason: format!(
-            "未找到独立扫描器可执行文件 `{bin_name}`（已查找：{searched:?}），请先构建 `aurtrack-plugin-scanner`"
-        ),
-    })
+    first_existing(env_bins.iter().cloned(), &mut searched)
+        .or_else(|| {
+            let dir = exe_dir?;
+            first_existing([dir.join(SCANNER_BIN_NAME)], &mut searched)
+                .or_else(|| find_sidecar_in_dir(dir, &mut searched))
+                .or_else(|| first_existing(exe_fallback_candidates(dir), &mut searched))
+        })
+        .or_else(|| {
+            path_dirs
+                .iter()
+                .filter(|d| !d.as_os_str().is_empty())
+                .map(|d| d.join(SCANNER_BIN_NAME))
+                .find(|p| p.is_file())
+        })
+        .ok_or_else(|| HostError::Scanner {
+            path: SCANNER_BIN_NAME.to_string(),
+            reason: format!(
+                "未找到独立扫描器可执行文件 `{SCANNER_BIN_NAME}`（已查找：{searched:?} 及 PATH），请先构建 `aurtrack-plugin-scanner` 或设置 `AURTRACK_PLUGIN_SCANNER`"
+            ),
+        })
 }
 
 fn run_scanner_command(
@@ -435,5 +510,84 @@ mod tests {
         let err = run_scanner_command(command, Path::new("hung.clap"), Duration::from_millis(120));
         assert!(matches!(err, Err(HostError::ScannerTimeout { .. })));
         assert!(start.elapsed() < Duration::from_secs(3));
+    }
+
+    struct TempDir(PathBuf);
+    impl TempDir {
+        fn new(tag: &str) -> Self {
+            use std::sync::atomic::{AtomicU64, Ordering};
+            static SEQ: AtomicU64 = AtomicU64::new(1);
+            let n = SEQ.fetch_add(1, Ordering::Relaxed);
+            let dir =
+                std::env::temp_dir().join(format!("at-scan-{tag}-{}-{n}", std::process::id()));
+            assert!(std::fs::create_dir_all(&dir).is_ok());
+            Self(dir)
+        }
+        fn touch(&self, dir: &str, file: &str) -> PathBuf {
+            let d = self.0.join(dir);
+            assert!(std::fs::create_dir_all(&d).is_ok());
+            let p = d.join(file);
+            assert!(std::fs::write(&p, b"stub").is_ok());
+            p
+        }
+    }
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn resolves_explicit_env_sibling_and_sidecar_priority() {
+        let root = TempDir::new("prio");
+        let exe_dir = root.0.join("app");
+        let explicit = root.touch("explicit", SCANNER_BIN_NAME);
+        let env_bin = root.touch("env", SCANNER_BIN_NAME);
+        let _noise = root.touch("app", "aurtrack-plugin-scanner-x86_64-pc-windows-msvc.pdb");
+        let fb = root.touch(
+            "app",
+            &format!("{SCANNER_BIN_STEM}-riscv64{SCANNER_BIN_SUFFIX}"),
+        );
+        let run = |e: Option<&Path>, env: &[PathBuf]| {
+            resolve_scanner_binary_from(e, env, Some(&exe_dir), &[]).ok()
+        };
+
+        let env = std::slice::from_ref(&env_bin);
+        assert_eq!(run(Some(&explicit), env), Some(explicit));
+        assert_eq!(run(Some(&root.0.join("nope")), env), None);
+        assert_eq!(run(None, env), Some(env_bin.clone()));
+        assert_eq!(run(None, &[]), Some(fb));
+        if let Some(t) = current_target_triple() {
+            let cur = root.touch(
+                "app",
+                &format!("{SCANNER_BIN_STEM}-{t}{SCANNER_BIN_SUFFIX}"),
+            );
+            assert_eq!(run(None, &[]), Some(cur));
+        }
+        let sibling = root.touch("app", SCANNER_BIN_NAME);
+        assert_eq!(run(None, &[]), Some(sibling));
+    }
+
+    #[test]
+    fn resolves_bundle_resource_dirs_dev_fallback_and_path() {
+        for (tag, exe_rel, bin_dir) in [
+            ("win", "install", "install/resources"),
+            ("mac", "App/Contents/MacOS", "App/Contents/Resources"),
+            ("deb-lib", "usr/bin", "usr/lib/aurtrack"),
+            ("deb-share", "usr/bin", "usr/share/aurtrack"),
+            ("dev-deps", "target/debug", "target/debug/deps"),
+            ("dev-parent", "target/debug/deps", "target/debug"),
+        ] {
+            let root = TempDir::new(tag);
+            let exe_dir = root.0.join(exe_rel);
+            assert!(std::fs::create_dir_all(&exe_dir).is_ok());
+            let expected = root.touch(bin_dir, SCANNER_BIN_NAME);
+            let got = resolve_scanner_binary_from(None, &[], Some(&exe_dir), &[]).ok();
+            assert_eq!(got, Some(expected));
+        }
+        let p = TempDir::new("path");
+        let expected = p.touch("bin", SCANNER_BIN_NAME);
+        let got = resolve_scanner_binary_from(None, &[], Some(&p.0.join("x")), &[p.0.join("bin")]);
+        assert_eq!(got.ok(), Some(expected));
     }
 }

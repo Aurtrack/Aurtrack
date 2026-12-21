@@ -28,10 +28,27 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "publisher": "Aurtrack contributors",
+    "homepage": "https://github.com/Aurtrack/Aurtrack",
+    "copyright": "Copyright (c) Aurtrack contributors",
+    "license": "GPL-3.0-or-later",
+    "category": "Music",
+    "shortDescription": "Free and open-source modular stereo DAW with transparent node-graph audio kernel",
+    "longDescription": "Aurtrack is a free, open-source (GPL-3.0-or-later) stereo digital audio workstation uniting a modular desktop workspace, a transparent unified node-graph audio kernel with Cranelift JIT, crash-isolated CLAP plugin hosting, and unified Desktop/CLI/MCP automation.",
     "icon": [
       "icons/icon.ico",
       "icons/icon.icns",
       "icons/icon.png"
-    ]
+    ],
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser"
+      }
+    },
+    "linux": {
+      "deb": {
+        "section": "sound"
+      }
+    }
   }
 }

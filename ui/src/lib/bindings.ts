@@ -177,6 +177,10 @@ export type ClipDto = {
 	fade_out_frames: number | null,
 	fade_in_curve: string | null,
 	fade_out_curve: string | null,
+	reversed: boolean,
+	playback_rate: number,
+	pitch_semitones: number,
+	preserve_pitch: boolean,
 };
 
 /**  桌面前端初始化与增量重同步引导快照。 */
@@ -224,6 +228,8 @@ export type DeviceSlotDto = {
 	has_gui: boolean,
 	gui_open: boolean,
 	params: DeviceParamOverrideDto[],
+	sidechain_source: SidechainSourceDto | null,
+	has_sidechain_input: boolean,
 };
 
 /**  节点图中单条有向信号连线快照。 */
@@ -424,6 +430,8 @@ export type ProjectSnapshotDto = {
 	groups: GroupSummaryDto[],
 	automation: AutomationLaneDto[],
 	markers: MarkerDto[],
+	tempo_events: TempoEventDto[],
+	time_sig_events: TimeSignatureEventDto[],
 };
 
 /**  实时录音状态机、节拍器、输入设备选择与输入峰值快照。 */
@@ -458,11 +466,25 @@ export type RepeatZoneSpecDto = {
 	carry_slots: RepeatCarrySlotDto[],
 };
 
+/**  设备槽绑定的外部侧链调制输入源快照。 */
+export type SidechainSourceDto = {
+	/**  `"track"` 或 `"bus"`。 */
+	kind: string,
+	id: string,
+	pre_fader: boolean,
+};
+
 /**  高频（最高 60Hz）走带、立体声峰值电平与录音状态遥测推送事件。 */
 export type TelemetryEvent = {
 	transport_frame: number,
 	transport_tick: number,
 	is_playing: boolean,
+	/**  当前播放头帧处基于 `TempoMap` 实时求解的瞬时速度（BPM）。 */
+	current_bpm: number,
+	/**  当前播放头刻处生效的拍号分子。 */
+	current_time_sig_num: number,
+	/**  当前播放头刻处生效的拍号分母。 */
+	current_time_sig_den: number,
 	master_peak: [number, number],
 	track_peaks: ([number, number])[],
 	bus_peaks: ([number, number])[],
@@ -481,6 +503,23 @@ export type TelemetryEvent = {
 	stereo_correlation: number,
 	/**  主总线 24 段 ISO 对数实时频谱归一化幅度（`0.0..=1.0`）。 */
 	spectrum_bands: number[],
+};
+
+/**  工程时间线速度变更事件快照（时间单位为 960 PPQ `Tick`）。 */
+export type TempoEventDto = {
+	id: string,
+	tick: number,
+	bpm: number,
+	/**  速度过渡曲线形态：`"step"` | `"linear"`。 */
+	curve: string,
+};
+
+/**  工程时间线拍号变更事件快照（时间单位为 960 PPQ `Tick`）。 */
+export type TimeSignatureEventDto = {
+	id: string,
+	tick: number,
+	numerator: number,
+	denominator: number,
 };
 
 /**  音轨快照。 */
