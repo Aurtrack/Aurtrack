@@ -63,6 +63,10 @@ fn target_to_dto(target: &AutomationTarget) -> AutomationTargetDto {
         T::BusGain { bus_id: b } => ("bus_gain", [n, s(b.as_str()), n, n, n]),
         T::BusPan { bus_id: b } => ("bus_pan", [n, s(b.as_str()), n, n, n]),
         T::BusMute { bus_id: b } => ("bus_mute", [n, s(b.as_str()), n, n, n]),
+        T::BusSendGain {
+            bus_id: b,
+            target_bus_id: tb,
+        } => ("bus_send_gain", [n, s(b.as_str()), s(tb.as_str()), n, n]),
         T::MasterGain => ("master_gain", [n, n, n, n, n]),
         T::MasterPan => ("master_pan", [n, n, n, n, n]),
         T::DeviceParam {
@@ -103,6 +107,18 @@ fn describe_target(p: &Project, t: &AutomationTarget) -> (&'static str, String, 
         T::BusGain { bus_id } => ("gain", format!("{} · 音量", bus_name(p, bus_id)), ""),
         T::BusPan { bus_id } => ("pan", format!("{} · 声像", bus_name(p, bus_id)), ""),
         T::BusMute { bus_id } => ("mute", format!("{} · 静音", bus_name(p, bus_id)), ""),
+        T::BusSendGain {
+            bus_id,
+            target_bus_id,
+        } => (
+            "gain",
+            format!(
+                "{} · 发送 → {}",
+                bus_name(p, bus_id),
+                bus_name(p, target_bus_id)
+            ),
+            "",
+        ),
         T::MasterGain => ("gain", "主输出音量".to_owned(), ""),
         T::MasterPan => ("pan", "主输出声像".to_owned(), ""),
         T::DeviceParam {

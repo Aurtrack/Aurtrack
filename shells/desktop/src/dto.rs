@@ -17,7 +17,7 @@ pub struct MixerDto {
     pub solo: bool,
 }
 
-/// 轨道指向指定混音总线的发送路由快照。
+/// 轨道或总线指向指定混音总线的发送路由快照。
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 pub struct BusSendDto {
@@ -108,6 +108,9 @@ pub struct BusDto {
     pub id: String,
     pub name: String,
     pub mixer: MixerDto,
+    /// 输出目标总线 ID（默认为主总线 `"bus-master"`，或指向其他自定义子混音总线）。
+    pub output_bus_id: String,
+    pub sends: Vec<BusSendDto>,
     pub devices: Vec<DeviceSlotDto>,
 }
 
@@ -141,7 +144,8 @@ pub struct GroupSummaryDto {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 pub struct AutomationTargetDto {
     /// 目标种类：`"track_gain"` | `"track_pan"` | `"track_mute"` | `"track_send_gain"` |
-    /// `"bus_gain"` | `"bus_pan"` | `"bus_mute"` | `"master_gain"` | `"master_pan"` | `"device_param"`。
+    /// `"bus_gain"` | `"bus_pan"` | `"bus_mute"` | `"bus_send_gain"` |
+    /// `"master_gain"` | `"master_pan"` | `"device_param"`。
     pub kind: String,
     pub track_id: Option<String>,
     pub bus_id: Option<String>,
@@ -202,6 +206,7 @@ pub struct ProjectSnapshotDto {
     pub loop_start_tick: f64,
     pub loop_end_tick: f64,
     pub master: MixerDto,
+    pub master_devices: Vec<DeviceSlotDto>,
     pub buses: Vec<BusDto>,
     pub tracks: Vec<TrackDto>,
     pub assets: Vec<AssetDto>,
@@ -340,6 +345,7 @@ pub struct TelemetryEvent {
     pub is_playing: bool,
     pub master_peak: [f32; 2],
     pub track_peaks: Vec<[f32; 2]>,
+    pub bus_peaks: Vec<[f32; 2]>,
     /// 录音状态机阶段：`"idle"` | `"counting_in"` | `"recording"`。
     pub recording_phase: String,
     pub count_in_remaining_beats: u32,

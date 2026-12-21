@@ -198,7 +198,11 @@ fn telemetry_gate_suppresses_idle_noise_and_emits_decay_tail() {
     use RecordingPhase as P;
     let eps = PEAK_SILENCE_EPSILON;
     let idle = (P::Idle, 0, (0.0, 0.0));
-    let mk = |playing, master, tracks: &[(f32, f32)], (phase, beats, input_peak)| {
+    let mk = |playing,
+              master,
+              tracks: &[(f32, f32)],
+              buses: &[(f32, f32)],
+              (phase, beats, input_peak)| {
         let rec = RecordingTelemetry {
             phase,
             count_in_remaining_beats: beats,
@@ -210,6 +214,7 @@ fn telemetry_gate_suppresses_idle_noise_and_emits_decay_tail() {
             playing,
             master,
             tracks,
+            buses,
             Tempo::DEFAULT,
             SampleRate::DEFAULT,
             rec,
@@ -218,33 +223,44 @@ fn telemetry_gate_suppresses_idle_noise_and_emits_decay_tail() {
     };
 
     // 1. 播放中始终放行。
-    let playing = mk(true, (0.0, 0.0), &[(0.0, 0.0)], idle);
+    let playing = mk(true, (0.0, 0.0), &[(0.0, 0.0)], &[(0.0, 0.0)], idle);
     assert_eq!(playing.transport_tick, 960.0);
     assert_eq!(playing.recording_phase, "idle");
     assert_eq!(playing.spectrum_bands.len(), SPECTRUM_BAND_COUNT);
     assert_eq!(playing.lufs_momentary, -120.0);
+    assert_eq!(playing.bus_peaks, vec![[0.0, 0.0]]);
     assert!(should_emit_telemetry(&playing, Some(&playing)));
 
-    // 2. 停播但存在试听余音峰值（> 0.0001）时持续放行。
-    let tail = mk(false, (eps * 10.0, 0.0), &[(0.02, 0.01)], idle);
+    // 2. 停播但存在试听余音峰值或总线尾音峰值（> 0.0001）时持续放行。
+    let tail = mk(false, (eps * 10.0, 0.0), &[(0.02, 0.01)], &[], idle);
     assert!(should_emit_telemetry(&tail, Some(&tail)));
+    let bus_tail = mk(false, (0.0, 0.0), &[], &[(0.0, eps * 8.0)], idle);
+    assert_eq!(bus_tail.bus_peaks, vec![[0.0, eps * 8.0]]);
+    assert!(should_emit_telemetry(&bus_tail, Some(&bus_tail)));
 
-    // 3. 停播且主/轨静音时，预备拍、录音中与有效输入峰值仍持续放行。
-    let count_in = mk(false, (0.0, 0.0), &[], (P::CountingIn, 3, (0.0, 0.0)));
+    // 3. 停播且主/轨/总线静音时，预备拍、录音中与有效输入峰值仍持续放行。
+    let count_in = mk(false, (0.0, 0.0), &[], &[], (P::CountingIn, 3, (0.0, 0.0)));
     assert_eq!(count_in.recording_phase, "counting_in");
     assert_eq!(count_in.count_in_remaining_beats, 3);
     assert!(should_emit_telemetry(&count_in, Some(&count_in)));
 
-    let rec = mk(false, (0.0, 0.0), &[], (P::Recording, 0, (0.0, 0.0)));
+    let rec = mk(false, (0.0, 0.0), &[], &[], (P::Recording, 0, (0.0, 0.0)));
     assert!(should_emit_telemetry(&rec, Some(&rec)));
 
-    let hot = mk(false, (0.0, 0.0), &[], (P::Idle, 0, (0.0, eps * 5.0)));
+    let hot = mk(false, (0.0, 0.0), &[], &[], (P::Idle, 0, (0.0, eps * 5.0)));
     assert!(should_emit_telemetry(&hot, Some(&hot)));
 
     // 4. 峰值落回静音阈值以下（含非有限输入尾噪）时归零，放行一次归零帧，随后完全静默。
     let quiet = (P::Idle, 0, (eps * 0.5, f32::NAN));
-    let silent = mk(false, (eps * 0.5, 0.0), &[(0.0, 0.0)], quiet);
+    let silent = mk(
+        false,
+        (eps * 0.5, 0.0),
+        &[(0.0, 0.0)],
+        &[(eps * 0.2, 0.0)],
+        quiet,
+    );
     assert_eq!(silent.master_peak, [0.0, 0.0]);
+    assert_eq!(silent.bus_peaks, vec![[0.0, 0.0]]);
     assert_eq!(silent.input_peak_left, 0.0);
     assert_eq!(silent.input_peak_right, 0.0);
     assert!(should_emit_telemetry(&silent, Some(&hot)));
@@ -335,6 +351,7 @@ fn specta_bindings_export_is_valid_typescript() {
             "pickArchivePath",
             "pickPresetPath",
             "pickPluginFolder",
+            "pickExportDirectory",
         ],
         "命令",
     );
@@ -394,6 +411,8 @@ fn specta_bindings_export_is_valid_typescript() {
         &content,
         &[
             "master_peak: [number, number]",
+            "bus_peaks: ([number, number])[]",
+            "master_devices: DeviceSlotDto[]",
             "export type Result<T, E>",
             "typedError<DesktopBootstrapDto, string>",
             "has_gui: boolean",
@@ -452,6 +471,9 @@ fn ui_bindings_file_is_in_sync() {
         for symbol in [
             "pickPresetPath",
             "pickMidiFile",
+            "pickExportDirectory",
+            "master_devices",
+            "bus_peaks",
             "fade_in_frames",
             "frozen",
             "listUserPresets",

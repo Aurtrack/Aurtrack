@@ -35,6 +35,11 @@ pub fn project_to_dto_with_gui_state(
     project_id: &str,
     gui_state: &impl Fn(&NodeId) -> (bool, bool),
 ) -> ProjectSnapshotDto {
+    let master_devices = project
+        .master_devices
+        .iter()
+        .map(|slot| device_slot_to_dto(slot, project, gui_state))
+        .collect();
     let buses = project
         .buses
         .iter()
@@ -71,6 +76,7 @@ pub fn project_to_dto_with_gui_state(
         loop_start_tick: project.loop_start.as_i64() as f64,
         loop_end_tick: project.loop_end.as_i64() as f64,
         master: mixer_to_dto(&project.master),
+        master_devices,
         buses,
         tracks,
         assets,
@@ -237,6 +243,8 @@ fn bus_to_dto(
         id: bus.id.as_str().to_owned(),
         name: bus.name.clone(),
         mixer: mixer_to_dto(&bus.mixer),
+        output_bus_id: bus.output_bus.as_str().to_owned(),
+        sends: bus.sends.iter().map(bus_send_to_dto).collect(),
         devices: bus
             .devices
             .iter()
@@ -520,6 +528,7 @@ pub(crate) fn find_device_slot<'a>(
         .iter()
         .flat_map(|track| track.devices.iter())
         .chain(project.buses.iter().flat_map(|bus| bus.devices.iter()))
+        .chain(project.master_devices.iter())
         .find(|slot| slot.id() == node_id)
 }
 

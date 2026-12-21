@@ -341,3 +341,111 @@ fn project_to_dto_maps_automation_lanes_with_finite_bounds_and_metadata() {
         "bindings.ts 缺少 ProjectSnapshotDto.automation 字段"
     );
 }
+
+#[test]
+fn snapshot_maps_master_devices_bus_routing_sends_and_bus_send_automation() {
+    use aurtrack_doc::MASTER_BUS_ID;
+    use aurtrack_graph::PRESET_FX_EQ3;
+
+    use crate::snapshot::{device_params_to_dto, project_to_dto_with_gui_state};
+    use crate::snapshot_nodes::group_detail_to_dto;
+
+    let drums_id = must(BusId::new("bus-drums"), "鼓组总线 ID 非法");
+    let reverb_id = must(BusId::new("bus-reverb"), "混响总线 ID 非法");
+    let submix_id = must(BusId::new("bus-submix"), "子混音总线 ID 非法");
+    let master_eq_id = must(NodeId::new("dev-master-eq"), "主总线 EQ ID 非法");
+    let master_clap_id = must(NodeId::new("dev-master-clap"), "主总线 CLAP ID 非法");
+
+    let drums = Bus::new(drums_id.clone(), "鼓组总线")
+        .with_output_bus(submix_id.clone())
+        .with_send(BusSend::new(reverb_id.clone(), Gain::new(0.35)).with_pre_fader(true));
+    let submix = Bus::new(submix_id.clone(), "子混音总线");
+    let reverb = Bus::new(reverb_id.clone(), "混响总线");
+
+    let bus_send_lane = AutomationLane::new(
+        lane_id("lane-bus-send"),
+        AutomationTarget::BusSendGain {
+            bus_id: drums_id.clone(),
+            target_bus_id: reverb_id.clone(),
+        },
+    )
+    .with_points(vec![AutomationPoint::new(point_id("pt-bs"), Tick(0), 0.5)]);
+
+    let project = Project::new("M6 桌面快照测试")
+        .with_bus(drums)
+        .with_bus(submix)
+        .with_bus(reverb)
+        .with_master_device(
+            DeviceSlot::node_group(
+                master_eq_id.clone(),
+                must(GroupId::new(PRESET_FX_EQ3), "EQ3 组 ID 非法"),
+            )
+            .with_node_param("low_gain_db", 2.5),
+        )
+        .with_master_device(DeviceSlot::clap_plugin(
+            master_clap_id.clone(),
+            "org.demo.limiter",
+            "/plugins/limiter.clap",
+            "Master Limiter",
+        ))
+        .with_automation_lane(bus_send_lane);
+
+    must(validate_project(&project), "M6 快照测试工程应通过文档校验");
+
+    let dto = project_to_dto_with_gui_state(&project, "proj-m6", &|id| {
+        if id == &master_clap_id {
+            (true, true)
+        } else {
+            (false, false)
+        }
+    });
+
+    // 校验主总线设备链与 CLAP GUI 状态映射。
+    assert_eq!(dto.master_devices.len(), 2);
+    assert_eq!(dto.master_devices[0].id, "dev-master-eq");
+    assert_eq!(dto.master_devices[0].kind, "node_group");
+    assert_eq!(dto.master_devices[1].id, "dev-master-clap");
+    assert!(dto.master_devices[1].has_gui && dto.master_devices[1].gui_open);
+
+    // 校验总线级联输出路由与总线发送列表映射。
+    let drums_dto = &dto.buses[0];
+    assert_eq!(drums_dto.output_bus_id, "bus-submix");
+    assert_eq!(drums_dto.sends.len(), 1);
+    assert_eq!(drums_dto.sends[0].target_bus_id, "bus-reverb");
+    assert!(drums_dto.sends[0].pre_fader);
+    assert_eq!(dto.buses[1].output_bus_id, MASTER_BUS_ID);
+
+    // 校验 BusSendGain 自动化目标 DTO 与标签。
+    let bs_lane = find_lane(&dto.automation, "lane-bus-send");
+    assert_eq!(bs_lane.target.kind, "bus_send_gain");
+    assert_eq!(bs_lane.target.bus_id.as_deref(), Some("bus-drums"));
+    assert_eq!(bs_lane.target.target_bus_id.as_deref(), Some("bus-reverb"));
+    assert_eq!(bs_lane.value_kind, "gain");
+    assert_eq!(bs_lane.label, "鼓组总线 · 发送 → 混响总线");
+
+    // 校验主总线设备槽参数读取与节点组引用计数。
+    let Some(eq_group) = project
+        .groups
+        .get(&must(GroupId::new(PRESET_FX_EQ3), "EQ3 ID 非法"))
+    else {
+        panic!("工程缺少内置 EQ3 节点组");
+    };
+    let low_desc = aurtrack_core::ParameterDescriptor::new(
+        0,
+        "low_gain_db",
+        "低频增益",
+        -24.0,
+        24.0,
+        0.0,
+        ParameterUnit::Decibels,
+    );
+    let mapped = device_params_to_dto(&project, &master_eq_id, &[low_desc]);
+    assert_close(mapped[0].current, 2.5, "主总线 EQ3 参数覆盖值");
+
+    let detail = must(
+        group_detail_to_dto(&project, PRESET_FX_EQ3),
+        "读取 EQ3 详情失败",
+    );
+    assert_eq!(detail.usage_count, 1);
+    assert_eq!(eq_group.id.as_str(), PRESET_FX_EQ3);
+}

@@ -170,6 +170,18 @@ pub async fn pick_plugin_folder() -> Result<Option<String>, String> {
     .await
 }
 
+/// 选择批量分轨 WAV 导出目标文件夹路径。
+#[tauri::command]
+#[specta::specta]
+pub async fn pick_export_directory() -> Result<Option<String>, String> {
+    run_dialog(|| {
+        rfd::FileDialog::new()
+            .set_title("选择分轨 WAV 导出目录")
+            .pick_folder()
+    })
+    .await
+}
+
 async fn run_dialog<F>(picker: F) -> Result<Option<String>, String>
 where
     F: FnOnce() -> Option<PathBuf> + Send + 'static,

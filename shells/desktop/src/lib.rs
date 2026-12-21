@@ -58,8 +58,8 @@ use crate::commands_recording::{
     select_midi_input, set_armed_track,
 };
 use crate::dialogs::{
-    pick_archive_path, pick_audio_file, pick_midi_file, pick_plugin_folder, pick_preset_path,
-    pick_project_folder, pick_save_wav_path,
+    pick_archive_path, pick_audio_file, pick_export_directory, pick_midi_file, pick_plugin_folder,
+    pick_preset_path, pick_project_folder, pick_save_wav_path,
 };
 use crate::dto::{ProjectChangedEvent, TelemetryEvent, TransportChangedEvent};
 use crate::events::{spawn_event_forwarder, spawn_telemetry_loop};
@@ -108,6 +108,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             pick_archive_path,
             pick_preset_path,
             pick_plugin_folder,
+            pick_export_directory,
         ])
         .events(collect_events![
             ProjectChangedEvent,

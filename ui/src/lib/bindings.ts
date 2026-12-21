@@ -74,6 +74,8 @@ export const commands = {
 	pickPresetPath: (saveMode: boolean, defaultName: string | null, options?: InvokeOptions) => typedError<string | null, string>(__TAURI_INVOKE("pick_preset_path", { saveMode, defaultName }, options)),
 	/**  选择包含第三方 `.clap` 插件的本地目录。 */
 	pickPluginFolder: (options?: InvokeOptions) => typedError<string | null, string>(__TAURI_INVOKE("pick_plugin_folder", undefined, options)),
+	/**  选择批量分轨 WAV 导出目标文件夹路径。 */
+	pickExportDirectory: (options?: InvokeOptions) => typedError<string | null, string>(__TAURI_INVOKE("pick_export_directory", undefined, options)),
 };
 
 /** Events */
@@ -130,7 +132,8 @@ export type AutomationPointDto = {
 export type AutomationTargetDto = {
 	/**
 	 *  目标种类：`"track_gain"` | `"track_pan"` | `"track_mute"` | `"track_send_gain"` |
-	 *  `"bus_gain"` | `"bus_pan"` | `"bus_mute"` | `"master_gain"` | `"master_pan"` | `"device_param"`。
+	 *  `"bus_gain"` | `"bus_pan"` | `"bus_mute"` | `"bus_send_gain"` |
+	 *  `"master_gain"` | `"master_pan"` | `"device_param"`。
 	 */
 	kind: string,
 	track_id: string | null,
@@ -145,10 +148,13 @@ export type BusDto = {
 	id: string,
 	name: string,
 	mixer: MixerDto,
+	/**  输出目标总线 ID（默认为主总线 `"bus-master"`，或指向其他自定义子混音总线）。 */
+	output_bus_id: string,
+	sends: BusSendDto[],
 	devices: DeviceSlotDto[],
 };
 
-/**  轨道指向指定混音总线的发送路由快照。 */
+/**  轨道或总线指向指定混音总线的发送路由快照。 */
 export type BusSendDto = {
 	target_bus_id: string,
 	gain: number,
@@ -411,6 +417,7 @@ export type ProjectSnapshotDto = {
 	loop_start_tick: number,
 	loop_end_tick: number,
 	master: MixerDto,
+	master_devices: DeviceSlotDto[],
 	buses: BusDto[],
 	tracks: TrackDto[],
 	assets: AssetDto[],
@@ -458,6 +465,7 @@ export type TelemetryEvent = {
 	is_playing: boolean,
 	master_peak: [number, number],
 	track_peaks: ([number, number])[],
+	bus_peaks: ([number, number])[],
 	/**  录音状态机阶段：`"idle"` | `"counting_in"` | `"recording"`。 */
 	recording_phase: string,
 	count_in_remaining_beats: number,

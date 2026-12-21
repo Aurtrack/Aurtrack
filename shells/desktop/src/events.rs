@@ -93,6 +93,7 @@ pub(crate) fn build_telemetry_event(
     is_playing: bool,
     master_peak: (f32, f32),
     raw_track_peaks: &[(f32, f32)],
+    raw_bus_peaks: &[(f32, f32)],
     tempo: Tempo,
     sample_rate: SampleRate,
     recording: RecordingTelemetry,
@@ -101,6 +102,10 @@ pub(crate) fn build_telemetry_event(
     let tick = Tick::from_frame(transport_frame, tempo, sample_rate);
     let clean_master = [sanitize_peak(master_peak.0), sanitize_peak(master_peak.1)];
     let clean_tracks = raw_track_peaks
+        .iter()
+        .map(|&(left, right)| [sanitize_peak(left), sanitize_peak(right)])
+        .collect();
+    let clean_buses = raw_bus_peaks
         .iter()
         .map(|&(left, right)| [sanitize_peak(left), sanitize_peak(right)])
         .collect();
@@ -122,6 +127,7 @@ pub(crate) fn build_telemetry_event(
         is_playing,
         master_peak: clean_master,
         track_peaks: clean_tracks,
+        bus_peaks: clean_buses,
         recording_phase: recording_phase_to_str(recording.phase).to_owned(),
         count_in_remaining_beats: recording.count_in_remaining_beats,
         input_peak_left: sanitize_peak(recording.input_peak.0),
@@ -148,6 +154,7 @@ pub(crate) fn should_emit_telemetry(
         || has_audible_peak(
             current.master_peak,
             &current.track_peaks,
+            &current.bus_peaks,
             [current.input_peak_left, current.input_peak_right],
         )
     {
@@ -222,11 +229,15 @@ fn sample_telemetry_snapshot(
     let raw_tracks: Vec<(f32, f32)> = (0..frame.track_count)
         .filter_map(|idx| frame.track_peak(idx))
         .collect();
+    let raw_buses: Vec<(f32, f32)> = (0..frame.bus_count)
+        .filter_map(|idx| frame.bus_peak(idx))
+        .collect();
     Some(build_telemetry_event(
         frame.transport_frame,
         frame.is_playing,
         frame.master_peak,
         &raw_tracks,
+        &raw_buses,
         tempo,
         sample_rate,
         recording,
@@ -250,12 +261,18 @@ fn sanitize_peak(value: f32) -> f32 {
     }
 }
 
-fn has_audible_peak(master: [f32; 2], tracks: &[[f32; 2]], input: [f32; 2]) -> bool {
+fn has_audible_peak(
+    master: [f32; 2],
+    tracks: &[[f32; 2]],
+    buses: &[[f32; 2]],
+    input: [f32; 2],
+) -> bool {
     master[0] > PEAK_SILENCE_EPSILON
         || master[1] > PEAK_SILENCE_EPSILON
         || input[0] > PEAK_SILENCE_EPSILON
         || input[1] > PEAK_SILENCE_EPSILON
         || tracks
             .iter()
+            .chain(buses.iter())
             .any(|pair| pair[0] > PEAK_SILENCE_EPSILON || pair[1] > PEAK_SILENCE_EPSILON)
 }

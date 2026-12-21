@@ -139,13 +139,14 @@ pub fn group_detail_to_dto(
     })
 }
 
-/// 统计节点组在全工程中的引用总次数（全部轨道与总线设备槽引用 + 全部嵌套 `node.group` 节点引用）。
+/// 统计节点组在全工程中的引用总次数（全部轨道、总线与主总线设备槽引用 + 全部嵌套 `node.group` 节点引用）。
 fn count_group_usages(project: &Project, group_id: &GroupId) -> u32 {
     let slot_refs = project
         .tracks
         .iter()
         .flat_map(|track| track.devices.iter())
         .chain(project.buses.iter().flat_map(|bus| bus.devices.iter()))
+        .chain(project.master_devices.iter())
         .filter(|slot| {
             matches!(
                 slot,
