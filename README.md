@@ -7,7 +7,7 @@
 
 一个免费开源的立体声数字音频工作站（GPL-3.0-or-later），将**蓝图制图模块化桌面编曲体验**、**极致透明的统一节点图声音内核（Audio Blender）**与**人机同权的无头可编程架构（Desktop / CLI / MCP 同源）**融为一体。
 
-**当前状态：** Milestone 1（立体声 DAW 底座）、Milestone 2.1（统一可视化节点图编辑器）、Milestone 2.2（时间线参数自动化、实时音频/外接 MIDI 录制与 CLAP 原生插件 GUI 窗口）与 Milestone 3（`.aurpreset` 透明预设包、标准 MIDI 导入导出、音频淡入淡出、无损轨道冻结与 Cranelift 跨平台原生 JIT 后端）均已完成，Linux / macOS / Windows 跨平台 CI 全绿通过。
+**当前状态：** Milestone 1（立体声 DAW 底座）、Milestone 2.1（统一可视化节点图编辑器）、Milestone 2.2（参数自动化、实时音频/外接 MIDI 录制与 CLAP 原生插件窗口）、Milestone 3（`.aurpreset` 透明预设包、标准 MIDI、淡入淡出、无损轨道冻结与 Cranelift 原生 JIT 后端）与 Milestone 4（48 项公开 DSP 原语与 15 项零黑箱内置透明混音/乐器预设 + JIT 同步）均已完成，Linux / macOS / Windows 跨平台 CI 全绿通过。
 
 - 许可证：[GPL-3.0-or-later](LICENSE)
 - 参与开发：[CONTRIBUTING.md](CONTRIBUTING.md)
@@ -25,13 +25,13 @@
 
 ### 统一可视化节点图编辑器（Audio Blender）
 - **双层贯通视图（Geometry Nodes 模式）**：顶层画布直观展示当前轨道/总线的设备链信号流（输入 → 透明节点组 / CLAP 插件 → 总线/主输出）；双击或按 `Tab` 即可钻入任意透明 `NodeGroup` 内部查看与改线，支持嵌套子组面包屑导航。
-- **9 个零黑箱透明内置预设**：全部由统一公开原语拼装，打开即可透视、改造与学习：
-  - 乐器：透明多泛音钢琴（`RepeatZone` 8 阶泛音叠加）、基础合成器、双算子音频速率 FM 合成器、基础采样器。
-  - 效果器：立体声低通滤波器、立体声反馈延迟、多抽头立体声混响（`RepeatZone` 6 阶错峰反馈梳状延迟 + 高频低通阻尼）、立体声合唱（反相双正弦 LFO 调制）、立体声增益。
+- **48 项公开原语（12 分类）与 15 个零黑箱透明内置预设**：涵盖 PolyBLEP 方波/PWM、PolyBLAMP 三角波、全 7 模式 RBJ 均衡/滤波、双曲正切软削波、包络跟随器、立体声软拐点压缩器与 M/S 立体声宽度，全部内置预设均由公开原语拼装，打开即可透视、改造与学习：
+  - 乐器（7 项）：透明多泛音钢琴（`RepeatZone` 8 阶泛音叠加）、基础合成器、双算子音频速率 FM 合成器、透明减法方波主音（LFO PWM + 三角波子振荡器）、透明宽声场铺底（`RepeatZone` 4 阶失谐 + M/S 宽度）、透明合成底鼓（音高扫描 + 带通噪声瞬态 + 软削波）、基础采样器。
+  - 效果器（8 项）：透明三段参数均衡器（低架 / 中频峰值 / 高架）、透明立体声压缩器（软拐点 + 平行干湿比）、透明温暖饱和器（`tanh` 软削波 + 音色低通）、立体声低通滤波器、立体声反馈延迟、多抽头立体声混响（`RepeatZone` 6 阶错峰反馈梳状延迟 + 高频低通阻尼）、立体声合唱（反相双正弦 LFO 调制）、立体声增益。
 - **完整 Blender 节点交互与安全预设编辑**：
   - 支持 `Shift+A` 分类模糊搜索添加、类型校验贝塞尔连线（单输入自动替换、拖空断线）、框选多选、`Shift+D` 复制、`Del`/`X` 删除、`M` 节点旁路/连线静音、`Ctrl+G` 选中成组、`Ctrl+Alt+G` 节点组解组、`Tab` 进出组、`N` 检视器与 `NodeGroupInterface` 公开端口编辑器、`Home`/`F` 视角适配、`RepeatZone` 虚线框体可视化与迭代/携带槽编辑，以及未连线控制端口的内联可拖 `NumberField`。
   - 工程内可直接编辑内置预设，并提供一键 **「独立为副本 (`Make Single-User`)」** 与 **「恢复预设默认」**；节点坐标与视角存入伴随文件 `ui_layout.json`（配确定性拓扑自动排版），不污染 `project.json` 与音乐撤销栈。
-  - **可分享透明预设包（`.aurpreset`）与预设浏览器**：支持一键打包导出任意节点组及其全部传递嵌套子组、可选采样与 `ui_layout.json` 坐标为防路径穿越的 `.aurpreset` 单文件（导入时自动重映射 `GroupId` / 采样 `blake3` 去重并保护内置 `preset.*` 标识），内置统一预设浏览器检索 9 项内置预设、工程自定义组与用户本地预设目录，支持一键挂载。
+  - **可分享透明预设包（`.aurpreset`）与预设浏览器**：支持一键打包导出任意节点组及其全部传递嵌套子组、可选采样与 `ui_layout.json` 坐标为防路径穿越的 `.aurpreset` 单文件（导入时自动重映射 `GroupId` / 采样 `blake3` 去重并保护内置 `preset.*` 标识），内置统一预设浏览器检索 15 项内置预设、工程自定义组与用户本地预设目录，支持一键挂载。
 
 ### 单一 IR DSP 内核、Cranelift JIT 与可靠 CLAP 插件宿主
 - **零堆分配实时执行器与跨平台原生 JIT**：核心 `aurtrack-dsp` 永久维持纯安全 Rust（`#![forbid(unsafe_code)]`）块级 SSA 图编译器（常量折叠 / CSE / LICM）与 64 帧立体声块参考执行器；独立隔离 crate `aurtrack-dsp-jit` 在 `x86_64` 与 `aarch64` 上直接消费同一套 `CompiledGraph` IR，通过 Cranelift 将纯 SSA 数学与立体声路由内联为原生机器码，有状态原语经零 `unsafe` 跳板复用参考实现（音频线程严格零堆分配/零释放，实时回放、轨道冻结与离线 WAV 渲染共用同一后端且逐位一致，支持 `AURTRACK_DSP_BACKEND=interpreter` 一键回退，其余架构自动回落至解释器）。
@@ -46,7 +46,7 @@
 ```text
 crates/
   aurtrack-core/          立体声音频块、强类型 ID、Tick/Frame 时钟与 BlockProcessor 契约
-  aurtrack-graph/         统一节点图、校验器与 9 项零黑箱透明内置预设
+  aurtrack-graph/         统一节点图、48 项公开原语目录（12 分类）、校验器与 15 项零黑箱透明内置预设
   aurtrack-media/         WAV/FLAC/MP3 解码、WAV 编码、SMF MIDI 读写、重采样、blake3 哈希与波形峰值缓存
   aurtrack-doc/           工程文件夹模型、自动化、淡入淡出/冻结模型、ui_layout.json 伴随读写、.aurpreset 与 ZIP 归档
   aurtrack-dsp/           统一块级 SSA 图编译器、优化器（常量折叠/CSE/LICM）、复音参考执行器与零 unsafe JIT ABI
@@ -130,3 +130,4 @@ cargo run -p aurtrack-mcp -- --help
 - **M2.1（已完成）**：蓝图制图模块化多工作区、双层贯通统一可视化节点图编辑器（全套 Blender 核心交互、`RepeatZone` 框体、`ui_layout.json` 伴随排版）、9 项透明内置预设与 60 条细粒度正交命令。
 - **M2.2（已完成）**：时间线参数自动化曲线（逐位一致、`Linear/Smooth/Step`、6 条命令）、实时音频/外接 MIDI 录制与引擎原生节拍器（含预备拍与单步撤销）、CLAP 插件原生 GUI 窗口（OS 主线程亲和、无锁双向参数回流与无头 CI 夹具）。
 - **M3（已完成）**：`.aurpreset` 透明预设包与统一预设浏览器、标准 SMF MIDI（`.mid`）导入导出、音频剪辑 4 曲线淡入淡出、原地无损轨道冻结/解冻（32-bit float + PDC 对齐）、以及基于同一套块级 SSA IR 的跨平台 Cranelift 原生 JIT 后端（`aurtrack-dsp-jit`，`x86_64` / `aarch64`，76 条统一命令）。
+- **M4（已完成）**：48 项公开 DSP 原语（新增 PolyBLEP 方波/PWM、PolyBLAMP 三角波、全 7 模式 RBJ 均衡/滤波、`math.tanh`、包络跟随器、立体声软拐点压缩器与 M/S 立体声宽度及 `Dynamics` 分类）、15 项零黑箱内置透明预设（新增三段 EQ、平行压缩器、温暖饱和器、PWM 主音、4 阶 `RepeatZone` 宽声场铺底与合成底鼓）、旧工程内置预设自动补全与 Cranelift JIT 全量同步回归。
