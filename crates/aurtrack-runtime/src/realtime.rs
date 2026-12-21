@@ -168,6 +168,7 @@ impl RuntimeSession {
         if actual_sr != target_sr
             && let Ok(recompiled) = self.compile_session_for_rate(actual_sr)
         {
+            new_control.set_meter_sample_rate(actual_sr);
             let _ = new_control.swap_session(recompiled);
         }
 

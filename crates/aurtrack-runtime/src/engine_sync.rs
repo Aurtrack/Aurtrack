@@ -247,6 +247,7 @@ impl RuntimeSession {
         self.cached_is_playing = false;
         self.cached_frame = Frame::ZERO;
         self.cached_telemetry = TelemetryFrame::empty();
+        self.reset_loudness_meter();
     }
 
     fn compile_project_for_rate(

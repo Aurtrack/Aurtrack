@@ -12,8 +12,8 @@ use aurtrack_core::{
 };
 use aurtrack_doc::Project;
 use aurtrack_engine::{
-    DspBackendFactory, EngineControl, EngineError, EngineRenderer, LoadedMediaBank, PluginFactory,
-    TelemetryFrame, create_engine_pair,
+    DspBackendFactory, EngineControl, EngineError, EngineRenderer, LiveMeterSnapshot,
+    LoadedMediaBank, PluginFactory, TelemetryFrame, create_engine_pair,
 };
 use aurtrack_host::{ClapGuiRegistry, PluginCapabilities, PluginInfo};
 use aurtrack_io::AudioOutputHandle;
@@ -111,6 +111,7 @@ impl RuntimeSession {
                     if handle.sample_rate() != initial_sr {
                         let aligned =
                             compile_empty_session(handle.sample_rate(), plugin_factory.as_ref())?;
+                        engine_control.set_meter_sample_rate(handle.sample_rate());
                         let _ = engine_control.swap_session(aligned);
                     }
                     audio_output = Some(handle);
@@ -231,6 +232,22 @@ impl RuntimeSession {
         self.tick_recording();
         let _ = self.poll_plugin_param_feedback();
         self.cached_telemetry
+    }
+
+    /// 在非实时控制/遥测线程消费主总线采样分流，返回 24 段频谱、BS.1770 LUFS 与相位相关快照。
+    pub fn poll_live_meter(&mut self) -> LiveMeterSnapshot {
+        if let Ok(mut control) = self.engine_control.lock() {
+            control.poll_meter_snapshot()
+        } else {
+            LiveMeterSnapshot::silent()
+        }
+    }
+
+    /// 手动重置主总线综合响度（Integrated LUFS）与实时频谱保持状态。
+    pub fn reset_loudness_meter(&mut self) {
+        if let Ok(mut control) = self.engine_control.lock() {
+            control.reset_loudness_meter();
+        }
     }
 
     /// 在无头模式下手动驱动一次实时 `EngineRenderer` 块渲染（用于确定性测试与实时/离线对比）。

@@ -44,6 +44,7 @@ mod recording_tests;
 mod tests;
 
 pub use aurtrack_doc::PresetSummary;
+pub use aurtrack_engine::{LiveMeterSnapshot, SPECTRUM_BAND_COUNT};
 pub use aurtrack_host::{ClapGuiHandle, ClapGuiRegistry, GuiEvent, GuiInfo, MainThreadDispatcher};
 pub use aurtrack_io::{InputDeviceInfo, MidiInputPortInfo};
 pub use config::{RuntimeConfig, RuntimeEvent, WaveformTile};
