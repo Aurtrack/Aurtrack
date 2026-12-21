@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use aurtrack_core::{AssetId, AutomationLaneId, BusId, ClipId, GroupId, TrackId};
+use aurtrack_core::{AssetId, AutomationLaneId, BusId, ClipId, GroupId, MarkerId, TrackId};
 use aurtrack_doc::{ClipContent, MASTER_BUS_ID, Project, Track};
 use aurtrack_graph::NodeGroup;
 use serde_json::{Value, json};
@@ -45,10 +45,12 @@ pub(crate) fn handle_project_query(project: &Project, raw: Value) -> Result<Valu
         ["assets", asset_id] => query_asset(project, asset_id, &args),
         ["automation"] => query_automation(project, &args),
         ["automation", lane_id] => query_automation_lane(project, lane_id, &args),
+        ["markers"] => query_markers(project, &args),
+        ["markers", marker_id] => query_marker(project, marker_id, &args),
         _ => Err(CommandError::InvalidArgs(format!(
             "不支持的查询路径 `{}`，可用路径：/tracks、/tracks/{{id}}、/tracks/{{id}}/clips、\
              /tracks/{{id}}/clips/{{cid}}、/buses、/buses/{{id}}、/groups、/groups/{{gid}}、\
-             /assets、/assets/{{aid}}、/automation、/automation/{{id}}",
+             /assets、/assets/{{aid}}、/automation、/automation/{{id}}、/markers、/markers/{{id}}",
             args.path
         ))),
     }
@@ -69,22 +71,29 @@ fn parse_query_path(path: &str) -> Result<Vec<&str>, CommandError> {
         .collect();
     if segments.is_empty() {
         return Err(CommandError::InvalidArgs(
-            "查询路径不能为空，请指定如 /tracks、/buses、/groups、/assets 或 /automation"
+            "查询路径不能为空，请指定如 /tracks、/buses、/groups、/assets、/automation 或 /markers"
                 .to_owned(),
         ));
     }
     Ok(segments)
 }
 
-fn query_tracks(project: &Project, args: &ProjectQueryArgs) -> Result<Value, CommandError> {
-    let total = project.tracks.len();
-    let (start, end, limit) = paginate_bounds(
+fn page_bounds(
+    total: usize,
+    args: &ProjectQueryArgs,
+) -> Result<(usize, usize, usize), CommandError> {
+    paginate_bounds(
         total,
         args.offset,
         args.limit,
         DEFAULT_QUERY_LIMIT,
         MAX_QUERY_LIMIT,
-    )?;
+    )
+}
+
+fn query_tracks(project: &Project, args: &ProjectQueryArgs) -> Result<Value, CommandError> {
+    let total = project.tracks.len();
+    let (start, end, limit) = page_bounds(total, args)?;
     let items: Vec<Value> = project.tracks[start..end]
         .iter()
         .map(|track| summarize_track(track, count_track_notes(track)))
@@ -132,13 +141,7 @@ fn query_track_clips(
 ) -> Result<Value, CommandError> {
     let track = find_track_by_str(project, raw_track_id)?;
     let total = track.clips.len();
-    let (start, end, limit) = paginate_bounds(
-        total,
-        args.offset,
-        args.limit,
-        DEFAULT_QUERY_LIMIT,
-        MAX_QUERY_LIMIT,
-    )?;
+    let (start, end, limit) = page_bounds(total, args)?;
     let items: Vec<Value> = track.clips[start..end].iter().map(summarize_clip).collect();
 
     Ok(json!({
@@ -169,13 +172,7 @@ fn query_clip(
     match &clip.content {
         ClipContent::Midi { notes } => {
             let total = notes.len();
-            let (start, end, limit) = paginate_bounds(
-                total,
-                args.offset,
-                args.limit,
-                DEFAULT_QUERY_LIMIT,
-                MAX_QUERY_LIMIT,
-            )?;
+            let (start, end, limit) = page_bounds(total, args)?;
             Ok(json!({
                 "path": args.path,
                 "track_id": track.id,
@@ -226,13 +223,7 @@ fn query_clip(
 
 fn query_buses(project: &Project, args: &ProjectQueryArgs) -> Result<Value, CommandError> {
     let total = project.buses.len();
-    let (start, end, limit) = paginate_bounds(
-        total,
-        args.offset,
-        args.limit,
-        DEFAULT_QUERY_LIMIT,
-        MAX_QUERY_LIMIT,
-    )?;
+    let (start, end, limit) = page_bounds(total, args)?;
     let items: Vec<Value> = project.buses[start..end]
         .iter()
         .map(summarize_bus)
@@ -280,13 +271,7 @@ fn query_bus(
 fn query_groups(project: &Project, args: &ProjectQueryArgs) -> Result<Value, CommandError> {
     let all: Vec<&NodeGroup> = project.groups.values().collect();
     let total = all.len();
-    let (start, end, limit) = paginate_bounds(
-        total,
-        args.offset,
-        args.limit,
-        DEFAULT_QUERY_LIMIT,
-        MAX_QUERY_LIMIT,
-    )?;
+    let (start, end, limit) = page_bounds(total, args)?;
     let items: Vec<Value> = all[start..end]
         .iter()
         .copied()
@@ -322,13 +307,7 @@ fn query_group(
 fn query_assets(project: &Project, args: &ProjectQueryArgs) -> Result<Value, CommandError> {
     let all: Vec<_> = project.assets.values().collect();
     let total = all.len();
-    let (start, end, limit) = paginate_bounds(
-        total,
-        args.offset,
-        args.limit,
-        DEFAULT_QUERY_LIMIT,
-        MAX_QUERY_LIMIT,
-    )?;
+    let (start, end, limit) = page_bounds(total, args)?;
     let mut items = Vec::with_capacity(end - start);
     for asset in &all[start..end] {
         items.push(to_json(*asset)?);
@@ -362,13 +341,7 @@ fn query_asset(
 
 fn query_automation(project: &Project, args: &ProjectQueryArgs) -> Result<Value, CommandError> {
     let total = project.automation.len();
-    let (start, end, limit) = paginate_bounds(
-        total,
-        args.offset,
-        args.limit,
-        DEFAULT_QUERY_LIMIT,
-        MAX_QUERY_LIMIT,
-    )?;
+    let (start, end, limit) = page_bounds(total, args)?;
     let mut items = Vec::with_capacity(end - start);
     for lane in &project.automation[start..end] {
         if args.detailed {
@@ -399,14 +372,7 @@ fn query_automation_lane(
         )));
     };
     let total = lane.points.len();
-    let (start, end, limit) = paginate_bounds(
-        total,
-        args.offset,
-        args.limit,
-        DEFAULT_QUERY_LIMIT,
-        MAX_QUERY_LIMIT,
-    )?;
-
+    let (start, end, limit) = page_bounds(total, args)?;
     Ok(json!({
         "path": args.path,
         "lane": {
@@ -418,6 +384,40 @@ fn query_automation_lane(
             "limit": limit,
             "points": &lane.points[start..end],
         }
+    }))
+}
+
+fn query_markers(project: &Project, args: &ProjectQueryArgs) -> Result<Value, CommandError> {
+    let total = project.markers.len();
+    let (start, end, limit) = page_bounds(total, args)?;
+    let mut items = Vec::with_capacity(end - start);
+    for marker in &project.markers[start..end] {
+        items.push(to_json(marker)?);
+    }
+
+    Ok(json!({
+        "path": args.path,
+        "total": total,
+        "offset": args.offset,
+        "limit": limit,
+        "items": items,
+    }))
+}
+
+fn query_marker(
+    project: &Project,
+    raw_marker_id: &str,
+    args: &ProjectQueryArgs,
+) -> Result<Value, CommandError> {
+    let marker_id = MarkerId::new(raw_marker_id)?;
+    let Some(marker) = project.find_marker(&marker_id) else {
+        return Err(CommandError::NotFound(format!(
+            "段落标记 `{marker_id}` 不存在"
+        )));
+    };
+    Ok(json!({
+        "path": args.path,
+        "marker": to_json(marker)?,
     }))
 }
 

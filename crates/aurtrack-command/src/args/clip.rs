@@ -124,3 +124,49 @@ pub struct NoteDeleteArgs {
     #[serde(default)]
     pub note_ids: Option<Vec<NoteId>>,
 }
+
+/// `clip.split` 参数：在指定音乐刻处将 MIDI 或音频片段拆分为左右两段。
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ClipSplitArgs {
+    pub track_id: TrackId,
+    pub clip_id: ClipId,
+    /// 拆分时间刻（960 PPQ），必须严格落在片段 `(start, start + duration)` 开区间内。
+    pub split_tick: Tick,
+    /// 可选右半段片段 ID；缺省时自动生成 ULID。
+    #[serde(default)]
+    pub right_clip_id: Option<ClipId>,
+}
+
+/// `note.quantize` 参数：按网格、强度、摇摆与人性化参数量化 MIDI 片段中的音符。
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NoteQuantizeArgs {
+    pub track_id: TrackId,
+    pub clip_id: ClipId,
+    /// 可选目标音符 ID 列表；缺省或为空数组时量化片段内全部音符。
+    #[serde(default)]
+    pub note_ids: Option<Vec<NoteId>>,
+    /// 量化网格步长（单位 960 PPQ `Tick`，必须 `>= 1`）。
+    #[schemars(range(min = 1))]
+    pub grid_ticks: i64,
+    /// 量化吸附强度（`0.0..=1.0`），缺省为 `1.0`。
+    #[serde(default)]
+    #[schemars(range(min = 0.0, max = 1.0))]
+    pub strength: Option<f64>,
+    /// 奇数网格步摇摆偏移比例（`0.0..=0.75`），缺省为 `0.0`。
+    #[serde(default)]
+    #[schemars(range(min = 0.0, max = 0.75))]
+    pub swing: Option<f64>,
+    /// 是否同步量化音符结束刻；缺省为 `false`。
+    #[serde(default)]
+    pub quantize_end: Option<bool>,
+    /// 时间人性化最大抖动幅度（单位 `Tick`，范围 `0..=120`），缺省为 `0`。
+    #[serde(default)]
+    #[schemars(range(min = 0, max = 120))]
+    pub humanize_tick: Option<i64>,
+    /// 力度人性化最大抖动幅度（范围 `0.0..=0.5`），缺省为 `0.0`。
+    #[serde(default)]
+    #[schemars(range(min = 0.0, max = 0.5))]
+    pub humanize_velocity: Option<f64>,
+}

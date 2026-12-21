@@ -4,11 +4,12 @@ use schemars::schema::RootSchema;
 use schemars::{JsonSchema, schema_for};
 
 use crate::args::{
-    BusCreateArgs, BusDeleteArgs, BusUpdateArgs, ClipCreateArgs, ClipDeleteArgs, ClipUpdateArgs,
-    EmptyArgs, NoteAddArgs, NoteDeleteArgs, NoteUpdateArgs, ProjectCreateArgs,
-    ProjectExportArchiveArgs, ProjectImportArchiveArgs, ProjectOpenArgs, ProjectQueryArgs,
-    ProjectSaveArgs, ProjectUpdateArgs, SystemDescribeArgs, SystemNodeTypesArgs, TrackCreateArgs,
-    TrackDeleteArgs, TrackSendSetArgs, TrackUnfreezeArgs, TrackUpdateArgs, TransactionBatchArgs,
+    BusCreateArgs, BusDeleteArgs, BusUpdateArgs, ClipCreateArgs, ClipDeleteArgs, ClipSplitArgs,
+    ClipUpdateArgs, EmptyArgs, MarkerCreateArgs, MarkerDeleteArgs, MarkerUpdateArgs, NoteAddArgs,
+    NoteDeleteArgs, NoteQuantizeArgs, NoteUpdateArgs, ProjectCreateArgs, ProjectExportArchiveArgs,
+    ProjectImportArchiveArgs, ProjectOpenArgs, ProjectQueryArgs, ProjectSaveArgs,
+    ProjectUpdateArgs, SystemDescribeArgs, SystemNodeTypesArgs, TrackCreateArgs, TrackDeleteArgs,
+    TrackSendSetArgs, TrackUnfreezeArgs, TrackUpdateArgs, TransactionBatchArgs,
 };
 use crate::protocol::{CommandRoute as Route, CommandSpec, UndoPolicy as Undo};
 use crate::registry::cmd_ids;
@@ -80,7 +81,7 @@ const CORE_HEAD_COMMANDS: &[CommandSpec] = &[
         Route::Document,
         Undo::None,
         ProjectQueryArgs,
-        "按寻址路径与分页查询轨道、片段、总线、节点组、媒体素材或自动化通道"
+        "按寻址路径与分页查询轨道、片段、总线、节点组、媒体素材、自动化通道或段落标记"
     ),
     entry!(
         cmd_ids::PROJECT_UPDATE,
@@ -214,6 +215,14 @@ const CORE_TAIL_COMMANDS: &[CommandSpec] = &[
         "更新片段名称、时间范围或音频偏移增益与淡入淡出"
     ),
     entry!(
+        cmd_ids::CLIP_SPLIT,
+        "aurtrack_clip_split",
+        Route::Document,
+        Undo::Snapshot,
+        ClipSplitArgs,
+        "在指定音乐刻处将 MIDI 或音频片段无损拆分为左右两段"
+    ),
+    entry!(
         cmd_ids::NOTE_ADD,
         "aurtrack_note_add",
         Route::Document,
@@ -236,6 +245,38 @@ const CORE_TAIL_COMMANDS: &[CommandSpec] = &[
         Undo::Snapshot,
         NoteDeleteArgs,
         "按单个 ID 或批量 ID 数组删除 MIDI 片段中的音符"
+    ),
+    entry!(
+        cmd_ids::NOTE_QUANTIZE,
+        "aurtrack_note_quantize",
+        Route::Document,
+        Undo::Snapshot,
+        NoteQuantizeArgs,
+        "按网格、强度、摇摆与人性化参数量化 MIDI 片段中的音符"
+    ),
+    entry!(
+        cmd_ids::MARKER_CREATE,
+        "aurtrack_marker_create",
+        Route::Document,
+        Undo::Snapshot,
+        MarkerCreateArgs,
+        "在指定音乐刻新建工程时间线段落标记"
+    ),
+    entry!(
+        cmd_ids::MARKER_UPDATE,
+        "aurtrack_marker_update",
+        Route::Document,
+        Undo::CoalesceByGesture,
+        MarkerUpdateArgs,
+        "更新工程段落标记的名称、时间刻或语义标签色（支持手势合并撤销）"
+    ),
+    entry!(
+        cmd_ids::MARKER_DELETE,
+        "aurtrack_marker_delete",
+        Route::Document,
+        Undo::Snapshot,
+        MarkerDeleteArgs,
+        "删除指定的工程时间线段落标记"
     ),
     entry!(
         cmd_ids::HISTORY_UNDO,

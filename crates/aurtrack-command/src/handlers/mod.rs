@@ -1,6 +1,7 @@
 pub(crate) mod automation;
 pub(crate) mod batch;
 pub(crate) mod clip;
+pub(crate) mod clip_edit;
 pub(crate) mod device;
 pub(crate) mod device_manage;
 pub(crate) mod group;
@@ -9,6 +10,7 @@ pub(crate) mod group_params;
 pub(crate) mod group_unwrap;
 pub(crate) mod group_wires;
 pub(crate) mod group_wrap;
+pub(crate) mod marker;
 pub(crate) mod project;
 pub(crate) mod query;
 pub(crate) mod summary;
@@ -139,9 +141,14 @@ pub(crate) fn is_project_mutation(cmd: &str) -> bool {
             | cmd_ids::CLIP_CREATE
             | cmd_ids::CLIP_DELETE
             | cmd_ids::CLIP_UPDATE
+            | cmd_ids::CLIP_SPLIT
             | cmd_ids::NOTE_ADD
             | cmd_ids::NOTE_UPDATE
             | cmd_ids::NOTE_DELETE
+            | cmd_ids::NOTE_QUANTIZE
+            | cmd_ids::MARKER_CREATE
+            | cmd_ids::MARKER_UPDATE
+            | cmd_ids::MARKER_DELETE
             | cmd_ids::AUTOMATION_LANE_CREATE
             | cmd_ids::AUTOMATION_LANE_DELETE
             | cmd_ids::AUTOMATION_LANE_SET_ENABLED
@@ -195,9 +202,14 @@ pub(crate) fn execute_project_mutation(
         cmd_ids::CLIP_CREATE => clip::handle_clip_create(project, args),
         cmd_ids::CLIP_DELETE => clip::handle_clip_delete(project, args),
         cmd_ids::CLIP_UPDATE => clip::handle_clip_update(project, args),
+        cmd_ids::CLIP_SPLIT => clip_edit::handle_clip_split(project, args),
         cmd_ids::NOTE_ADD => clip::handle_note_add(project, args),
         cmd_ids::NOTE_UPDATE => clip::handle_note_update(project, args),
         cmd_ids::NOTE_DELETE => clip::handle_note_delete(project, args),
+        cmd_ids::NOTE_QUANTIZE => clip_edit::handle_note_quantize(project, args),
+        cmd_ids::MARKER_CREATE => marker::handle_marker_create(project, args),
+        cmd_ids::MARKER_UPDATE => marker::handle_marker_update(project, args),
+        cmd_ids::MARKER_DELETE => marker::handle_marker_delete(project, args),
         cmd_ids::AUTOMATION_LANE_CREATE => automation::handle_automation_lane_create(project, args),
         cmd_ids::AUTOMATION_LANE_DELETE => automation::handle_automation_lane_delete(project, args),
         cmd_ids::AUTOMATION_LANE_SET_ENABLED => {

@@ -2,6 +2,7 @@ pub mod automation;
 pub mod clip;
 pub mod device;
 pub mod group;
+pub mod marker;
 pub mod project;
 pub mod runtime;
 pub mod track;
@@ -18,8 +19,8 @@ pub use self::automation::{
     AutomationPointUpdateArgs,
 };
 pub use self::clip::{
-    ClipCreateArgs, ClipDeleteArgs, ClipUpdateArgs, NoteAddArgs, NoteDeleteArgs, NoteInput,
-    NoteUpdateArgs,
+    ClipCreateArgs, ClipDeleteArgs, ClipSplitArgs, ClipUpdateArgs, NoteAddArgs, NoteDeleteArgs,
+    NoteInput, NoteQuantizeArgs, NoteUpdateArgs,
 };
 pub use self::device::{
     DeviceAddClapArgs, DeviceAddGroupArgs, DeviceRebindGroupArgs, DeviceRemoveArgs,
@@ -31,6 +32,7 @@ pub use self::group::{
     GroupSetConnectionMutedArgs, GroupSetGraphArgs, GroupSetInterfaceArgs, GroupSetNodeBypassArgs,
     GroupSetNodeParamArgs, GroupUnwrapNodeArgs, GroupWrapSelectionArgs,
 };
+pub use self::marker::{MarkerCreateArgs, MarkerDeleteArgs, MarkerUpdateArgs};
 pub use self::project::{
     ProjectCreateArgs, ProjectExportArchiveArgs, ProjectImportArchiveArgs, ProjectOpenArgs,
     ProjectQueryArgs, ProjectSaveArgs, ProjectUpdateArgs,

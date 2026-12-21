@@ -55,10 +55,16 @@ pub mod cmd_ids {
     pub const CLIP_CREATE: &str = "clip.create";
     pub const CLIP_DELETE: &str = "clip.delete";
     pub const CLIP_UPDATE: &str = "clip.update";
+    pub const CLIP_SPLIT: &str = "clip.split";
 
     pub const NOTE_ADD: &str = "note.add";
     pub const NOTE_UPDATE: &str = "note.update";
     pub const NOTE_DELETE: &str = "note.delete";
+    pub const NOTE_QUANTIZE: &str = "note.quantize";
+
+    pub const MARKER_CREATE: &str = "marker.create";
+    pub const MARKER_UPDATE: &str = "marker.update";
+    pub const MARKER_DELETE: &str = "marker.delete";
 
     pub const AUTOMATION_LANE_CREATE: &str = "automation.lane_create";
     pub const AUTOMATION_LANE_DELETE: &str = "automation.lane_delete";

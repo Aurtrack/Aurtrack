@@ -42,6 +42,7 @@ pub(crate) fn build_project_summary(project: &Project, project_dir: Option<&Path
         "loop_end": project.loop_end,
         "master": project.master,
         "automation_lane_count": project.automation.len(),
+        "marker_count": project.markers.len(),
         "counts": {
             "tracks": project.tracks.len(),
             "buses": project.buses.len(),
