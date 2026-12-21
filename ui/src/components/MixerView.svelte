@@ -5,9 +5,11 @@
   import { daw } from '../lib/stores/daw.svelte';
   import { MASTER_BUS_ID, isMidiTrack } from '../lib/stores/dawHelpers';
   import { telemetry } from '../lib/stores/telemetry.svelte';
+  import MasterMeterPanel from './MasterMeterPanel.svelte';
   import MixerStrip from './MixerStrip.svelte';
 
   const project = $derived(daw.project);
+  let showAnalyzer = $state(true);
 </script>
 
 <section class="mixer-view">
@@ -15,6 +17,14 @@
     <span class="index">04</span>
     <span class="title">{daw.t('mixer.title')}</span>
     <span class="rule"></span>
+    <button
+      type="button"
+      class="mini"
+      class:active={showAnalyzer}
+      onclick={() => (showAnalyzer = !showAnalyzer)}
+    >
+      {daw.t('meter.toggle')}
+    </button>
     <button type="button" class="mini" onclick={() => void daw.createBus()}>
       {daw.t('mixer.addBus')}
     </button>
@@ -63,6 +73,10 @@
         onPreview={(g, p) => dawApi.previewMasterMixer(g, p, project.master.muted)}
         onCommitMixer={(patch, gid) => daw.updateBus(MASTER_BUS_ID, patch, gid)}
       />
+
+      {#if showAnalyzer}
+        <MasterMeterPanel />
+      {/if}
     </div>
   {/if}
 </section>

@@ -9,8 +9,9 @@
     ticksPerBar,
   } from '../lib/math/timelineMath';
   import { daw } from '../lib/stores/daw.svelte';
+  import { resetLoudnessMeter } from '../lib/stores/dawM5Editing';
   import { recording } from '../lib/stores/recording.svelte';
-  import { telemetry } from '../lib/stores/telemetry.svelte';
+  import { formatLufs, telemetry } from '../lib/stores/telemetry.svelte';
   import NumberField from './NumberField.svelte';
   import ProgressScrubber from './ProgressScrubber.svelte';
   import RecordingControls from './RecordingControls.svelte';
@@ -59,6 +60,8 @@
   const signature = $derived(
     project ? `${project.time_sig_num}/${project.time_sig_den}` : '4/4',
   );
+  const lufsHot = $derived(telemetry.lufsIntegrated > -9);
+  const lufsTarget = $derived(telemetry.lufsIntegrated >= -16 && telemetry.lufsIntegrated <= -12);
 
   function handleSignatureChange(event: Event): void {
     const [numerator, denominator] = (event.currentTarget as HTMLSelectElement).value
@@ -135,6 +138,20 @@
         <span class="clock">{currentClock} / {endClock}</span>
       </div>
     </div>
+
+    <button
+      type="button"
+      class="lufs-badge mono"
+      class:is-target={lufsTarget && !lufsHot}
+      class:is-hot={lufsHot}
+      title={daw.t('meter.resetTitle')}
+      onclick={() => void resetLoudnessMeter()}
+    >
+      <span class="lufs-tag">LUFS</span>
+      <span class="lufs-pair"><em>M</em> {formatLufs(telemetry.lufsMomentary)}</span>
+      <span class="lufs-sep" aria-hidden="true">|</span>
+      <span class="lufs-pair"><em>I</em> {formatLufs(telemetry.lufsIntegrated)}</span>
+    </button>
 
     <RecordingControls />
 
@@ -349,4 +366,12 @@
     width: 100%;
     text-overflow: ellipsis;
   }
+
+  .lufs-badge { width: 100%; height: 23px; padding: 0 8px; justify-content: space-between; background: var(--pane-head); border: 1px solid var(--line); font-size: 10px; color: var(--ink); }
+  .lufs-badge.is-target { border-color: var(--blue); background: var(--blue-tint); color: var(--blue-dark); }
+  .lufs-badge.is-hot { border-color: var(--danger); background: var(--danger-tint); color: var(--danger); }
+  .lufs-tag { font-size: 9px; font-weight: 700; letter-spacing: 0.06em; color: var(--muted); }
+  .lufs-pair { font-weight: 600; }
+  .lufs-pair em { font-style: normal; color: var(--muted); font-weight: 400; margin-right: 2px; }
+  .lufs-sep { color: var(--line-strong); }
 </style>

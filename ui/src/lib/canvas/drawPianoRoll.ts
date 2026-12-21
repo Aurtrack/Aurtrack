@@ -10,6 +10,7 @@ import {
   velocityToY,
   visiblePitchRange,
 } from '../math/pianoRollMath';
+import { isPitchInScale, isScaleRoot, type ScaleId } from '../math/pianoScale';
 import { PPQ, tickToX, ticksPerBeat, visibleTickRange } from '../math/timelineMath';
 
 export interface NoteDragPreview {
@@ -19,6 +20,13 @@ export interface NoteDragPreview {
   startTick: number;
   durationTick: number;
   velocity: number;
+}
+
+export interface MarqueeRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
 }
 
 const MONO_FONT = '"Cascadia Mono", Consolas, "Microsoft YaHei", monospace';
@@ -175,6 +183,9 @@ export function drawPianoGridCanvas(args: {
   dragPreview: NoteDragPreview | null;
   playheadTick: number;
   scrubbing?: boolean;
+  scaleRoot?: number;
+  scaleId?: ScaleId;
+  marqueeRect?: MarqueeRect | null;
 }): void {
   const {
     ctx,
@@ -191,16 +202,34 @@ export function drawPianoGridCanvas(args: {
     dragPreview,
     playheadTick,
     scrubbing = false,
+    scaleRoot = 0,
+    scaleId = 'off',
+    marqueeRect = null,
   } = args;
 
   ctx.clearRect(0, 0, width, height);
   const { minPitch, maxPitch } = visiblePitchRange(scrollY, height, rowHeight);
   const { startTick, endTick } = visibleTickRange(scrollX, width, pxPerTick, 32);
+  const hasScale = scaleId !== 'off';
 
   for (let pitch = minPitch; pitch <= maxPitch; pitch += 1) {
     const y = pitchToY(pitch, rowHeight, scrollY);
-    ctx.fillStyle = isBlackKey(pitch) ? '#eef0f3' : '#ffffff';
-    ctx.fillRect(0, y, width, rowHeight);
+    if (hasScale) {
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, y, width, rowHeight);
+      if (isScaleRoot(pitch, scaleRoot, scaleId)) {
+        ctx.fillStyle = 'rgba(47, 95, 208, 0.09)';
+        ctx.fillRect(0, y, width, rowHeight);
+        ctx.fillStyle = '#2f5fd0';
+        ctx.fillRect(0, y, 3, rowHeight);
+      } else if (!isPitchInScale(pitch, scaleRoot, scaleId)) {
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.075)';
+        ctx.fillRect(0, y, width, rowHeight);
+      }
+    } else {
+      ctx.fillStyle = isBlackKey(pitch) ? '#eef0f3' : '#ffffff';
+      ctx.fillRect(0, y, width, rowHeight);
+    }
     ctx.strokeStyle = pitch % 12 === 0 ? '#b8c0cb' : '#e2e6ec';
     ctx.lineWidth = 1;
     ctx.beginPath();
@@ -271,6 +300,22 @@ export function drawPianoGridCanvas(args: {
       scrollY,
       true,
     );
+  }
+
+  if (marqueeRect && (marqueeRect.w > 1 || marqueeRect.h > 1)) {
+    ctx.save();
+    ctx.fillStyle = 'rgba(47, 95, 208, 0.12)';
+    ctx.fillRect(marqueeRect.x, marqueeRect.y, marqueeRect.w, marqueeRect.h);
+    ctx.strokeStyle = '#2f5fd0';
+    ctx.lineWidth = 1;
+    ctx.setLineDash([4, 3]);
+    ctx.strokeRect(
+      Math.round(marqueeRect.x) + 0.5,
+      Math.round(marqueeRect.y) + 0.5,
+      Math.max(1, Math.round(marqueeRect.w) - 1),
+      Math.max(1, Math.round(marqueeRect.h) - 1),
+    );
+    ctx.restore();
   }
 
   // 播放头投影到当前片段局部时间轴。

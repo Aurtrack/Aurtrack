@@ -293,6 +293,11 @@ export const dawApi = {
     return unwrapResult(await commands.getRecordingStatus());
   },
 
+  async resetLoudnessMeter(): Promise<void> {
+    if (!isTauriRuntime()) return;
+    unwrapResult(await commands.resetLoudnessMeter());
+  },
+
   async scanPlugins(searchPaths: string[]): Promise<PluginScanResultDto> {
     if (!isTauriRuntime()) {
       return createDemoPluginScan();

@@ -227,6 +227,7 @@ export function createDemoBootstrap(): DesktopBootstrapDto {
         is_builtin: true,
       })),
       automation: [],
+      markers: [],
     },
   };
 }

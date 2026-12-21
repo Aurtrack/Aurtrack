@@ -11,6 +11,7 @@ import {
   type AutomationPointRef,
 } from './drawAutomation';
 import { drawTimelineClip, type FadeEdge, type TimelineFadePreview } from './drawTimelineClips';
+import { drawTimelineMarkers, type TimelineMarkerPreview } from './drawTimelineMarkers';
 
 export interface TimelineDragPreview {
   trackId: string;
@@ -44,6 +45,8 @@ export interface TimelineRenderParams {
   dragPreview: TimelineDragPreview | null;
   fadePreview?: TimelineFadePreview | null;
   loopPreview: TimelineLoopPreview | null;
+  markerPreview?: TimelineMarkerPreview | null;
+  hoveredMarkerId?: string | null;
   hoveredPoint: AutomationPointRef | null;
   draggedPoint: AutomationPointRef | null;
   livePointOverride: AutomationPointOverride | null;
@@ -63,6 +66,7 @@ export function drawTimelineCanvas(params: TimelineRenderParams): void {
     ctx, width, height, project, pxPerTick, scrollX, scrollY, rulerHeight, rows, laneById,
     playheadTick, scrubbing, selectedTrackId, selectedClipId, hoveredClipId = null,
     hoveredFade = null, dragPreview, fadePreview = null, loopPreview,
+    markerPreview = null, hoveredMarkerId = null,
     hoveredPoint, draggedPoint, livePointOverride, hoveredLaneId, emptyText, autoEmptyText, requestTile,
   } = params;
 
@@ -155,12 +159,19 @@ export function drawTimelineCanvas(params: TimelineRenderParams): void {
   if (loopActive && loopEnd > loopStart) {
     drawLoopGuides(ctx, width, height, rulerHeight, loopStart, loopEnd, pxPerTick, scrollX);
   }
+  const markers = project.markers ?? [];
+  drawTimelineMarkers(ctx, markers, {
+    width, height, rulerHeight, pxPerTick, scrollX, markerPreview, hoveredMarkerId, layer: 'guides',
+  });
   ctx.restore();
 
   drawRuler(
     ctx, width, project, loopStart, loopEnd, loopActive,
     startTick, endTick, barTicks, beatTicks, pxPerTick, scrollX, rulerHeight,
   );
+  drawTimelineMarkers(ctx, markers, {
+    width, height, rulerHeight, pxPerTick, scrollX, markerPreview, hoveredMarkerId, layer: 'flags',
+  });
   drawPlayhead(ctx, width, height, playheadTick, pxPerTick, scrollX, scrubbing);
 }
 

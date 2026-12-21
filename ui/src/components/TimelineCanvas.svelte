@@ -6,6 +6,7 @@
   import {
     hitTestFadeHandle, type FadeEdge, type TimelineFadePreview,
   } from '../lib/canvas/drawTimelineClips';
+  import { hitTestMarkerFlag, type TimelineMarkerPreview } from '../lib/canvas/drawTimelineMarkers';
   import {
     beginAutomationPointDrag, commitAutomationPointDrag, handleAutomationContextMenu,
     handleAutomationDoubleClick, hitTestAutomationRow, stepAutomationPointDrag,
@@ -15,21 +16,32 @@
     commitBaseTimelineDrag, scrubTickFromX, startClipDrag, startFadeDrag, startLoopDrag,
     stepBaseTimelineDrag, type BaseTimelineDrag,
   } from '../lib/canvas/timelineDrag';
+  import { nextGestureId } from '../lib/gesture';
+  import { isEditableElement } from '../lib/math/keyboardPiano';
   import {
     DEFAULT_AUTO_LANE_HEIGHT, DEFAULT_TRACK_ROW_HEIGHT, buildTimelineRows,
     findRowAtContentY, visibleRows, type TimelineRowLayout,
   } from '../lib/math/timelineLayout';
   import {
-    PPQ, hitTestClip, hitTestLoopEdge, isPlayheadScrubHit, snapTick, ticksPerBar, xToTick,
+    PPQ, formatBarBeatTick, hitTestClip, hitTestLoopEdge, isPlayheadScrubHit, snapTick, ticksPerBar, xToTick,
   } from '../lib/math/timelineMath';
   import { daw } from '../lib/stores/daw.svelte';
   import { buildTrackLaneMap } from '../lib/stores/dawAutomation';
+  import {
+    MARKER_COLOR_TAGS, createMarker, deleteMarker, splitSelectedClipAtPlayhead, updateMarker,
+  } from '../lib/stores/dawM5Editing';
   import { telemetry } from '../lib/stores/telemetry.svelte';
   import AutomationLaneControls from './AutomationLaneControls.svelte';
   import ProgressScrubber from './ProgressScrubber.svelte';
 
   const RULER_HEIGHT = 26;
 
+  type MarkerDrag = {
+    kind: 'marker'; markerId: string; origTick: number; startX: number; moved: boolean;
+    gestureId: string; preview: TimelineMarkerPreview;
+  };
+
+  let panelEl = $state<HTMLElement | null>(null);
   let containerEl = $state<HTMLDivElement | null>(null);
   let canvasEl = $state<HTMLCanvasElement | null>(null);
   let viewportW = $state(760);
@@ -39,32 +51,31 @@
   let scrollY = $state(0);
   let hoverCursor = $state('crosshair');
 
-  let dragState = $state<BaseTimelineDrag | AutomationPointDrag | null>(null);
+  let dragState = $state<BaseTimelineDrag | AutomationPointDrag | MarkerDrag | null>(null);
   let expandedTrackIds = $state<Set<string>>(new Set());
   let showExtraLanes = $state(true);
   let hoveredPoint = $state<AutomationPointRef | null>(null);
   let hoveredLaneId = $state<string | null>(null);
   let hoveredClipId = $state<string | null>(null);
   let hoveredFade = $state<{ clipId: string; edge: FadeEdge } | null>(null);
+  let hoveredMarkerId = $state<string | null>(null);
   let pendingAutoOverride = $state<AutomationPointOverride | null>(null);
   let pendingFadeOverride = $state<TimelineFadePreview | null>(null);
+  let pendingMarkerOverride = $state<TimelineMarkerPreview | null>(null);
 
   const project = $derived(daw.project);
   const gridTicks = $derived(PPQ / 2);
+  const canSplitClip = $derived(Boolean(daw.selectedClipContext && !daw.selectedClipContext.track.frozen));
+  const sortedMarkers = $derived(project ? [...project.markers].sort((a, b) => a.tick - b.tick) : []);
   const scrubbing = $derived(dragState?.kind === 'scrub' || telemetry.isScrubbing);
   const laneMap = $derived(
-    project
-      ? buildTrackLaneMap(project)
+    project ? buildTrackLaneMap(project)
       : { trackLaneIds: new Map<string, string[]>(), extraLaneRows: [], laneById: new Map() },
   );
   const layout = $derived(
     buildTimelineRows(
-      project ? project.tracks.map((t) => t.id) : [],
-      expandedTrackIds,
-      laneMap.trackLaneIds,
-      showExtraLanes ? laneMap.extraLaneRows : [],
-      DEFAULT_TRACK_ROW_HEIGHT,
-      DEFAULT_AUTO_LANE_HEIGHT,
+      project ? project.tracks.map((t) => t.id) : [], expandedTrackIds, laneMap.trackLaneIds,
+      showExtraLanes ? laneMap.extraLaneRows : [], DEFAULT_TRACK_ROW_HEIGHT, DEFAULT_AUTO_LANE_HEIGHT,
     ),
   );
   const livePointOverride = $derived<AutomationPointOverride | null>(
@@ -76,9 +87,7 @@
     visibleRows(layout.rows, scrollY, Math.max(0, viewportH - RULER_HEIGHT)).some((r) => r.kind === 'automation'),
   );
   const headerMeta = $derived(
-    project
-      ? `${Math.round(project.tempo_bpm)} BPM · ${project.time_sig_num}/${project.time_sig_den} · ${project.tracks.length} TRK`
-      : '—',
+    project ? `${Math.round(project.tempo_bpm)} BPM · ${project.time_sig_num}/${project.time_sig_den} · ${project.tracks.length} TRK` : '—',
   );
 
   $effect(() => {
@@ -129,6 +138,8 @@
       dragPreview: dragState?.kind === 'clip' ? dragState.preview : null,
       fadePreview: dragState?.kind === 'fade' ? dragState.preview : pendingFadeOverride,
       loopPreview: dragState?.kind === 'loop' ? dragState.preview : null,
+      markerPreview: dragState?.kind === 'marker' ? dragState.preview : pendingMarkerOverride,
+      hoveredMarkerId,
       hoveredPoint, draggedPoint, livePointOverride, hoveredLaneId,
       emptyText: daw.t('timeline.empty'), autoEmptyText: daw.t('automation.empty'),
       requestTile: (assetId, level, startBin, count) => daw.requestWaveformTile(assetId, level, startBin, count),
@@ -140,46 +151,68 @@
     const rect = canvasEl?.getBoundingClientRect();
     return rect ? { x: event.clientX - rect.left, y: event.clientY - rect.top } : { x: 0, y: 0 };
   }
+  const rowAtY = (y: number): TimelineRowLayout | null =>
+    y < RULER_HEIGHT ? null : findRowAtContentY(layout.rows, y - RULER_HEIGHT + scrollY);
+  const autoViewport = (): AutomationViewportCtx => ({ pxPerTick, scrollX, scrollY, rulerHeight: RULER_HEIGHT, gridTicks });
+  const hitMarker = (x: number, y: number) =>
+    project ? hitTestMarkerFlag(project.markers, x, y, RULER_HEIGHT, pxPerTick, scrollX) : null;
 
-  function rowAtY(y: number): TimelineRowLayout | null {
-    return y < RULER_HEIGHT ? null : findRowAtContentY(layout.rows, y - RULER_HEIGHT + scrollY);
+  function clearHover(): void {
+    hoveredPoint = null; hoveredLaneId = null; hoveredClipId = null; hoveredFade = null; hoveredMarkerId = null;
   }
 
-  function autoViewport(): AutomationViewportCtx {
-    return { pxPerTick, scrollX, scrollY, rulerHeight: RULER_HEIGHT, gridTicks };
+  function handleSplitClip(): void {
+    if (daw.selectedClipContext?.track.frozen) return;
+    void splitSelectedClipAtPlayhead(telemetry.transportTick);
+  }
+
+  function handleAddMarker(): void {
+    if (!project) return;
+    const count = project.markers.length;
+    const color = MARKER_COLOR_TAGS[count % MARKER_COLOR_TAGS.length];
+    void createMarker(daw.t('timeline.markerDefaultName', { n: count + 1 }), snapTick(telemetry.transportTick, gridTicks), color);
+  }
+
+  function handleMarkerJump(event: Event): void {
+    const select = event.currentTarget as HTMLSelectElement;
+    const target = project?.markers.find((m) => m.id === select.value);
+    select.value = '';
+    if (!target) return;
+    void daw.seekTick(target.tick, { sendBackend: true, log: true });
+    const mx = target.tick * pxPerTick - scrollX;
+    if (mx < 24 || mx > viewportW - 24) scrollX = Math.max(0, target.tick * pxPerTick - viewportW * 0.25);
+  }
+
+  function handleKeyDown(event: KeyboardEvent): void {
+    if (event.defaultPrevented || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (isEditableElement(event.target)) return;
+    if (event.code === 'KeyS') { event.preventDefault(); handleSplitClip(); }
+    else if (event.code === 'KeyM') { event.preventDefault(); handleAddMarker(); }
   }
 
   function toggleSelectedTrackAuto(): void {
     const id = daw.selectedTrackId;
     if (!id) return;
     const next = new Set(expandedTrackIds);
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
+    if (next.has(id)) next.delete(id); else next.add(id);
     expandedTrackIds = next;
   }
 
   function toggleAllTracksAuto(): void {
     const ids = [...laneMap.trackLaneIds.keys()];
-    const allOpen = ids.length > 0 && ids.every((id) => expandedTrackIds.has(id));
-    expandedTrackIds = allOpen ? new Set() : new Set(ids);
+    expandedTrackIds = ids.length > 0 && ids.every((id) => expandedTrackIds.has(id)) ? new Set() : new Set(ids);
   }
 
   function handleLaneAdded(ownerTrackId: string | null): void {
-    if (ownerTrackId) {
-      const next = new Set(expandedTrackIds);
-      next.add(ownerTrackId);
-      expandedTrackIds = next;
-    } else {
-      showExtraLanes = true;
-    }
+    if (ownerTrackId) { const next = new Set(expandedTrackIds); next.add(ownerTrackId); expandedTrackIds = next; }
+    else showExtraLanes = true;
   }
 
   function updateHoverCursor(x: number, y: number): void {
     if (!project || dragState) return;
-    hoveredPoint = null;
-    hoveredLaneId = null;
-    hoveredClipId = null;
-    hoveredFade = null;
+    clearHover();
+    const markerHit = hitMarker(x, y);
+    if (markerHit) { hoveredMarkerId = markerHit.id; hoverCursor = 'grab'; return; }
     if (hitTestLoopEdge({
       pointerX: x, pointerY: y, rulerHeight: RULER_HEIGHT, loopEnabled: project.loop_enabled,
       loopStartTick: project.loop_start_tick, loopEndTick: project.loop_end_tick, pxPerTick, scrollX,
@@ -221,7 +254,20 @@
 
   function handlePointerDown(event: PointerEvent): void {
     if (!project || !canvasEl || event.button !== 0) return;
+    panelEl?.focus({ preventScroll: true });
     const { x, y } = pointerCoords(event);
+
+    const markerHit = hitMarker(x, y);
+    if (markerHit) {
+      dragState = {
+        kind: 'marker', markerId: markerHit.id, origTick: markerHit.tick, startX: x, moved: false,
+        gestureId: nextGestureId('marker-move'), preview: { markerId: markerHit.id, tick: markerHit.tick },
+      };
+      hoveredMarkerId = markerHit.id;
+      hoverCursor = 'grabbing';
+      canvasEl.setPointerCapture(event.pointerId);
+      return;
+    }
 
     const loopEdge = hitTestLoopEdge({
       pointerX: x, pointerY: y, rulerHeight: RULER_HEIGHT, loopEnabled: project.loop_enabled,
@@ -285,6 +331,14 @@
     const { x, y } = pointerCoords(event);
     const current = dragState;
     if (!current) { updateHoverCursor(x, y); return; }
+    if (current.kind === 'marker') {
+      if (!current.moved && Math.abs(x - current.startX) < 3) return;
+      const maxTick = project?.length_ticks ?? 3840 * 8;
+      const raw = xToTick(x, pxPerTick, scrollX);
+      const tick = Math.max(0, Math.min(maxTick, event.altKey ? raw : snapTick(raw, gridTicks)));
+      dragState = { ...current, moved: true, preview: { markerId: current.markerId, tick } };
+      return;
+    }
     dragState = current.kind === 'auto-point'
       ? stepAutomationPointDrag(current, laneMap.laneById.get(current.laneId), x, y, event.shiftKey, autoViewport())
       : stepBaseTimelineDrag(current, project, x, event.altKey, pxPerTick, scrollX, gridTicks);
@@ -297,6 +351,18 @@
     hoverCursor = 'crosshair';
     if (canvasEl?.hasPointerCapture(event.pointerId)) canvasEl.releasePointerCapture(event.pointerId);
     const { x, y } = pointerCoords(event);
+
+    if (active.kind === 'marker') {
+      if (active.moved && active.preview.tick !== active.origTick) {
+        pendingMarkerOverride = active.preview;
+        try { await updateMarker(active.markerId, { tick: active.preview.tick }, active.gestureId); }
+        finally { pendingMarkerOverride = null; }
+      } else if (!active.moved && event.type !== 'pointercancel') {
+        await daw.seekTick(active.origTick, { sendBackend: true, log: true });
+      }
+      updateHoverCursor(x, y);
+      return;
+    }
 
     if (active.kind === 'auto-point') {
       const changed = active.moved && (active.lastTick !== active.origTick || active.lastValue !== active.origValue);
@@ -322,6 +388,13 @@
   function handleDoubleClick(event: MouseEvent): void {
     if (!project) return;
     const { x, y } = pointerCoords(event);
+    const markerHit = hitMarker(x, y);
+    if (markerHit) {
+      const next = window.prompt(daw.t('timeline.markerRenamePrompt'), markerHit.name);
+      const trimmed = next?.trim();
+      if (trimmed && trimmed !== markerHit.name) void updateMarker(markerHit.id, { name: trimmed });
+      return;
+    }
     const row = rowAtY(y);
     if (!row) return;
     if (row.kind === 'automation') {
@@ -340,6 +413,13 @@
   function handleContextMenu(event: MouseEvent): void {
     if (!project) return;
     const { x, y } = pointerCoords(event);
+    const markerHit = hitMarker(x, y);
+    if (markerHit) {
+      event.preventDefault();
+      hoveredMarkerId = null;
+      void deleteMarker(markerHit.id);
+      return;
+    }
     const row = rowAtY(y);
     if (row?.kind !== 'automation') return;
     event.preventDefault();
@@ -349,10 +429,7 @@
 
   function handlePointerLeave(): void {
     if (dragState) return;
-    hoveredPoint = null;
-    hoveredLaneId = null;
-    hoveredClipId = null;
-    hoveredFade = null;
+    clearHover();
     hoverCursor = 'crosshair';
   }
 
@@ -372,11 +449,25 @@
   }
 </script>
 
-<section class="timeline-panel">
+<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+<section class="timeline-panel" aria-label={daw.t('timeline.title')} tabindex="0" bind:this={panelEl} onkeydown={handleKeyDown}>
   <div class="section-head">
     <span class="index">01</span>
     <span class="title">{daw.t('timeline.title')}</span>
     <span class="rule"></span>
+    <div class="tl-toolbar">
+      <button type="button" class="tl-btn" disabled={!canSplitClip} title={daw.t('timeline.splitTitle')} onclick={handleSplitClip}>{daw.t('timeline.split')}</button>
+      <button type="button" class="tl-btn" disabled={!project} title={daw.t('timeline.addMarkerTitle')} onclick={handleAddMarker}>{daw.t('timeline.addMarker')}</button>
+      {#if sortedMarkers.length > 0}
+        <select class="marker-select" aria-label={daw.t('timeline.markers')} title={daw.t('timeline.markers')} onchange={handleMarkerJump}>
+          <option value="">{daw.t('timeline.markers')} ({sortedMarkers.length})</option>
+          {#each sortedMarkers as m (m.id)}
+            <option value={m.id}>{m.name} · {formatBarBeatTick(m.tick, project?.time_sig_num ?? 4, project?.time_sig_den ?? 4).slice(0, 5)}</option>
+          {/each}
+        </select>
+      {/if}
+    </div>
     <span class="meta">{headerMeta}</span>
     <div class="zoom-group">
       <button type="button" class="mini-btn" title={daw.t('timeline.zoomOut')} onclick={() => (pxPerTick = Math.max(0.012, pxPerTick * 0.8))}>−</button>
@@ -386,45 +477,25 @@
   </div>
 
   <AutomationLaneControls
-    {project}
-    selectedTrack={daw.selectedTrack}
-    rows={layout.rows}
-    laneById={laneMap.laneById}
-    {expandedTrackIds}
-    {showExtraLanes}
-    trackLaneIds={laneMap.trackLaneIds}
-    extraLaneCount={laneMap.extraLaneRows.length}
-    rulerHeight={RULER_HEIGHT}
-    {scrollY}
-    {viewportH}
-    onToggleSelectedTrack={toggleSelectedTrackAuto}
-    onToggleAllTracks={toggleAllTracksAuto}
-    onToggleExtraLanes={() => (showExtraLanes = !showExtraLanes)}
-    onLaneAdded={handleLaneAdded}
+    {project} selectedTrack={daw.selectedTrack} rows={layout.rows} laneById={laneMap.laneById}
+    {expandedTrackIds} {showExtraLanes} trackLaneIds={laneMap.trackLaneIds}
+    extraLaneCount={laneMap.extraLaneRows.length} rulerHeight={RULER_HEIGHT} {scrollY} {viewportH}
+    onToggleSelectedTrack={toggleSelectedTrackAuto} onToggleAllTracks={toggleAllTracksAuto}
+    onToggleExtraLanes={() => (showExtraLanes = !showExtraLanes)} onLaneAdded={handleLaneAdded}
   >
     <div class="timeline-canvas-wrap" bind:this={containerEl}>
       <canvas
-        bind:this={canvasEl}
-        aria-label="Timeline Canvas"
-        style:width={`${viewportW}px`}
-        style:height={`${viewportH}px`}
-        style:cursor={hoverCursor}
-        onpointerdown={handlePointerDown}
-        onpointermove={handlePointerMove}
-        onpointerup={handlePointerUp}
-        onpointercancel={handlePointerUp}
-        onpointerleave={handlePointerLeave}
-        ondblclick={handleDoubleClick}
-        oncontextmenu={handleContextMenu}
-        onwheel={handleWheel}
+        bind:this={canvasEl} aria-label="Timeline Canvas"
+        style:width={`${viewportW}px`} style:height={`${viewportH}px`} style:cursor={hoverCursor}
+        onpointerdown={handlePointerDown} onpointermove={handlePointerMove}
+        onpointerup={handlePointerUp} onpointercancel={handlePointerUp}
+        onpointerleave={handlePointerLeave} ondblclick={handleDoubleClick}
+        oncontextmenu={handleContextMenu} onwheel={handleWheel}
       ></canvas>
     </div>
   </AutomationLaneControls>
 
-  <div class="scrubber-strip">
-    <ProgressScrubber compact />
-  </div>
-
+  <div class="scrubber-strip"><ProgressScrubber compact /></div>
   <footer class="section-foot">
     <span class="hint">{hoveredLaneId || hasVisibleAuto ? daw.t('automation.hint') : daw.t('timeline.hint')}</span>
   </footer>
@@ -435,6 +506,10 @@
     flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column;
     background: var(--sheet); overflow: hidden;
   }
+  .timeline-panel:focus { outline: none; }
+  .tl-toolbar { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
+  .tl-btn { height: 18px; padding: 0 6px; font-size: 9px; line-height: 1; }
+  .marker-select { height: 18px; max-width: 118px; padding: 0 4px; font-size: 9px; }
   .zoom-group { display: inline-flex; align-items: center; gap: 3px; }
   .mini-btn { padding: 0 5px; height: 18px; font-size: 11px; line-height: 1; }
   .zoom-val { min-width: 34px; text-align: center; font-size: 9px; color: var(--muted); }

@@ -10,6 +10,8 @@
     FADE_CURVES, msToProjectFrames, normalizeFadeCurve, projectFramesToMs, updateClipFades,
     type FadeCurveName,
   } from '../lib/stores/dawMidiFreeze';
+  import { splitSelectedClipAtPlayhead } from '../lib/stores/dawM5Editing';
+  import { telemetry } from '../lib/stores/telemetry.svelte';
   import NumberField from './NumberField.svelte';
 
   const FADE_CURVE_KEYS: Record<FadeCurveName, I18nKey> = {
@@ -43,6 +45,12 @@
     void daw.createClip(track.id, endOfLast, barTicks);
   }
 
+  function splitCurrentClip(): void {
+    if (!track || !selectedClip || track.frozen) return;
+    if (daw.selectedClipId !== selectedClip.id) daw.selectClip(track.id, selectedClip.id);
+    void splitSelectedClipAtPlayhead(telemetry.transportTick);
+  }
+
   function commitClipName(): void {
     if (!track || !selectedClip) return;
     const trimmed = clipNameDraft.trim();
@@ -70,6 +78,15 @@
         {track.name}
       </span>
       <span class="spacer"></span>
+      <button
+        type="button"
+        class="mini"
+        disabled={!selectedClip || track.frozen}
+        title={daw.t('timeline.splitTitle')}
+        onclick={splitCurrentClip}
+      >
+        {daw.t('timeline.split')}
+      </button>
       <button type="button" class="mini primary" onclick={addClipOnTrack}>
         {isAudioTrack(track) ? daw.t('clips.addAudio') : daw.t('clips.addMidi')}
       </button>
@@ -272,217 +289,65 @@
 
 <style>
   .clips-panel {
-    flex: 1;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-    background: var(--sheet);
-    overflow: hidden;
+    flex: 1; min-height: 0; display: flex; flex-direction: column;
+    background: var(--sheet); overflow: hidden;
   }
-
   .clips-toolbar {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    padding: 5px 10px;
-    border-bottom: 1px solid var(--line);
-    background: var(--pane-head);
-    flex-shrink: 0;
+    display: flex; align-items: center; gap: 6px; padding: 5px 10px;
+    border-bottom: 1px solid var(--line); background: var(--pane-head); flex-shrink: 0;
   }
-
   .spacer { flex: 1; }
   .mini { padding: 2px 7px; font-size: 10px; }
-
-  .clips-scroll {
-    flex: 1;
-    min-height: 0;
-    overflow-y: auto;
-    display: flex;
-    flex-direction: column;
-  }
-
+  .clips-scroll { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; }
   .empty-msg {
-    padding: 18px 12px;
-    color: var(--muted);
-    font-family: var(--font-mono);
-    font-size: 10px;
-    text-align: center;
+    padding: 18px 12px; color: var(--muted); font-family: var(--font-mono);
+    font-size: 10px; text-align: center;
   }
-
-  .clip-list {
-    border-bottom: 1px solid var(--line);
-    background: var(--surface);
-  }
-
-  .clip-row {
-    display: flex;
-    align-items: center;
-    border-bottom: 1px solid #e6e9ef;
-  }
-
-  .clip-row.selected {
-    background: var(--selected-tint);
-  }
-
+  .clip-list { border-bottom: 1px solid var(--line); background: var(--surface); }
+  .clip-row { display: flex; align-items: center; border-bottom: 1px solid #e6e9ef; }
+  .clip-row.selected { background: var(--selected-tint); }
   .clip-pick {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 1px;
-    padding: 5px 10px;
-    border: 0;
-    border-radius: 0;
-    background: transparent;
-    text-align: left;
+    flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start;
+    gap: 1px; padding: 5px 10px; border: 0; border-radius: 0; background: transparent; text-align: left;
   }
-
-  .clip-pick:hover {
-    background: rgba(47, 95, 208, 0.06);
-    border: 0;
-  }
-
-  .clip-name {
-    font-family: var(--font-sans);
-    font-size: 11px;
-    font-weight: 600;
-    color: var(--ink);
-  }
-
-  .clip-meta {
-    font-size: 9px;
-    color: var(--muted);
-  }
-
-  .del-btn {
-    padding: 2px 7px;
-    color: var(--muted);
-  }
-
-  .del-btn:hover {
-    color: var(--danger);
-    border-color: var(--danger);
-    background: var(--danger-tint);
-  }
-
-  .inspector-card {
-    padding: 10px 12px;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-  }
-
-  .grid-2 {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 8px;
-  }
-
-  .field {
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-    min-width: 0;
-  }
-
-  .field-label {
-    font-family: var(--font-mono);
-    font-size: 9px;
-    color: var(--muted);
-  }
-
+  .clip-pick:hover { background: rgba(47, 95, 208, 0.06); border: 0; }
+  .clip-name { font-family: var(--font-sans); font-size: 11px; font-weight: 600; color: var(--ink); }
+  .clip-meta { font-size: 9px; color: var(--muted); }
+  .del-btn { padding: 2px 7px; color: var(--muted); }
+  .del-btn:hover { color: var(--danger); border-color: var(--danger); background: var(--danger-tint); }
+  .inspector-card { padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+  .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .field { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+  .field-label { font-family: var(--font-mono); font-size: 9px; color: var(--muted); }
   .fade-section {
-    padding-top: 8px;
-    border-top: 1px dashed var(--line);
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
+    padding-top: 8px; border-top: 1px dashed var(--line);
+    display: flex; flex-direction: column; gap: 6px;
   }
-
   .curve-select {
-    height: 24px;
-    padding: 0 5px;
-    font-size: 10px;
-    font-family: var(--font-mono);
-    border: 1px solid var(--line);
-    border-radius: var(--radius-sm);
-    background: var(--surface);
-    color: var(--ink);
+    height: 24px; padding: 0 5px; font-size: 10px; font-family: var(--font-mono);
+    border: 1px solid var(--line); border-radius: var(--radius-sm);
+    background: var(--surface); color: var(--ink);
   }
   .curve-select:disabled { opacity: 0.45; cursor: not-allowed; }
   .frozen-hint {
-    padding: 3px 6px;
-    font-size: 9px;
-    color: #0369a1;
-    background: rgba(2, 132, 199, 0.08);
-    border: 1px solid rgba(2, 132, 199, 0.35);
+    padding: 3px 6px; font-size: 9px; color: #0369a1;
+    background: rgba(2, 132, 199, 0.08); border: 1px solid rgba(2, 132, 199, 0.35);
   }
-
-  .notes-summary {
-    border: 1px solid var(--line);
-    background: var(--surface);
-  }
-
+  .notes-summary { border: 1px solid var(--line); background: var(--surface); }
   .notes-head {
-    padding: 4px 8px;
-    background: var(--pane-head);
-    border-bottom: 1px solid var(--line);
-    font-size: 9px;
-    color: var(--muted);
+    padding: 4px 8px; background: var(--pane-head); border-bottom: 1px solid var(--line);
+    font-size: 9px; color: var(--muted);
   }
-
-  .notes-empty {
-    padding: 10px;
-    font-size: 10px;
-    color: var(--muted);
-    text-align: center;
-  }
-
-  .notes-list {
-    max-height: 150px;
-    overflow-y: auto;
-  }
-
-  .note-chip {
-    display: flex;
-    align-items: center;
-    border-bottom: 1px solid #eef0f4;
-    font-size: 10px;
-  }
-
-  .note-chip.selected {
-    background: var(--selected-tint);
-  }
-
+  .notes-empty { padding: 10px; font-size: 10px; color: var(--muted); text-align: center; }
+  .notes-list { max-height: 150px; overflow-y: auto; }
+  .note-chip { display: flex; align-items: center; border-bottom: 1px solid #eef0f4; font-size: 10px; }
+  .note-chip.selected { background: var(--selected-tint); }
   .note-pick {
-    flex: 1;
-    display: flex;
-    justify-content: space-between;
-    border: 0;
-    border-radius: 0;
-    background: transparent;
-    padding: 3px 8px;
-    font-size: 10px;
+    flex: 1; display: flex; justify-content: space-between; border: 0; border-radius: 0;
+    background: transparent; padding: 3px 8px; font-size: 10px;
   }
-
-  .note-pick:hover {
-    background: rgba(47, 95, 208, 0.06);
-    border: 0;
-  }
-
-  .pitch {
-    color: var(--blue-dark);
-    font-weight: 700;
-  }
-
-  .pos {
-    color: var(--muted);
-    font-size: 9px;
-  }
-
-  .del-note {
-    padding: 0 5px;
-    font-size: 10px;
-  }
+  .note-pick:hover { background: rgba(47, 95, 208, 0.06); border: 0; }
+  .pitch { color: var(--blue-dark); font-weight: 700; }
+  .pos { color: var(--muted); font-size: 9px; }
+  .del-note { padding: 0 5px; font-size: 10px; }
 </style>

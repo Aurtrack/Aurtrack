@@ -21,6 +21,11 @@ function makeTelemetry(patch: Partial<TelemetryEvent> = {}): TelemetryEvent {
     count_in_remaining_beats: 0,
     input_peak_left: 0,
     input_peak_right: 0,
+    lufs_momentary: -120,
+    lufs_short_term: -120,
+    lufs_integrated: -120,
+    stereo_correlation: 0,
+    spectrum_bands: Array.from({ length: 24 }, () => 0),
     ...patch,
   };
 }
