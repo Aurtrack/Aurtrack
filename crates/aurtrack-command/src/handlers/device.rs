@@ -1,6 +1,6 @@
 use aurtrack_core::{BusId, GroupId, NodeId, TrackId};
 use aurtrack_doc::{DeviceSlot, Project};
-use aurtrack_graph::{NodeGroup, SocketType};
+use aurtrack_graph::{NodeGroup, SocketType, builtin_groups};
 use serde_json::{Value, json};
 
 use crate::args::{
@@ -19,13 +19,19 @@ pub(crate) fn handle_device_add_group(
 ) -> Result<Value, CommandError> {
     let args: DeviceAddGroupArgs = parse_args(raw)?;
     let group_id = GroupId::new(args.group_id.as_str())?;
-    let Some(group) = project.groups.get(&group_id) else {
+    // 若加载的是旧版本工程且缺少新增内置透明预设，先校验目标轨/总线再按需补齐内置定义。
+    let builtin_fallback = if project.groups.contains_key(&group_id) {
+        None
+    } else {
+        builtin_groups().remove(&group_id)
+    };
+    let Some(group_ref) = project.groups.get(&group_id).or(builtin_fallback.as_ref()) else {
         return Err(CommandError::NotFound(format!(
             "节点组 `{group_id}` 不存在"
         )));
     };
     for key in args.params.keys() {
-        validate_group_param_key(group, key)?;
+        validate_group_param_key(group_ref, key)?;
     }
 
     let device_id = match args.id {
@@ -47,6 +53,9 @@ pub(crate) fn handle_device_add_group(
 
     let chain = resolve_device_chain_mut(project, args.track_id.as_ref(), args.bus_id.as_ref())?;
     let inserted_index = insert_device(chain, slot, args.index)?;
+    if let Some(builtin) = builtin_fallback {
+        project.groups.insert(group_id.clone(), builtin);
+    }
 
     Ok(json!({
         "device_id": device_id,

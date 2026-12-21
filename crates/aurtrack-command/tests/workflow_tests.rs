@@ -71,7 +71,14 @@ fn system_describe_compact_by_default_and_expands_schema_on_demand() {
         cmd_ids::SYSTEM_NODE_TYPES,
         json!({ "category": "oscillator", "include_ports": false }),
     );
-    assert_eq!(osc.data["total"], 3);
+    assert_eq!(osc.data["total"], 5);
+
+    let dyn_nodes = exec_ok(
+        &mut session,
+        cmd_ids::SYSTEM_NODE_TYPES,
+        json!({ "category": "dynamics", "include_ports": false }),
+    );
+    assert_eq!(dyn_nodes.data["total"], 2);
 
     let schema = exec_ok(&mut session, cmd_ids::SYSTEM_PROJECT_SCHEMA, json!({}));
     assert_eq!(schema.data["type"], "object");

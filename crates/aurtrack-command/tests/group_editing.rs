@@ -5,6 +5,7 @@ use aurtrack_command::{
     find_command,
 };
 use aurtrack_core::{GroupId, NodeId};
+use aurtrack_doc::Project;
 use aurtrack_graph::{PRESET_FX_DELAY, PRESET_FX_GAIN, PRESET_FX_LOWPASS};
 use serde_json::{Value, json};
 
@@ -407,5 +408,55 @@ fn set_node_param_gesture_coalescing_asset_group_ref_and_dry_run() {
             .as_ref()
             .map(GroupId::as_str),
         Some(PRESET_FX_DELAY)
+    );
+}
+
+#[test]
+fn device_add_group_auto_seeds_missing_builtin_preset_for_legacy_projects() {
+    let mut legacy = Project::new("旧版本工程");
+    let delay_id = must_ok(GroupId::new(PRESET_FX_DELAY));
+    legacy.groups.remove(&delay_id);
+    assert!(!legacy.groups.contains_key(&delay_id));
+
+    let mut session = DocumentSession::with_project(legacy);
+    let _ = exec_ok(
+        &mut session,
+        cmd_ids::TRACK_CREATE,
+        json!({ "id": "trk-1", "name": "Audio", "kind": "audio" }),
+    );
+
+    // 若目标轨道不存在，自动补全不得污染旧工程的 groups 表。
+    assert_eq!(
+        exec_err(
+            &mut session,
+            cmd_ids::DEVICE_ADD_GROUP,
+            json!({ "track_id": "trk-missing", "group_id": PRESET_FX_DELAY }),
+        )
+        .code(),
+        "not_found"
+    );
+    assert!(
+        !session
+            .project()
+            .is_some_and(|p| p.groups.contains_key(&delay_id))
+    );
+
+    // 挂载成功时在同一撤销事务中补齐缺失的内置透明预设，且单步撤销可完全恢复。
+    let _ = exec_ok(
+        &mut session,
+        cmd_ids::DEVICE_ADD_GROUP,
+        json!({ "track_id": "trk-1", "group_id": PRESET_FX_DELAY }),
+    );
+    assert!(
+        session
+            .project()
+            .is_some_and(|p| p.groups.contains_key(&delay_id))
+    );
+
+    let _ = exec_ok(&mut session, cmd_ids::HISTORY_UNDO, json!({}));
+    assert!(
+        !session
+            .project()
+            .is_some_and(|p| p.groups.contains_key(&delay_id))
     );
 }
