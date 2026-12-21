@@ -306,6 +306,7 @@ export const en: I18nDictionary = {
   'nodes.cat.math': 'Math',
   'nodes.cat.envelope': 'Envelope',
   'nodes.cat.filter': 'Filter',
+  'nodes.cat.dynamics': 'Dynamics',
   'nodes.cat.delay': 'Delay',
   'nodes.cat.sampler': 'Sampler',
   'nodes.cat.routing': 'Routing',

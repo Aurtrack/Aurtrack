@@ -20,6 +20,7 @@ export const NODE_CATEGORIES = [
   'math',
   'envelope',
   'filter',
+  'dynamics',
   'delay',
   'sampler',
   'routing',

@@ -304,6 +304,7 @@ export const zhCN = {
   'nodes.cat.math': '数学运算',
   'nodes.cat.envelope': '包络',
   'nodes.cat.filter': '滤波器',
+  'nodes.cat.dynamics': '动态处理',
   'nodes.cat.delay': '延迟',
   'nodes.cat.sampler': '采样器',
   'nodes.cat.routing': '声道与路由',

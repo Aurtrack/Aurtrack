@@ -41,7 +41,7 @@ export const SOCKET_COLORS: Record<SocketType, string> = {
   note: '#2f5fd0',
 };
 
-/** 十一类节点功能分类对应的浅色柔和制图标题栏配色（高对比墨色文字 + 柔和底色 + 强调色条）。 */
+/** 十二类节点功能分类对应的浅色柔和制图标题栏配色（高对比墨色文字 + 柔和底色 + 强调色条）。 */
 export const CATEGORY_HEADER_STYLE: Record<NodeCategory, CategoryHeaderStyle> = {
   input: {
     bg: '#e6eefc',
@@ -72,6 +72,11 @@ export const CATEGORY_HEADER_STYLE: Record<NodeCategory, CategoryHeaderStyle> = 
     bg: '#e5f3eb',
     accent: '#15803d',
     ink: '#14532d',
+  },
+  dynamics: {
+    bg: '#f7eaf1',
+    accent: '#be185d',
+    ink: '#831843',
   },
   delay: {
     bg: '#e3f2f6',
