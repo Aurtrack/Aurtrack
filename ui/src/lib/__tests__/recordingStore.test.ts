@@ -17,6 +17,7 @@ function makeTelemetry(patch: Partial<TelemetryEvent> = {}): TelemetryEvent {
     is_playing: false,
     master_peak: [0, 0],
     track_peaks: [],
+    bus_peaks: [],
     recording_phase: 'idle',
     count_in_remaining_beats: 0,
     input_peak_left: 0,

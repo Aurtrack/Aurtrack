@@ -115,7 +115,7 @@ export interface Rect {
 
 /** 节点编辑器面包屑导航栈帧：顶层设备链或下钻的节点组内部图。 */
 export type NavFrame =
-  | { kind: 'chain'; targetType: 'track' | 'bus'; targetId: string }
+  | { kind: 'chain'; targetType: 'track' | 'bus' | 'master'; targetId: string }
   | { kind: 'group'; groupId: string; slotId?: string; label?: string };
 
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);

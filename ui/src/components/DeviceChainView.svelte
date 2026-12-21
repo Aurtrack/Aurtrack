@@ -3,6 +3,7 @@
 
   import type { DeviceSlotDto, PresetSummaryDto } from '../lib/bindings';
   import { daw } from '../lib/stores/daw.svelte';
+  import { MASTER_BUS_ID } from '../lib/stores/dawHelpers';
   import { presetsStore } from '../lib/stores/presets.svelte';
   import DeviceCard from './DeviceCard.svelte';
 
@@ -46,17 +47,25 @@
         <select
           value={owner ? `${owner.kind}:${owner.id}` : ''}
           onchange={(e) => {
-            const [kind, id] = (e.currentTarget as HTMLSelectElement).value.split(':');
+            const raw = (e.currentTarget as HTMLSelectElement).value;
+            const sep = raw.indexOf(':');
+            if (sep < 0) return;
+            const kind = raw.slice(0, sep);
+            const id = raw.slice(sep + 1);
             if (kind === 'track' && id) daw.selectTrack(id);
-            if (kind === 'bus' && id) daw.selectBus(id);
+            else if (kind === 'bus' && id) daw.selectBus(id);
+            else if (kind === 'master') daw.selectMaster();
           }}
         >
           {#each project.tracks as track (track.id)}
-            <option value={`track:${track.id}`}>[Track] {track.name}</option>
+            <option value={`track:${track.id}`}>[{daw.t('devices.trackTag')}] {track.name}</option>
           {/each}
           {#each project.buses as bus (bus.id)}
-            <option value={`bus:${bus.id}`}>[Bus] {bus.name}</option>
+            <option value={`bus:${bus.id}`}>[{daw.t('devices.busTag')}] {bus.name}</option>
           {/each}
+          <option value={`master:${MASTER_BUS_ID}`}>
+            [{daw.t('devices.masterTag')}] {daw.t('mixer.master')}
+          </option>
         </select>
       </label>
     {/if}
@@ -170,7 +179,7 @@
   }
 
   .target-picker select {
-    max-width: 148px;
+    max-width: 168px;
     padding: 2px 5px;
     font-size: 10px;
   }

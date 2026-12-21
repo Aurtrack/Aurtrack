@@ -2,6 +2,7 @@
   // 节点图顶部面包屑与上下文工具栏：通道切换、层级面包屑、状态徽章、单用户副本、预设恢复与视图操作。
 
   import { daw } from '../../lib/stores/daw.svelte';
+  import { MASTER_BUS_ID } from '../../lib/stores/dawHelpers';
   import { nodeEditor } from '../../lib/stores/nodeEditor.svelte';
 
   interface Props {
@@ -26,6 +27,7 @@
     nodeEditor.setChainTarget(null);
     if (kind === 'track' && id) daw.selectTrack(id);
     else if (kind === 'bus' && id) daw.selectBus(id);
+    else if (kind === 'master') daw.selectMaster();
     if (nodeEditor.isInsideGroup) void nodeEditor.jumpToBreadcrumb(-1);
   }
 
@@ -45,11 +47,14 @@
         onchange={(e) => handleOwnerChange((e.currentTarget as HTMLSelectElement).value)}
       >
         {#each project.tracks as track (track.id)}
-          <option value={`track:${track.id}`}>[Track] {track.name}</option>
+          <option value={`track:${track.id}`}>[{daw.t('devices.trackTag')}] {track.name}</option>
         {/each}
         {#each project.buses as bus (bus.id)}
-          <option value={`bus:${bus.id}`}>[Bus] {bus.name}</option>
+          <option value={`bus:${bus.id}`}>[{daw.t('devices.busTag')}] {bus.name}</option>
         {/each}
+        <option value={`master:${MASTER_BUS_ID}`}>
+          [{daw.t('devices.masterTag')}] {daw.t('mixer.master')}
+        </option>
       </select>
     {/if}
 
@@ -162,7 +167,7 @@
 
   .left-cluster,
   .right-cluster { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; min-width: 0; }
-  .owner-select { max-width: 146px; height: 22px; padding: 1px 5px; font-size: 10px; }
+  .owner-select { max-width: 168px; height: 22px; padding: 1px 5px; font-size: 10px; }
   .crumbs { display: flex; align-items: center; flex-wrap: wrap; gap: 3px; min-width: 0; }
 
   .crumb {

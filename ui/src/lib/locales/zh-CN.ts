@@ -1,5 +1,7 @@
 // 简体中文界面文案（Aurtrack 默认语言）
 
+import { ZH_CN_M6 } from './zh-CN-m6';
+
 export const zhCN = {
   // 应用与导航
   'app.title': 'Aurtrack 音频工作站',
@@ -516,6 +518,7 @@ export const zhCN = {
   'toast.pluginMounted': '已挂载 CLAP 插件：{name}',
   'toast.needPath': '请先选择有效的输出文件路径',
   'toast.noTrackSelected': '请先选择目标轨道或总线',
+  ...ZH_CN_M6,
 } as const;
 
 export type I18nDictionary = Record<keyof typeof zhCN, string>;

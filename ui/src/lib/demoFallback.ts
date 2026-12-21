@@ -16,6 +16,15 @@ import type {
   UserPresetDto,
   WaveformTileDto,
 } from './bindings';
+import type { CommandResponseEnvelope } from './api';
+import {
+  createDemoExtensions,
+  executeDemoCommand as runDemoM6Command,
+  getDemoBootstrapState as readDemoBootstrapState,
+  resetDemoBootstrapState,
+} from './demoM6';
+
+export { createDemoExtensions, resetDemoBootstrapState };
 
 const DEMO_PRESETS: PresetSummaryDto[] = [
   {
@@ -91,11 +100,14 @@ export function createDemoBootstrap(): DesktopBootstrapDto {
       loop_start_tick: 0,
       loop_end_tick: 3840 * 4,
       master: { gain: 1, pan: 0, muted: false, solo: false },
+      master_devices: [],
       buses: [
         {
           id: 'bus-reverb-aux',
           name: '空间延迟总线',
           mixer: { gain: 0.72, pan: 0, muted: false, solo: false },
+          output_bus_id: 'bus-master',
+          sends: [],
           devices: [
             {
               id: 'dev-demo-delay',
@@ -467,4 +479,18 @@ export function createDemoGroupGraph(groupId: string): NodeGroupDetailDto {
       { from_node: 'pan', from_port: 'out', to_node: 'out', to_port: 'audio', muted: false },
     ],
   };
+}
+
+/** 读取浏览器预览模式下的可变引导快照状态（包含本地演示写入变更）。 */
+export function getDemoBootstrapState(): DesktopBootstrapDto {
+  return readDemoBootstrapState(createDemoBootstrap);
+}
+
+/** 在浏览器预览模式下尝试执行受支持的 M6 演示命令；未覆盖的命令返回 `null`。 */
+export function executeDemoCommand<T = Record<string, unknown>>(
+  cmd: string,
+  args: Record<string, unknown>,
+  dryRun = false,
+): CommandResponseEnvelope<T> | null {
+  return runDemoM6Command<T>(createDemoBootstrap, cmd, args, dryRun);
 }

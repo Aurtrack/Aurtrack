@@ -4,6 +4,7 @@
   import { dawApi } from '../lib/api';
   import { daw } from '../lib/stores/daw.svelte';
   import { MASTER_BUS_ID, isMidiTrack } from '../lib/stores/dawHelpers';
+  import { reachableBusTargets } from '../lib/stores/dawM6';
   import { telemetry } from '../lib/stores/telemetry.svelte';
   import MasterMeterPanel from './MasterMeterPanel.svelte';
   import MixerStrip from './MixerStrip.svelte';
@@ -51,16 +52,23 @@
         />
       {/each}
 
-      {#each project.buses as bus (bus.id)}
+      {#each project.buses as bus, busIdx (bus.id)}
         <MixerStrip
           stripKind="bus"
           name={bus.name}
           mixer={bus.mixer}
           selected={daw.selectedBusId === bus.id && daw.deviceTarget === 'bus'}
+          peakHold={telemetry.busHolds[busIdx]}
+          buses={reachableBusTargets(bus.id, project.buses)}
+          allBuses={project.buses}
+          outputBusId={bus.output_bus_id}
+          sends={bus.sends}
           onSelect={() => daw.selectBus(bus.id)}
           onPreview={(g, p) =>
             dawApi.previewBusMixer(bus.id, g, p, bus.mixer.muted, bus.mixer.solo)}
           onCommitMixer={(patch, gid) => daw.updateBus(bus.id, patch, gid)}
+          onOutputBusChange={(busId) => void daw.updateBus(bus.id, { output_bus: busId })}
+          onSetSend={(targetBus, opts) => void daw.setBusSend(bus.id, targetBus, opts)}
           onDelete={() => void daw.deleteBus(bus.id)}
         />
       {/each}
@@ -69,7 +77,10 @@
         stripKind="master"
         name={daw.t('mixer.master')}
         mixer={project.master}
+        selected={daw.deviceTarget === 'master'}
         peakHold={telemetry.masterHold}
+        deviceCount={project.master_devices.length}
+        onSelect={() => daw.selectMaster()}
         onPreview={(g, p) => dawApi.previewMasterMixer(g, p, project.master.muted)}
         onCommitMixer={(patch, gid) => daw.updateBus(MASTER_BUS_ID, patch, gid)}
       />

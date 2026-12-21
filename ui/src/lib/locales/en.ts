@@ -1,5 +1,6 @@
 // 英文界面文案（与 zh-CN 保持 100% 键集合一致）
 
+import { EN_M6 } from './en-m6';
 import type { I18nDictionary } from './zh-CN';
 
 export const en: I18nDictionary = {
@@ -518,4 +519,5 @@ export const en: I18nDictionary = {
   'toast.pluginMounted': 'Mounted CLAP plugin: {name}',
   'toast.needPath': 'Choose an output WAV file path first',
   'toast.noTrackSelected': 'Select a track or bus first',
+  ...EN_M6,
 };

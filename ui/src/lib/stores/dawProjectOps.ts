@@ -1,6 +1,11 @@
 // 工程文件、归档导入导出、音频导入与离线渲染等复合业务动作，减轻主状态仓库体积。
 
-import { dawApi, type RenderWavResultDto } from '../api';
+import {
+  dawApi,
+  type NormalizeMode,
+  type RenderWavResultDto,
+  type WavBitDepth,
+} from '../api';
 import type { DesktopBootstrapDto, ProjectSnapshotDto, TrackDto } from '../bindings';
 import type { I18nKey } from '../i18n';
 import { frameToTick, ticksPerBar } from '../math/timelineMath';
@@ -121,6 +126,9 @@ export async function opRenderWav(
     start_tick?: number;
     end_tick?: number;
     sample_rate?: number;
+    bit_depth?: WavBitDepth;
+    normalize_mode?: NormalizeMode;
+    normalize_target_db?: number;
     analyze: boolean;
   },
 ): Promise<RenderWavResultDto | null> {

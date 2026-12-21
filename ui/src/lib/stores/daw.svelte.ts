@@ -1,6 +1,13 @@
 // Aurtrack 桌面端主状态仓库（Svelte 5 Runes）：承载工程快照、选中态、核心命令、命令日志与波形瓦片缓存。
 
-import { dawApi, isTauriRuntime, type RenderWavResultDto } from '../api';
+import {
+  dawApi,
+  isTauriRuntime,
+  type NormalizeMode,
+  type RenderStemsResultDto,
+  type RenderWavResultDto,
+  type WavBitDepth,
+} from '../api';
 import type {
   AudioDeviceDto,
   BusDto,
@@ -60,7 +67,7 @@ class DawStore {
   selectedBusId = $state<string | null>(null);
   selectedClipId = $state<string | null>(null);
   selectedNoteIds = $state<string[]>([]);
-  deviceTarget = $state<'track' | 'bus'>('track');
+  deviceTarget = $state<'track' | 'bus' | 'master'>('track');
 
   keyboardPianoEnabled = $state(true);
   pianoOctave = $state(DEFAULT_KEYBOARD_OCTAVE);
@@ -71,6 +78,7 @@ class DawStore {
   renderModalOpen = $state(false);
   pluginModalOpen = $state(false);
   renderReport = $state<RenderWavResultDto | null>(null);
+  stemsReport = $state<RenderStemsResultDto | null>(null);
   discoveredPlugins = $state<PluginSummaryDto[]>([]);
   pluginScanFailures = $state<string[]>([]);
   pluginSearchPaths = $state<string[]>([]);
@@ -97,11 +105,20 @@ class DawStore {
     return findSelectedClip(this.project, this.selectedClipId);
   }
 
-  /** 返回当前设备链视图对应的轨道或总线目标。 */
+  /** 返回当前设备链视图对应的轨道、总线或主总线目标。 */
   get activeDeviceOwner():
     | { kind: 'track'; id: string; name: string; devices: DeviceSlotDto[] }
     | { kind: 'bus'; id: string; name: string; devices: DeviceSlotDto[] }
+    | { kind: 'master'; id: string; name: string; devices: DeviceSlotDto[] }
     | null {
+    if (this.deviceTarget === 'master' && this.project) {
+      return {
+        kind: 'master',
+        id: MASTER_BUS_ID,
+        name: this.t('mixer.master'),
+        devices: this.project.master_devices,
+      };
+    }
     if (this.deviceTarget === 'bus' && this.selectedBus) {
       return { kind: 'bus', id: this.selectedBus.id, name: this.selectedBus.name, devices: this.selectedBus.devices };
     }
@@ -125,7 +142,10 @@ class DawStore {
       createTrack: (kind) => this.createTrack(kind),
       createClip: (tid, s, d, aid) => this.createClip(tid, s, d, aid),
       clearWaveforms: () => { this.waveformTiles = {}; },
-      setRenderReport: (report) => { this.renderReport = report; },
+      setRenderReport: (report) => {
+        this.renderReport = report;
+        if (report === null) this.stemsReport = null;
+      },
     };
   }
 
@@ -170,6 +190,10 @@ class DawStore {
   selectBus(busId: string): void {
     this.selectedBusId = busId;
     this.deviceTarget = 'bus';
+  }
+
+  selectMaster(): void {
+    this.deviceTarget = 'master';
   }
 
   selectClip(trackId: string, clipId: string): void {
@@ -265,7 +289,16 @@ class DawStore {
   exportArchive(): Promise<void> { return opExportArchive(this.opsCtx); }
   importArchive(): Promise<void> { return opImportArchive(this.opsCtx); }
   importAudioFile(): Promise<void> { return opImportAudioFile(this.opsCtx); }
-  renderWav(args: { output_path: string; start_tick?: number; end_tick?: number; sample_rate?: number; analyze: boolean }): Promise<RenderWavResultDto | null> {
+  renderWav(args: {
+    output_path: string;
+    start_tick?: number;
+    end_tick?: number;
+    sample_rate?: number;
+    bit_depth?: WavBitDepth;
+    normalize_mode?: NormalizeMode;
+    normalize_target_db?: number;
+    analyze: boolean;
+  }): Promise<RenderWavResultDto | null> {
     return opRenderWav(this.opsCtx, args);
   }
   updateProject(patch: Record<string, unknown>, gestureId?: string): Promise<unknown> {
@@ -360,10 +393,30 @@ class DawStore {
   }
 
   deleteBus(busId: string): Promise<unknown> { return this.runCommand('bus.delete', { bus_id: busId, reassign_to_master: true }); }
-  updateBus(busId: string, patch: { name?: string; gain?: number; pan?: number; muted?: boolean; solo?: boolean }, gestureId?: string): Promise<unknown> {
+  updateBus(
+    busId: string,
+    patch: { name?: string; output_bus?: string; gain?: number; pan?: number; muted?: boolean; solo?: boolean },
+    gestureId?: string,
+  ): Promise<unknown> {
     const args: Record<string, unknown> = { bus_id: busId, ...patch };
-    if (busId === MASTER_BUS_ID) delete args.name;
+    if (busId === MASTER_BUS_ID) {
+      delete args.name;
+      delete args.output_bus;
+    }
     return this.runCommand('bus.update', args, { gestureId });
+  }
+
+  setBusSend(
+    busId: string,
+    targetBusId: string,
+    options: { gain?: number; pre_fader?: boolean; remove?: boolean },
+    gestureId?: string,
+  ): Promise<unknown> {
+    return this.runCommand(
+      'bus.send_set',
+      { bus_id: busId, target_bus_id: targetBusId, ...options },
+      { gestureId },
+    );
   }
 
   // ---- 片段、音符与试听 ----

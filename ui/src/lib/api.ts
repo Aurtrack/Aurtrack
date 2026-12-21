@@ -20,7 +20,6 @@ import {
   type WaveformTileDto,
 } from './bindings';
 import {
-  createDemoBootstrap,
   createDemoDevices,
   createDemoGroupGraph,
   createDemoInputDevices,
@@ -30,6 +29,8 @@ import {
   createDemoPluginScan,
   createDemoUserPresets,
   createDemoWaveformTile,
+  executeDemoCommand,
+  getDemoBootstrapState,
   getDemoPresetDirectory,
   getDemoRecordingStatus,
   patchDemoRecordingStatus,
@@ -76,13 +77,110 @@ export interface AudioAnalysisDto {
   };
 }
 
+/** WAV 离线导出位深选项（与 Rust `WavBitDepth` 对齐）。 */
+export type WavBitDepth = 'i16' | 'i24' | 'f32';
+
+/** 离线导出归一化模式（与 Rust `NormalizeMode` 对齐）。 */
+export type NormalizeMode = 'none' | 'peak' | 'lufs';
+
 /** `render.wav` 命令成功返回载荷。 */
 export interface RenderWavResultDto {
   output_path: string;
   sample_rate: number;
   frames: number;
   duration_seconds: number;
+  bit_depth?: string;
+  applied_gain?: number;
   analysis: AudioAnalysisDto | null;
+}
+
+/** `render.stems` 批量分轨导出命令请求参数。 */
+export interface RenderStemsArgs {
+  output_dir: string;
+  track_ids?: string[];
+  bus_ids?: string[];
+  include_master?: boolean;
+  pre_fader?: boolean;
+  start_tick?: number;
+  end_tick?: number;
+  sample_rate?: number;
+  bit_depth?: WavBitDepth;
+  normalize_mode?: NormalizeMode;
+  normalize_target_db?: number;
+  analyze?: boolean;
+}
+
+/** 单条已导出分轨 WAV 的结果与客观分析摘要。 */
+export interface StemReportDto {
+  kind: 'master' | 'track' | 'bus';
+  id: string;
+  name: string;
+  output_path: string;
+  frames: number;
+  duration_seconds: number;
+  applied_gain?: number;
+  analysis?: AudioAnalysisDto | null;
+}
+
+/** `render.stems` 命令成功返回载荷。 */
+export interface RenderStemsResultDto {
+  output_dir: string;
+  sample_rate: number;
+  bit_depth: string;
+  pre_fader: boolean;
+  stems: StemReportDto[];
+}
+
+/** 扩展权限等级（与 `aurtrack_extension::ExtensionPermission` 的 snake_case 序列化对齐）。 */
+export type ExtensionPermission = 'read_only' | 'edit_document' | 'render_export';
+
+/** 扩展来源层级（与 `aurtrack_extension::ExtensionSource` 的 snake_case 序列化对齐）。 */
+export type ExtensionSource = 'builtin' | 'user' | 'project';
+
+/** 扩展动作参数强类型声明（与 `aurtrack_extension::ExtensionParamKind` 对齐）。 */
+export type ExtensionParamKind =
+  | { type: 'number'; min?: number | null; max?: number | null; step?: number | null; default: number }
+  | { type: 'integer'; min?: number | null; max?: number | null; default: number }
+  | { type: 'boolean'; default: boolean }
+  | { type: 'string'; default: string }
+  | { type: 'enum'; options: string[]; default: string };
+
+/** 单个扩展动作参数元数据规范。 */
+export interface ExtensionParamSpec {
+  key: string;
+  label: string;
+  description: string;
+  kind: ExtensionParamKind;
+}
+
+/** 脱敏后的扩展动作摘要。 */
+export interface ExtensionActionSummary {
+  id: string;
+  label: string;
+  description: string;
+  kind: string;
+  params: ExtensionParamSpec[];
+}
+
+/** `extension.list` 返回的脱敏扩展摘要。 */
+export interface ExtensionSummary {
+  id: string;
+  name: string;
+  version: string;
+  description: string;
+  author: string;
+  permissions: ExtensionPermission;
+  source: ExtensionSource;
+  actions: ExtensionActionSummary[];
+}
+
+/** `extension.run` 命令成功返回载荷。 */
+export interface ExtensionRunResultDto {
+  extension_id: string;
+  action_id: string;
+  message: string;
+  executed_commands: number;
+  results: unknown[];
 }
 
 /** 判断当前是否运行在真实 Tauri WebView 宿主内。 */
@@ -112,7 +210,7 @@ function stripUndefined(args: Record<string, unknown>): Record<string, unknown> 
 export const dawApi = {
   async getBootstrap(): Promise<DesktopBootstrapDto> {
     if (!isTauriRuntime()) {
-      return createDemoBootstrap();
+      return getDemoBootstrapState();
     }
     return unwrapResult(await commands.getBootstrap());
   },
@@ -123,6 +221,8 @@ export const dawApi = {
     options?: { dryRun?: boolean; gestureId?: string | null },
   ): Promise<CommandResponseEnvelope<T>> {
     if (!isTauriRuntime()) {
+      const demo = executeDemoCommand<T>(cmd, stripUndefined(args), options?.dryRun ?? false);
+      if (demo) return demo;
       throw new Error(`浏览器预览模式不支持写入命令：${cmd}`);
     }
     const payloadJson = JSON.stringify(stripUndefined(args));
@@ -352,6 +452,11 @@ export const dawApi = {
   async pickPluginFolder(): Promise<string | null> {
     if (!isTauriRuntime()) return null;
     return unwrapResult(await commands.pickPluginFolder());
+  },
+
+  async pickExportDirectory(): Promise<string | null> {
+    if (!isTauriRuntime()) return null;
+    return unwrapResult(await commands.pickExportDirectory());
   },
 
   async subscribeEvents(handlers: {

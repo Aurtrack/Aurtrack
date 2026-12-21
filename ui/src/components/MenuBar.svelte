@@ -4,6 +4,7 @@
   import type { I18nKey, Locale } from '../lib/i18n';
   import { daw } from '../lib/stores/daw.svelte';
   import { exportMidiFile, importMidiFile } from '../lib/stores/dawMidiFreeze';
+  import { extensionsStore } from '../lib/stores/extensions.svelte';
   import { layout } from '../lib/stores/layout.svelte';
   import { presetsStore } from '../lib/stores/presets.svelte';
 
@@ -190,6 +191,16 @@
               <span>{daw.t('menu.deleteSelected')}</span>
               <span class="menu-shortcut">Delete</span>
             </button>
+            <div class="menu-separator"></div>
+            <button
+              type="button"
+              class="menu-item"
+              role="menuitem"
+              onclick={() => run(() => extensionsStore.openPalette())}
+            >
+              <span>{daw.t('palette.title')}</span>
+              <span class="menu-shortcut">Ctrl+K</span>
+            </button>
           {:else if menu.id === 'render'}
             <button
               type="button"
@@ -234,4 +245,36 @@
       {/if}
     </div>
   {/each}
+
+  <button
+    type="button"
+    class="palette-pill mono"
+    title={daw.t('menu.palette')}
+    aria-label={daw.t('menu.palette')}
+    onclick={() => run(() => extensionsStore.openPalette())}
+  >
+    <span aria-hidden="true">⌘</span>
+    <span>Ctrl+K</span>
+  </button>
 </nav>
+
+<style>
+  .palette-pill {
+    align-self: center;
+    height: 20px;
+    margin-left: 6px;
+    padding: 0 7px;
+    font-size: 9px;
+    letter-spacing: 0.04em;
+    color: var(--muted);
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+  }
+
+  .palette-pill:hover {
+    color: var(--blue-dark);
+    border-color: var(--blue);
+    background: var(--selected-tint);
+  }
+</style>

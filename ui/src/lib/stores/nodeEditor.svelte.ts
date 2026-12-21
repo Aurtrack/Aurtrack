@@ -22,13 +22,14 @@ import {
   type UiLayoutFile,
 } from '../nodes/types';
 import { daw } from './daw.svelte';
+import { MASTER_BUS_ID } from './dawHelpers';
 import { hasPanel, layout } from './layout.svelte';
 import * as cmds from './nodeEditorCommands';
 import * as ops from './nodeEditorOps';
 import type { AddRepeatZoneResult, UnwrapNodeResult, WrapSelectionResult } from './nodeEditorOps';
 
 export interface AddMenuState { open: boolean; screenX: number; screenY: number; worldX: number; worldY: number; }
-export interface ChainTargetOwner { kind: 'track' | 'bus'; id: string; name: string; devices: DeviceSlotDto[]; }
+export interface ChainTargetOwner { kind: 'track' | 'bus' | 'master'; id: string; name: string; devices: DeviceSlotDto[]; }
 
 const BANNER_AUTO_CLEAR_MS = 5000;
 
@@ -46,7 +47,7 @@ class NodeEditorStore {
   addMenu = $state<AddMenuState>({ open: false, screenX: 0, screenY: 0, worldX: 0, worldY: 0 });
   bannerError = $state<string | null>(null);
   activeRevision = $state<number>(-1);
-  targetOverride = $state<{ kind: 'track' | 'bus'; id: string } | null>(null);
+  targetOverride = $state<{ kind: 'track' | 'bus' | 'master'; id: string } | null>(null);
 
   private catalogPromise: Promise<NodeTypeInfoDto[]> | null = null;
   private bannerTimer: ReturnType<typeof setTimeout> | null = null;
@@ -68,12 +69,19 @@ class NodeEditorStore {
 
   get isInsideGroup(): boolean { return this.currentGroupId !== null; }
 
-  /** 顶层设备链视图对应的轨道或总线（缺省跟随 `daw.activeDeviceOwner`）。 */
+  /** 顶层设备链视图对应的轨道、总线或主总线（缺省跟随 `daw.activeDeviceOwner`）。 */
   get activeChainTarget(): ChainTargetOwner | null {
     if (this.targetOverride && daw.project) {
       if (this.targetOverride.kind === 'track') {
         const track = daw.project.tracks.find((item) => item.id === this.targetOverride?.id);
         if (track) return { kind: 'track', id: track.id, name: track.name, devices: track.devices };
+      } else if (this.targetOverride.kind === 'master') {
+        return {
+          kind: 'master',
+          id: MASTER_BUS_ID,
+          name: daw.t('mixer.master'),
+          devices: daw.project.master_devices,
+        };
       } else {
         const bus = daw.project.buses.find((item) => item.id === this.targetOverride?.id);
         if (bus) return { kind: 'bus', id: bus.id, name: bus.name, devices: bus.devices };
@@ -159,7 +167,7 @@ class NodeEditorStore {
     this.addMenu = { open: true, screenX, screenY, worldX, worldY };
   }
   closeAddMenu(): void { if (this.addMenu.open) this.addMenu = { ...this.addMenu, open: false }; }
-  setChainTarget(target: { kind: 'track' | 'bus'; id: string } | null): void { this.targetOverride = target; }
+  setChainTarget(target: { kind: 'track' | 'bus' | 'master'; id: string } | null): void { this.targetOverride = target; }
 
   showBannerError(err: unknown): void {
     this.bannerError = ops.formatErrorMessage(err);

@@ -15,8 +15,10 @@
     selected?: boolean;
     peakHold?: StereoPeakHold;
     buses?: BusDto[];
+    allBuses?: BusDto[];
     outputBusId?: string | null;
     sends?: BusSendDto[];
+    deviceCount?: number;
     onSelect?: () => void;
     onPreview: (gain: number, pan: number) => Promise<void>;
     onCommitMixer: (patch: { gain?: number; pan?: number; muted?: boolean; solo?: boolean }, gestureId?: string) => Promise<unknown>;
@@ -32,8 +34,10 @@
     selected = false,
     peakHold,
     buses = [],
+    allBuses,
     outputBusId = MASTER_BUS_ID,
     sends = [],
+    deviceCount = 0,
     onSelect,
     onPreview,
     onCommitMixer,
@@ -47,10 +51,16 @@
 
   const displayed = $derived(liveVal ?? { gain: mixer.gain, pan: mixer.pan });
   const isTrack = $derived(stripKind === 'midi' || stripKind === 'audio');
+  const canRoute = $derived(isTrack || stripKind === 'bus');
   const availableBuses = $derived.by(() => {
     const used = new Set(sends.map((s) => s.target_bus_id));
     return buses.filter((b) => !used.has(b.id));
   });
+
+  function sendTargetLabel(targetBusId: string): string {
+    if (targetBusId === MASTER_BUS_ID) return daw.t('mixer.master');
+    return (allBuses ?? buses).find((b) => b.id === targetBusId)?.name ?? targetBusId;
+  }
 
   function badgeText(): string {
     if (stripKind === 'midi') return 'MIDI';
@@ -129,11 +139,21 @@
     {/if}
   </div>
 
-  {#if isTrack && onOutputBusChange}
+  {#if stripKind === 'master' && deviceCount > 0}
+    <div class="master-fx-row">
+      <span class="badge midi mono master-fx-badge">
+        {daw.t('mixer.masterDevices', { count: deviceCount })}
+      </span>
+    </div>
+  {/if}
+
+  {#if canRoute && onOutputBusChange}
     <label class="routing-row">
-      <span>{daw.t('mixer.output')}</span>
+      <span class="routing-label">
+        {stripKind === 'bus' ? daw.t('mixer.busRoute') : daw.t('mixer.output')}
+      </span>
       <select
-        value={outputBusId ?? MASTER_BUS_ID}
+        value={outputBusId || MASTER_BUS_ID}
         onchange={(e) => onOutputBusChange((e.currentTarget as HTMLSelectElement).value)}
       >
         <option value={MASTER_BUS_ID}>Master</option>
@@ -144,7 +164,7 @@
     </label>
   {/if}
 
-  {#if isTrack && onSetSend}
+  {#if canRoute && onSetSend}
     <div class="sends-box" role="group" aria-label={daw.t('mixer.sends')}>
       <div class="sends-head">
         <span>{daw.t('mixer.sends')}</span>
@@ -167,7 +187,7 @@
       </div>
 
       {#each sends as send (send.target_bus_id)}
-        {@const busLabel = buses.find((b) => b.id === send.target_bus_id)?.name ?? send.target_bus_id}
+        {@const busLabel = sendTargetLabel(send.target_bus_id)}
         <div class="send-item">
           <span class="send-target" title={busLabel}>{busLabel}</span>
           <input
@@ -289,11 +309,16 @@
   .strip.selected { border-color: var(--blue); background: var(--selected-tint); }
   .bus-strip { background: #f3faf9; border-color: rgba(15, 118, 110, 0.55); }
   .master-strip { margin-left: auto; background: #eef2fa; border-color: var(--blue); }
+  .master-strip.selected { background: var(--selected-tint); box-shadow: inset 0 0 0 1px var(--blue); }
 
   .strip-head { display: flex; align-items: center; gap: 5px; }
   .strip-name { flex: 1; font-weight: 600; font-size: 11px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+  .master-fx-row { display: flex; align-items: center; justify-content: center; }
+  .master-fx-badge { width: 100%; justify-content: center; font-size: 9px; padding: 2px 5px; cursor: pointer; }
+
   .routing-row { display: flex; align-items: center; justify-content: space-between; gap: 4px; font-family: var(--font-mono); font-size: 9px; color: var(--muted); }
+  .routing-label { flex-shrink: 0; white-space: nowrap; }
   .routing-row select { flex: 1; min-width: 0; padding: 1px 4px; font-size: 9px; }
 
   .sends-box { background: var(--sheet); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 4px; display: flex; flex-direction: column; gap: 3px; max-height: 62px; overflow-y: auto; }

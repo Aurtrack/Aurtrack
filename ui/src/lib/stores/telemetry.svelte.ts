@@ -59,6 +59,8 @@ class TelemetryStore {
   });
   trackPeaks = $state<[number, number][]>([]);
   trackHolds = $state<StereoPeakHold[]>([]);
+  busPeaks = $state<[number, number][]>([]);
+  busHolds = $state<StereoPeakHold[]>([]);
   recordingPhase = $state<RecordingPhase>('idle');
   countInRemainingBeats = $state(0);
   inputPeakLeft = $state(0);
@@ -114,6 +116,17 @@ class TelemetryStore {
     this.trackPeaks = nextPeaks;
     this.trackHolds = nextHolds;
 
+    const rawBusPeaks = event.bus_peaks ?? [];
+    const nextBusPeaks: [number, number][] = [];
+    const nextBusHolds: StereoPeakHold[] = [];
+    for (let i = 0; i < rawBusPeaks.length; i += 1) {
+      const [bL, bR] = rawBusPeaks[i];
+      nextBusPeaks.push([sanitizeLevel(bL), sanitizeLevel(bR)]);
+      nextBusHolds.push(advanceHold(this.busHolds[i], bL, bR));
+    }
+    this.busPeaks = nextBusPeaks;
+    this.busHolds = nextBusHolds;
+
     this.recordingPhase = normalizeRecordingPhase(event.recording_phase);
     this.countInRemainingBeats = Number.isFinite(event.count_in_remaining_beats)
       ? Math.max(0, Math.round(event.count_in_remaining_beats))
@@ -163,6 +176,7 @@ class TelemetryStore {
   clearClipIndicators(): void {
     this.masterHold = { ...this.masterHold, clipped: false };
     this.trackHolds = this.trackHolds.map((item) => ({ ...item, clipped: false }));
+    this.busHolds = this.busHolds.map((item) => ({ ...item, clipped: false }));
   }
 
   /** 将线性峰值转换为 0..100 的对数表头显示百分比（-60 dB .. +0 dB）。 */

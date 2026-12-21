@@ -28,6 +28,18 @@
   let source = $state<SourceTab>('all');
   let category = $state<CategoryFilter>('all');
 
+  const owner = $derived(daw.activeDeviceOwner);
+  const ownerBadge = $derived.by(() => {
+    if (!owner) return null;
+    const tag =
+      owner.kind === 'master'
+        ? daw.t('devices.masterTag')
+        : owner.kind === 'bus'
+          ? daw.t('devices.busTag')
+          : daw.t('devices.trackTag');
+    return `[${tag}] ${owner.name}`;
+  });
+
   const SOURCE_TABS = [
     ['all', 'presets.src.all'],
     ['builtin', 'presets.src.builtin'],
@@ -154,7 +166,14 @@
   <div class="modal-backdrop" onpointerdown={handleBackdropPointerDown}>
     <div class="modal-panel preset-panel" role="dialog" aria-modal="true" aria-label={daw.t('presets.title')}>
       <header class="modal-header">
-        <h2>{daw.t('presets.title')}</h2>
+        <div class="header-title-wrap">
+          <h2>{daw.t('presets.title')}</h2>
+          {#if owner && ownerBadge}
+            <span class="badge mono" class:midi={owner.kind !== 'bus'} class:audio={owner.kind === 'bus'}>
+              {ownerBadge}
+            </span>
+          {/if}
+        </div>
         <button type="button" class="ghost" aria-label={daw.t('presets.close')} onclick={() => presetsStore.close()}>×</button>
       </header>
 
@@ -261,8 +280,8 @@
                   <button
                     type="button"
                     class="accent-audio"
-                    disabled={presetsStore.busy || !daw.activeDeviceOwner}
-                    title={!daw.activeDeviceOwner ? daw.t('presets.loadNoTarget') : undefined}
+                    disabled={presetsStore.busy || !owner}
+                    title={!owner ? daw.t('presets.loadNoTarget') : (ownerBadge ?? undefined)}
                     onclick={() => void handleLoad(entry)}
                   >{daw.t('presets.load')}</button>
                 </div>
@@ -282,6 +301,7 @@
 
 <style>
   .preset-panel { width: min(760px, 94vw); }
+  .header-title-wrap { display: flex; align-items: center; gap: 8px; min-width: 0; }
   .toolbar-row { display: flex; gap: 8px; }
   .search-input { flex: 1; min-width: 0; }
   .filter-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }

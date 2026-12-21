@@ -17,7 +17,11 @@ export interface ShortcutHost {
   toggleLoop: () => void | Promise<unknown>;
   deleteSelection: () => void | Promise<unknown>;
   auditionSelectedTrack: (pitch: number, on: boolean) => void | Promise<unknown>;
+  togglePalette?: () => void | Promise<unknown>;
 }
+
+/** 快捷键回调接口兼容别名。 */
+export type ShortcutHandlers = ShortcutHost;
 
 /**
  * 挂载窗口级键盘事件监听，返回清理函数。
@@ -37,12 +41,22 @@ export function attachGlobalShortcuts(host: ShortcutHost): () => void {
     if (event.defaultPrevented) {
       return;
     }
-    if (isEditableElement(event.target)) {
-      return;
-    }
 
     const mod = event.ctrlKey || event.metaKey;
     const key = event.key.toLowerCase();
+
+    // Ctrl/Cmd+K 命令面板快捷键优先于输入框焦点保护，确保随时可呼出或关闭。
+    if (mod && !event.altKey && key === 'k' && host.togglePalette) {
+      event.preventDefault();
+      if (!event.repeat) {
+        void host.togglePalette();
+      }
+      return;
+    }
+
+    if (isEditableElement(event.target)) {
+      return;
+    }
 
     if (mod && key === 'z' && !event.shiftKey) {
       event.preventDefault();

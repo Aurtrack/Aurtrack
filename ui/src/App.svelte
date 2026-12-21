@@ -2,6 +2,7 @@
   // Aurtrack Studio 主蓝图外壳：单行 34px 制图顶栏、Blender 风格递归二分多面板工作区、全局快捷键与模态弹窗。
 
   import { onMount } from 'svelte';
+  import CommandPaletteModal from './components/CommandPaletteModal.svelte';
   import LayoutNodeView from './components/layout/LayoutNodeView.svelte';
   import PluginBrowserModal from './components/PluginBrowserModal.svelte';
   import PresetBrowserModal from './components/PresetBrowserModal.svelte';
@@ -9,6 +10,7 @@
   import SheetHeader from './components/SheetHeader.svelte';
   import { attachGlobalShortcuts } from './lib/shortcuts';
   import { daw } from './lib/stores/daw.svelte';
+  import { extensionsStore } from './lib/stores/extensions.svelte';
   import { layout } from './lib/stores/layout.svelte';
   import { recording } from './lib/stores/recording.svelte';
   import { telemetry, type RecordingPhase } from './lib/stores/telemetry.svelte';
@@ -46,6 +48,7 @@
       toggleLoop: () => daw.toggleLoop(),
       deleteSelection: () => daw.deleteSelection(),
       auditionSelectedTrack: (pitch, on) => daw.auditionSelectedTrack(pitch, on),
+      togglePalette: () => extensionsStore.togglePalette(),
     });
 
     return () => {
@@ -69,6 +72,7 @@
   <PresetBrowserModal />
   <PluginBrowserModal />
   <RenderModal />
+  <CommandPaletteModal />
 
   {#if daw.toast}
     <div

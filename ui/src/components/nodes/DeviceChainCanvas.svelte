@@ -31,9 +31,20 @@
   const ownerTrack = $derived(
     owner?.kind === 'track' ? (project?.tracks.find((item) => item.id === owner.id) ?? null) : null,
   );
+  const ownerBus = $derived(
+    owner?.kind === 'bus' ? (project?.buses.find((item) => item.id === owner.id) ?? null) : null,
+  );
 
   const sourceInfo = $derived.by(() => {
     if (!owner) return { title: '', sub: '', color: SOCKET_COLORS.audio_stereo, badge: 'AUDIO' };
+    if (owner.kind === 'master') {
+      return {
+        title: daw.t('nodes.masterInput'),
+        sub: daw.t('nodes.masterOutput'),
+        color: SOCKET_COLORS.audio_stereo,
+        badge: 'MST',
+      };
+    }
     if (owner.kind === 'bus') {
       return { title: '汇入总线输入', sub: daw.t('nodes.busInput'), color: SOCKET_COLORS.audio_stereo, badge: 'BUS' };
     }
@@ -45,6 +56,11 @@
 
   const sinkName = $derived.by(() => {
     if (!owner) return daw.t('mixer.master');
+    if (owner.kind === 'master') return daw.t('nodes.hardwareOut');
+    if (owner.kind === 'bus' && ownerBus?.output_bus_id && ownerBus.output_bus_id !== MASTER_BUS_ID) {
+      const target = project?.buses.find((item) => item.id === ownerBus.output_bus_id);
+      if (target) return target.name;
+    }
     if (owner.kind === 'track' && ownerTrack?.output_bus_id && ownerTrack.output_bus_id !== MASTER_BUS_ID) {
       const bus = project?.buses.find((item) => item.id === ownerTrack.output_bus_id);
       if (bus) return bus.name;
