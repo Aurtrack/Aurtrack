@@ -20,6 +20,8 @@ pub(crate) struct FrameOffsets {
     pub(crate) params_scalar_ptr: i32,
     pub(crate) audio_in_left: i32,
     pub(crate) audio_in_right: i32,
+    pub(crate) sidechain_in_left: i32,
+    pub(crate) sidechain_in_right: i32,
     pub(crate) note_elapsed_frames: i32,
     pub(crate) note_pitch_hz: i32,
     pub(crate) note_velocity: i32,
@@ -29,6 +31,7 @@ pub(crate) struct FrameOffsets {
     pub(crate) note_index: i32,
     pub(crate) any_smoothing: i32,
     pub(crate) has_audio_in: i32,
+    pub(crate) has_sidechain_in: i32,
     pub(crate) has_note: i32,
 }
 
@@ -41,6 +44,8 @@ impl FrameOffsets {
             params_scalar_ptr: offset_of!(JitCallFrame, params_scalar_ptr) as i32,
             audio_in_left: offset_of!(JitCallFrame, audio_in_left) as i32,
             audio_in_right: offset_of!(JitCallFrame, audio_in_right) as i32,
+            sidechain_in_left: offset_of!(JitCallFrame, sidechain_in_left) as i32,
+            sidechain_in_right: offset_of!(JitCallFrame, sidechain_in_right) as i32,
             note_elapsed_frames: offset_of!(JitCallFrame, note_elapsed_frames) as i32,
             note_pitch_hz: offset_of!(JitCallFrame, note_pitch_hz) as i32,
             note_velocity: offset_of!(JitCallFrame, note_velocity) as i32,
@@ -50,6 +55,7 @@ impl FrameOffsets {
             note_index: offset_of!(JitCallFrame, note_index) as i32,
             any_smoothing: offset_of!(JitCallFrame, any_smoothing) as i32,
             has_audio_in: offset_of!(JitCallFrame, has_audio_in) as i32,
+            has_sidechain_in: offset_of!(JitCallFrame, has_sidechain_in) as i32,
             has_note: offset_of!(JitCallFrame, has_note) as i32,
         }
     }

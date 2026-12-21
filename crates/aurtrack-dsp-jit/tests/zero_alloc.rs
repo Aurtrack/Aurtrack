@@ -12,8 +12,8 @@ use aurtrack_dsp::{
 };
 use aurtrack_dsp_jit::{compile_processor_with_jit, is_jit_supported};
 use aurtrack_graph::{
-    NodeGroup, PRESET_FX_COMPRESSOR, PRESET_FX_EQ3, PRESET_FX_REVERB, PRESET_PIANO_TRANSPARENT,
-    PRESET_SYNTH_PAD, builtin_groups,
+    NodeGroup, PRESET_FX_COMPRESSOR, PRESET_FX_EQ3, PRESET_FX_REVERB,
+    PRESET_FX_SIDECHAIN_COMPRESSOR, PRESET_PIANO_TRANSPARENT, PRESET_SYNTH_PAD, builtin_groups,
 };
 
 struct CountingAlloc;
@@ -350,7 +350,70 @@ fn verify_pad_eq3_compressor_zero_alloc(
     Ok(())
 }
 
-// 两个零分配链路检查共享单一 `#[test]` 入口串行运行，避免 `libtest` 并发工作线程在
+fn verify_sidechain_compressor_zero_alloc(
+    groups: &BTreeMap<GroupId, NodeGroup>,
+) -> Result<(), BoxError> {
+    let (_, mut sc_jit) = compile_pair_for_zero_alloc(groups, PRESET_FX_SIDECHAIN_COMPRESSOR, 1)?;
+    assert!(sc_jit.has_sidechain_input());
+    let thresh_id = sc_jit
+        .param_id("threshold_db")
+        .ok_or("sidechain_compressor 缺少 threshold_db 参数")?;
+
+    let mut pad = StereoBlock::with_capacity(DEFAULT_BLOCK_SIZE);
+    let mut kick = StereoBlock::with_capacity(DEFAULT_BLOCK_SIZE);
+    let mut out = StereoBlock::with_capacity(DEFAULT_BLOCK_SIZE);
+    let mut ev = EventBuffer::with_capacity(0, 4);
+    pad.left_mut().fill(0.5);
+    pad.right_mut().fill(-0.5);
+    kick.left_mut().fill(1.0);
+    kick.right_mut().fill(1.0);
+
+    ALLOC_COUNT.store(0, Ordering::SeqCst);
+    DEALLOC_COUNT.store(0, Ordering::SeqCst);
+    COUNTING_ENABLED.store(true, Ordering::SeqCst);
+
+    let (mut max_peak, mut all_ok) = (0.0_f32, true);
+    for b in 0..200_usize {
+        ev.clear();
+        if b == 50 {
+            ev.push_param(ParamEvent::new(8, thresh_id, -30.0));
+        }
+        let sc = if b % 8 < 4 {
+            Some(kick.as_slice())
+        } else {
+            None
+        };
+        let ok = sc_jit
+            .process_with_sidechain(&make_ctx(b), pad.as_slice(), sc, out.as_slice_mut(), &ev)
+            .is_ok();
+        let (pl, pr) = out.peak();
+        if !ok || !pl.is_finite() || !pr.is_finite() {
+            all_ok = false;
+            break;
+        }
+        max_peak = max_peak.max(pl).max(pr);
+    }
+    COUNTING_ENABLED.store(false, Ordering::SeqCst);
+    let (allocs, deallocs) = (
+        ALLOC_COUNT.load(Ordering::SeqCst),
+        DEALLOC_COUNT.load(Ordering::SeqCst),
+    );
+    assert!(
+        all_ok && max_peak > 0.05,
+        "sidechain_compressor 处理失败或峰值过低：{max_peak}"
+    );
+    assert_eq!(
+        (allocs, deallocs),
+        (0, 0),
+        "sidechain_compressor 200 块处理期间发生堆操作：alloc={allocs}, dealloc={deallocs}"
+    );
+    println!(
+        "[zero_alloc] preset.fx.sidechain_compressor (200 blocks): allocs={allocs}, deallocs={deallocs}, peak={max_peak:.4}"
+    );
+    Ok(())
+}
+
+// 多个零分配链路检查共享单一 `#[test]` 入口串行运行，避免 `libtest` 并发工作线程在
 // `COUNTING_ENABLED == true` 期间向进程全局 `CountingAlloc` 注入无关堆分配。
 #[test]
 fn jit_zero_alloc_piano_plus_reverb_200_blocks() -> Result<(), BoxError> {
@@ -359,5 +422,6 @@ fn jit_zero_alloc_piano_plus_reverb_200_blocks() -> Result<(), BoxError> {
         [48, 55, 60, 64, 67, 71, 74, 79].map(|m| MidiPitch::new(m).ok().unwrap_or(MidiPitch::C4));
     verify_piano_reverb_zero_alloc(&groups, chord)?;
     verify_pad_eq3_compressor_zero_alloc(&groups, chord)?;
+    verify_sidechain_compressor_zero_alloc(&groups)?;
     Ok(())
 }

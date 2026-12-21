@@ -7,7 +7,7 @@ use aurtrack_dsp::{CompileOptions, IrOp, SampleBank, ValType, compile_graph_ir, 
 use aurtrack_dsp_jit::{JitError, compile_jit_backend};
 use aurtrack_graph::{
     Connection, GroupSocket, Node, NodeGraph, NodeGroup, NodeGroupInterface, PRESET_FX_COMPRESSOR,
-    PortRef, SocketType, node_types as nt,
+    PRESET_FX_SIDECHAIN_COMPRESSOR, PortRef, SocketType, node_types as nt,
 };
 
 use super::{BoxError, compare_block, make_ctx, make_pair};
@@ -204,7 +204,55 @@ pub(crate) fn verify_m4_invalid_graphs(
     groups: &BTreeMap<GroupId, NodeGroup>,
 ) -> Result<(), BoxError> {
     verify_invalid_compressor_graph(groups)?;
+    verify_invalid_sidechain_graph(groups)?;
     verify_invalid_env_and_width_graph()?;
+    Ok(())
+}
+
+fn verify_invalid_sidechain_graph(groups: &BTreeMap<GroupId, NodeGroup>) -> Result<(), BoxError> {
+    let sc_id = GroupId::new(PRESET_FX_SIDECHAIN_COMPRESSOR)?;
+    let sc_group = groups.get(&sc_id).ok_or("内置预设缺少侧链压缩器")?;
+    let sc_ir = compile_group_ir(
+        sc_group,
+        groups,
+        &SampleBank::new(),
+        CompileOptions::optimized(),
+    )?;
+
+    let mut bad_sc_res = sc_ir.clone();
+    let mut mutated_res = false;
+    for instr in &mut bad_sc_res.instructions {
+        if matches!(instr.op, IrOp::SidechainInput) {
+            instr.val_type = ValType::Scalar;
+            mutated_res = true;
+            break;
+        }
+    }
+    assert!(mutated_res, "未找到 SidechainInput 指令");
+    assert!(matches!(
+        compile_jit_backend(&bad_sc_res),
+        Err(JitError::InvalidGraph(_))
+    ));
+
+    let mut bad_sc_op = sc_ir;
+    let mut mutated_op = false;
+    for instr in &mut bad_sc_op.instructions {
+        if let IrOp::CompressorStereo {
+            ref mut sidechain,
+            threshold_db,
+            ..
+        } = instr.op
+        {
+            *sidechain = Some(threshold_db);
+            mutated_op = true;
+            break;
+        }
+    }
+    assert!(mutated_op, "未找到带侧链的 CompressorStereo 指令");
+    assert!(matches!(
+        compile_jit_backend(&bad_sc_op),
+        Err(JitError::InvalidGraph(_))
+    ));
     Ok(())
 }
 

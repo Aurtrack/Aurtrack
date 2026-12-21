@@ -3,7 +3,7 @@
 use aurtrack_dsp::jit_abi::SLOT_STRIDE_BYTES;
 use aurtrack_dsp::{EvalRate, IrInstr, IrOp, NoteField, UnaryOp, ValId, ValType};
 use cranelift_codegen::ir::condcodes::IntCC;
-use cranelift_codegen::ir::{InstBuilder, types};
+use cranelift_codegen::ir::{InstBuilder, Value, types};
 use cranelift_frontend::FunctionBuilder;
 
 use crate::lower::LowerCtx;
@@ -24,7 +24,22 @@ pub(crate) fn lower_instr(
     match &instr.op {
         IrOp::Const(raw) => lower_const(ctx, builder, instr, *raw),
         IrOp::ZeroStereo => lower_zero_stereo(ctx, builder, instr),
-        IrOp::AudioInput => lower_audio_input(ctx, builder, instr.result),
+        IrOp::AudioInput => lower_external_stereo_input(
+            ctx,
+            builder,
+            instr.result,
+            ctx.has_audio_in,
+            ctx.audio_in_left,
+            ctx.audio_in_right,
+        ),
+        IrOp::SidechainInput => lower_external_stereo_input(
+            ctx,
+            builder,
+            instr.result,
+            ctx.has_sidechain_in,
+            ctx.sidechain_in_left,
+            ctx.sidechain_in_right,
+        ),
         IrOp::LoadParam(param_id) => lower_load_param(ctx, builder, instr, *param_id),
         IrOp::NoteField(field) => lower_note_field(ctx, builder, instr_index, instr, *field),
         IrOp::Copy(src) => lower_copy(ctx, builder, instr_index, instr, *src),
@@ -94,13 +109,16 @@ fn lower_zero_stereo(
     hint_for_rate(instr.rate)
 }
 
-fn lower_audio_input(
+fn lower_external_stereo_input(
     ctx: &LowerCtx<'_>,
     builder: &mut FunctionBuilder<'_>,
     dst: ValId,
+    has_flag: Value,
+    in_left_ptr: Value,
+    in_right_ptr: Value,
 ) -> ScalarHint {
     let dst_off = ctx.dst_offset(dst);
-    let has_in = builder.ins().icmp_imm(IntCC::NotEqual, ctx.has_audio_in, 0);
+    let has_in = builder.ins().icmp_imm(IntCC::NotEqual, has_flag, 0);
     let then_block = builder.create_block();
     let else_block = builder.create_block();
     let merge_block = builder.create_block();
@@ -109,8 +127,8 @@ fn lower_audio_input(
     builder.switch_to_block(then_block);
     builder.seal_block(then_block);
     emit_counted_loop(builder, ctx.ptr_ty, ctx.frames_bytes, |fb, i_bytes| {
-        let l_addr = fb.ins().iadd(ctx.audio_in_left, i_bytes);
-        let r_addr = fb.ins().iadd(ctx.audio_in_right, i_bytes);
+        let l_addr = fb.ins().iadd(in_left_ptr, i_bytes);
+        let r_addr = fb.ins().iadd(in_right_ptr, i_bytes);
         let raw_l = fb.ins().load(types::F32, MEM_FLAGS, l_addr, 0);
         let raw_r = fb.ins().load(types::F32, MEM_FLAGS, r_addr, 0);
         let clean_l = sanitize_f32(fb, raw_l);

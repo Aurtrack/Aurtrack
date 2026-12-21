@@ -169,8 +169,15 @@ fn validate_instr_operands(
     };
     match &instr.op {
         IrOp::Copy(src) => check_type(*src, instr.val_type)?,
-        IrOp::CompressorStereo { audio, .. }
-        | IrOp::DelayStereo { audio, .. }
+        IrOp::CompressorStereo {
+            audio, sidechain, ..
+        } => {
+            check_type(*audio, ValType::Stereo)?;
+            if let Some(sc) = sidechain {
+                check_type(*sc, ValType::Stereo)?;
+            }
+        },
+        IrOp::DelayStereo { audio, .. }
         | IrOp::StereoGain { audio, .. }
         | IrOp::StereoWidth { audio, .. }
         | IrOp::StereoSplitLeft { audio }
@@ -233,6 +240,7 @@ fn validate_instr_side_indices(
         },
         IrOp::ZeroStereo
         | IrOp::AudioInput
+        | IrOp::SidechainInput
         | IrOp::StereoPan { .. }
         | IrOp::StereoGain { .. }
         | IrOp::StereoWidth { .. }

@@ -24,8 +24,8 @@ use aurtrack_dsp_jit::{
 use aurtrack_graph::{
     NodeGroup, PRESET_DRUM_KICK, PRESET_FX_CHORUS, PRESET_FX_COMPRESSOR, PRESET_FX_DELAY,
     PRESET_FX_EQ3, PRESET_FX_GAIN, PRESET_FX_LOWPASS, PRESET_FX_REVERB, PRESET_FX_SATURATOR,
-    PRESET_PIANO_TRANSPARENT, PRESET_SAMPLER_BASIC, PRESET_SYNTH_BASIC, PRESET_SYNTH_FM,
-    PRESET_SYNTH_LEAD, PRESET_SYNTH_PAD, builtin_groups,
+    PRESET_FX_SIDECHAIN_COMPRESSOR, PRESET_PIANO_TRANSPARENT, PRESET_SAMPLER_BASIC,
+    PRESET_SYNTH_BASIC, PRESET_SYNTH_FM, PRESET_SYNTH_LEAD, PRESET_SYNTH_PAD, builtin_groups,
 };
 
 pub(crate) type BoxError = Box<dyn std::error::Error>;
@@ -48,6 +48,7 @@ const ALL_PRESETS: &[&str] = &[
     PRESET_FX_GAIN,
     PRESET_FX_EQ3,
     PRESET_FX_COMPRESSOR,
+    PRESET_FX_SIDECHAIN_COMPRESSOR,
     PRESET_FX_SATURATOR,
 ];
 const UNOPT_PRESETS: &[&str] = &[
@@ -56,6 +57,7 @@ const UNOPT_PRESETS: &[&str] = &[
     PRESET_SYNTH_PAD,
     PRESET_FX_EQ3,
     PRESET_FX_COMPRESSOR,
+    PRESET_FX_SIDECHAIN_COMPRESSOR,
     PRESET_FX_SATURATOR,
     PRESET_SYNTH_LEAD,
     PRESET_DRUM_KICK,
@@ -245,8 +247,9 @@ fn run_preset_parity(
 }
 
 #[test]
-fn all_fifteen_builtin_presets_match_interpreter() -> TestResult {
+fn all_sixteen_builtin_presets_match_interpreter() -> TestResult {
     let groups = builtin_groups();
+    assert_eq!(groups.len(), 16, "内置预设总数应为 16");
     assert_eq!(groups.len(), ALL_PRESETS.len(), "内置预设总数与列表不一致");
     let bank = sample_bank_with_default()?;
     let mut global_max = 0.0_f32;
@@ -265,6 +268,107 @@ fn all_fifteen_builtin_presets_match_interpreter() -> TestResult {
         global_max = global_max.max(diff);
     }
     println!("[parity] global_max_diff={global_max:.3e}");
+    assert_eq!(global_max, 0.0, "全 16 预设 JIT 偏差必须为 0.000e0");
+    Ok(())
+}
+
+#[test]
+fn sidechain_compressor_parity_with_and_without_kick_pulse() -> TestResult {
+    let groups = builtin_groups();
+    let sc_group = group_by_id(&groups, PRESET_FX_SIDECHAIN_COMPRESSOR)?;
+    let bank = SampleBank::new();
+    let sr = SampleRate::DEFAULT.as_f32();
+    let pad_amp = 10.0_f32.powf(-6.0 / 20.0);
+
+    for options in [CompileOptions::optimized(), CompileOptions::unoptimized()] {
+        let compiled = compile_group_ir(&sc_group, &groups, &bank, options)?;
+        assert!(compiled.has_sidechain_input());
+        let thresh_id = compiled
+            .param_id("threshold_db")
+            .ok_or("缺少 threshold_db")?;
+        let (mut reference, mut candidate) = make_pair(compiled, 1)?;
+        assert!(candidate.has_sidechain_input());
+
+        let mut pad = StereoBlock::with_capacity(128);
+        let mut kick = StereoBlock::with_capacity(128);
+        let mut ref_out = StereoBlock::with_capacity(128);
+        let mut jit_out = StereoBlock::with_capacity(128);
+        let mut events = EventBuffer::with_capacity(0, 4);
+        let (mut frame_pos, mut max_diff, mut max_peak) = (0_usize, 0.0_f32, 0.0_f32);
+        let (mut unducked_peak, mut ducked_peak) = (0.0_f32, 0.0_f32);
+
+        for block_idx in 0..96_usize {
+            let frames = BLOCK_SIZES[block_idx % BLOCK_SIZES.len()];
+            events.clear();
+            pad.clear();
+            kick.clear();
+            for i in 0..frames {
+                let t = (frame_pos + i) as f32 / sr;
+                pad.left_mut()[i] = (TAU * 220.0 * t).sin() * pad_amp;
+                pad.right_mut()[i] = (TAU * 330.0 * t).cos() * pad_amp;
+            }
+            if block_idx == 20 {
+                events.push_param(ParamEvent::new((5 % frames) as u32, thresh_id, -30.0));
+            }
+            let sc_slice = if block_idx < 16 {
+                None
+            } else if block_idx < 56 {
+                for i in 0..frames {
+                    kick.left_mut()[i] = if block_idx == 24 && i == 3 {
+                        f32::NAN
+                    } else if block_idx == 24 && i == 4 {
+                        f32::INFINITY
+                    } else {
+                        1.0
+                    };
+                    kick.right_mut()[i] = -0.95;
+                }
+                Some(kick.as_slice())
+            } else {
+                Some(kick.as_slice())
+            };
+
+            let ctx = make_ctx(frames, frame_pos);
+            reference.process_with_sidechain(
+                &ctx,
+                pad.as_slice(),
+                sc_slice,
+                ref_out.as_slice_mut(),
+                &events,
+            )?;
+            candidate.process_with_sidechain(
+                &ctx,
+                pad.as_slice(),
+                sc_slice,
+                jit_out.as_slice_mut(),
+                &events,
+            )?;
+            compare_block(
+                "sidechain_compressor",
+                block_idx,
+                frames,
+                &ref_out,
+                &jit_out,
+                &mut max_diff,
+                &mut max_peak,
+            );
+            if block_idx == 15 {
+                let (pl, pr) = jit_out.peak();
+                unducked_peak = pl.max(pr);
+            } else if block_idx == 55 {
+                let (pl, pr) = jit_out.peak();
+                ducked_peak = pl.max(pr);
+            }
+            frame_pos += frames;
+        }
+        let duck_db = 20.0 * (unducked_peak / ducked_peak.max(1.0e-9)).log10();
+        assert!(duck_db > 6.0, "侧链脉冲闪避不足：{duck_db:.2} dB");
+        assert_eq!(max_diff, 0.0, "侧链压缩器 JIT 偏差必须为 0.000e0");
+        println!(
+            "[parity] preset.fx.sidechain_compressor (opt={}, None+kick): max_diff={max_diff:.3e}, duck_db={duck_db:.2}",
+            options.optimize
+        );
+    }
     Ok(())
 }
 
