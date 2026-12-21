@@ -1,8 +1,8 @@
 use std::path::Path;
 
 use aurtrack_core::{
-    AssetId, BusId, Frame, Gain, MidiPitch, NodeId, Pan, ParameterDescriptor, SampleRate, TrackId,
-    Velocity,
+    AssetId, BusId, Frame, Gain, MidiPitch, NodeId, Pan, ParameterDescriptor, SampleRate, Tempo,
+    TempoMap, Tick, TimeSignature, TrackId, Velocity,
 };
 use aurtrack_doc::{DeviceSlot, MASTER_BUS_ID, Project, TrackKind};
 use aurtrack_engine::create_engine_pair;
@@ -17,6 +17,19 @@ use crate::plugin::extract_group_parameters;
 use crate::{RuntimeError, RuntimeEvent, RuntimeSession, WaveformTile};
 
 impl RuntimeSession {
+    /// 返回与当前工程及生效输出采样率同步缓存的 [`TempoMap`] 只读引用（零分配，适用于 60Hz 遥测）。
+    pub fn tempo_map(&self) -> &TempoMap {
+        &self.cached_tempo_map
+    }
+
+    /// 基于缓存的 [`TempoMap`] 计算指定采样帧处的 `(tick, current_bpm, current_time_sig)`。
+    pub fn live_tempo_at_frame(&self, frame: Frame) -> (Tick, Tempo, TimeSignature) {
+        let tick = self.cached_tempo_map.frame_to_tick(frame);
+        let bpm = self.cached_tempo_map.bpm_at_frame(frame);
+        let sig = self.cached_tempo_map.time_signature_at_tick(tick);
+        (tick, bpm, sig)
+    }
+
     /// 桌面实时交互：拖拽轨道混音推子/声像/静音/独奏时直接下发无锁实时命令，不写入撤销栈。
     pub fn preview_track_mixer(
         &mut self,
@@ -178,6 +191,7 @@ impl RuntimeSession {
         }
         self.audio_output = Some(handle);
         self.headless_renderer = None;
+        self.refresh_tempo_map();
         self.pending_seek = (self.cached_frame.as_i64() != 0)
             .then_some((0, self.cached_frame.max(Frame::ZERO).as_i64()));
         self.audio_error = None;

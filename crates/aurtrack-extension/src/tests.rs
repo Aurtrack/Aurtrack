@@ -213,11 +213,16 @@ fn permission_matrix_enforces_least_privilege() {
         cmd_ids::BUS_CREATE,
         "bus.send_set",
         cmd_ids::DEVICE_ADD_GROUP,
+        cmd_ids::DEVICE_SET_SIDECHAIN,
         cmd_ids::GROUP_ADD_NODE,
         cmd_ids::CLIP_CREATE,
         cmd_ids::NOTE_ADD,
         cmd_ids::MARKER_CREATE,
         cmd_ids::AUTOMATION_LANE_CREATE,
+        cmd_ids::TEMPO_CREATE,
+        cmd_ids::TEMPO_UPDATE,
+        cmd_ids::TEMPO_DELETE,
+        cmd_ids::TIMESIG_SET,
     ];
     for cmd in edit_cmds {
         assert!(check_command_allowed(ExtensionPermission::ReadOnly, cmd).is_err());

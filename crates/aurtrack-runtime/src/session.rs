@@ -8,7 +8,8 @@ use aurtrack_command::{
     HistoryStatus, cmd_ids, find_command,
 };
 use aurtrack_core::{
-    AssetId, Frame, NodeId, ParameterDescriptor, SampleRate, StereoSliceMut, Tempo,
+    AssetId, Frame, NodeId, ParameterDescriptor, SampleRate, StereoSliceMut, Tempo, TempoMap,
+    TimeSignature,
 };
 use aurtrack_doc::Project;
 use aurtrack_engine::{
@@ -55,6 +56,7 @@ pub struct RuntimeSession {
     pub(crate) cached_telemetry: TelemetryFrame,
     pub(crate) cached_frame: Frame,
     pub(crate) cached_is_playing: bool,
+    pub(crate) cached_tempo_map: TempoMap,
     pub(crate) pending_seek: Option<(i64, i64)>,
     pub(crate) recording: RecordingController,
     pub(crate) events: EventBus,
@@ -128,6 +130,11 @@ impl RuntimeSession {
             headless_renderer = Some(engine_renderer);
         }
 
+        let active_sr = audio_output
+            .as_ref()
+            .map_or(initial_sr, AudioOutputHandle::sample_rate);
+        let cached_tempo_map =
+            TempoMap::constant(Tempo::DEFAULT, TimeSignature::default(), active_sr);
         let shared_control = Arc::new(Mutex::new(engine_control));
         let audition_scheduler = AuditionScheduler::new(Arc::clone(&shared_control));
 
@@ -152,6 +159,7 @@ impl RuntimeSession {
             cached_telemetry: TelemetryFrame::empty(),
             cached_frame: Frame::ZERO,
             cached_is_playing: false,
+            cached_tempo_map,
             pending_seek: None,
             recording: RecordingController::default(),
             events: EventBus::default(),
@@ -386,14 +394,6 @@ impl RuntimeSession {
             .map_or(self.config.default_sample_rate, |project| {
                 project.sample_rate
             })
-    }
-
-    pub(crate) fn transport_clock(&self) -> (Tempo, SampleRate) {
-        let tempo = self
-            .doc
-            .project()
-            .map_or(Tempo::DEFAULT, |project| project.tempo);
-        (tempo, self.active_sample_rate())
     }
 
     pub(crate) fn require_project(&self) -> Result<&Project, RuntimeError> {

@@ -7,7 +7,9 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use aurtrack_core::{MidiPitch, SampleRate, Tempo, Tick, TrackId, Velocity};
+use aurtrack_core::{
+    MidiPitch, SampleRate, Tempo, TempoMap, Tick, TimeSignature, TrackId, Velocity,
+};
 use aurtrack_doc::{ClipContent, Project, Track, TrackKind, resolve_media_path, validate_project};
 use aurtrack_engine::LoadedMediaBank;
 use aurtrack_io::MidiMessage;
@@ -164,15 +166,18 @@ fn finalize_audio_capture_resamples_and_supports_unsaved_and_saved_projects() {
 
 #[test]
 fn midi_capture_edge_cases_duplicate_all_notes_off_and_held_notes() {
-    let tempo = Tempo::DEFAULT;
-    let sr = SampleRate::DEFAULT;
+    let tempo_map = TempoMap::constant(
+        Tempo::DEFAULT,
+        TimeSignature::default(),
+        SampleRate::DEFAULT,
+    );
     let mut state = MidiCaptureState {
         active: true,
         start_frame: 0,
         ..MidiCaptureState::default()
     };
 
-    assert!(finalize_midi_capture(&mut state, 1_000, tempo, sr).is_none());
+    assert!(finalize_midi_capture(&mut state, 1_000, &tempo_map).is_none());
 
     let e4 = must_ok(MidiPitch::new(64), "E4");
     let g4 = must_ok(MidiPitch::new(67), "G4");
@@ -222,7 +227,7 @@ fn midi_capture_edge_cases_duplicate_all_notes_off_and_held_notes() {
         },
     );
     let clip = must_some(
-        finalize_midi_capture(&mut state, 40_000, tempo, sr),
+        finalize_midi_capture(&mut state, 40_000, &tempo_map),
         "应产出片段",
     );
     assert!(!state.active);

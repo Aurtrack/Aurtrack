@@ -16,6 +16,7 @@ use aurtrack_media::{write_wav_f32, write_wav_i16, write_wav_i24};
 use serde_json::{Value, json};
 
 use crate::commands::parse_args;
+use crate::engine_sync::compile_tempo_map_for_rate;
 use crate::media;
 use crate::{RuntimeError, RuntimeSession};
 
@@ -131,8 +132,9 @@ pub(crate) fn resolve_render_window_ticks(
         Some(rate) => SampleRate::new(rate.as_u32())?,
         None => project.sample_rate,
     };
-    let start_frame = start_tick.to_frame(project.tempo, render_sr);
-    let end_frame = end_tick.to_frame(project.tempo, render_sr);
+    let tempo_map = compile_tempo_map_for_rate(project, render_sr);
+    let start_frame = tempo_map.tick_to_frame(start_tick);
+    let end_frame = tempo_map.tick_to_frame(end_tick);
     if end_frame <= start_frame {
         return Err(CommandError::ValidationFailed(
             "换算后的渲染采样帧区间为空，请增大起止音乐刻差值".to_owned(),

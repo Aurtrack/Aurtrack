@@ -22,7 +22,6 @@ impl RuntimeSession {
         request: CommandRequest,
     ) -> Result<CommandResponse, CommandError> {
         let args: TransportPlayArgs = parse_args(request.args)?;
-        let (tempo, sr) = self.transport_clock();
 
         let (target_frame, target_tick) = if let Some(from_tick) = args.from_tick {
             if from_tick < Tick::ZERO {
@@ -31,10 +30,10 @@ impl RuntimeSession {
                     from_tick.as_i64()
                 )));
             }
-            (from_tick.to_frame(tempo, sr), from_tick)
+            (self.cached_tempo_map.tick_to_frame(from_tick), from_tick)
         } else {
             let frame = self.cached_frame;
-            (frame, Tick::from_frame(frame, tempo, sr))
+            (frame, self.cached_tempo_map.frame_to_tick(frame))
         };
 
         if !request.dry_run {
@@ -79,7 +78,6 @@ impl RuntimeSession {
         request: CommandRequest,
     ) -> Result<CommandResponse, CommandError> {
         let args: TransportStopArgs = parse_args(request.args)?;
-        let (tempo, sr) = self.transport_clock();
 
         let was_recording = self.recording.phase == RecordingPhase::Recording;
         if !request.dry_run && self.recording.phase != RecordingPhase::Idle {
@@ -93,12 +91,12 @@ impl RuntimeSession {
                 .project()
                 .filter(|project| project.loop_enabled)
                 .map_or(Frame::ZERO, |project| {
-                    project.loop_start.to_frame(tempo, sr)
+                    self.cached_tempo_map.tick_to_frame(project.loop_start)
                 })
         } else {
             self.cached_frame
         };
-        let target_tick = Tick::from_frame(target_frame, tempo, sr);
+        let target_tick = self.cached_tempo_map.frame_to_tick(target_frame);
 
         if !request.dry_run && (!was_recording || args.rewind) {
             self.audition_scheduler.cancel_all();
@@ -151,8 +149,7 @@ impl RuntimeSession {
             )));
         }
 
-        let (tempo, sr) = self.transport_clock();
-        let frame = args.tick.to_frame(tempo, sr);
+        let frame = self.cached_tempo_map.tick_to_frame(args.tick);
 
         if !request.dry_run {
             let mut before_frame = 0_i64;
@@ -189,14 +186,14 @@ impl RuntimeSession {
     ) -> Result<CommandResponse, CommandError> {
         let _: TransportStateArgs = parse_args(request.args)?;
         let telemetry = self.poll_telemetry();
-        let (tempo, sr) = self.transport_clock();
+        let sr = self.active_sample_rate();
         let (loop_enabled, loop_start_tick, loop_end_tick) = self
             .doc
             .project()
             .map_or((false, Tick::ZERO, Tick::ZERO), |project| {
                 (project.loop_enabled, project.loop_start, project.loop_end)
             });
-        let tick = Tick::from_frame(telemetry.transport_frame, tempo, sr);
+        let (tick, tempo, time_sig) = self.live_tempo_at_frame(telemetry.transport_frame);
         let track_peaks: Vec<[f32; 2]> = (0..telemetry.track_count)
             .filter_map(|idx| telemetry.track_peak(idx).map(|(l, r)| [l, r]))
             .collect();
@@ -210,6 +207,8 @@ impl RuntimeSession {
             "tick": tick,
             "sample_rate": sr,
             "tempo_bpm": tempo.as_f64(),
+            "time_sig_num": time_sig.numerator,
+            "time_sig_den": time_sig.denominator,
             "loop_enabled": loop_enabled,
             "loop_start_tick": loop_start_tick,
             "loop_end_tick": loop_end_tick,
@@ -255,7 +254,6 @@ impl RuntimeSession {
             )));
         }
 
-        let tempo = project.tempo;
         let sr = self.active_sample_rate();
         if !request.dry_run {
             self.with_engine_control(|control| {
@@ -264,8 +262,13 @@ impl RuntimeSession {
             .map_err(RuntimeError::into_command_error)?;
 
             if duration_ticks > Tick::ZERO && self.is_audio_output_active() {
-                let secs = duration_ticks
-                    .to_frame(tempo, sr)
+                let current_frame = self.current_transport_frame();
+                let current_tick = self.cached_tempo_map.frame_to_tick(current_frame);
+                let end_frame = self
+                    .cached_tempo_map
+                    .tick_to_frame(current_tick.saturating_add(duration_ticks));
+                let span_frames = end_frame.as_i64().saturating_sub(current_frame.as_i64());
+                let secs = Frame(span_frames.max(0))
                     .to_seconds(sr)
                     .clamp(MIN_AUDITION_SECS, MAX_AUDITION_SECS);
                 self.audition_scheduler.schedule_note_off(

@@ -337,6 +337,8 @@ fn is_edit_document_command(command_id: &str) -> bool {
         || command_id.starts_with("note.")
         || command_id.starts_with("marker.")
         || command_id.starts_with("automation.")
+        || command_id.starts_with("tempo.")
+        || command_id.starts_with("timesig.")
 }
 
 fn is_render_export_command(command_id: &str) -> bool {

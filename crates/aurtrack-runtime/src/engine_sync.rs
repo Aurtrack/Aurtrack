@@ -1,5 +1,5 @@
 use aurtrack_command::{CommandError, cmd_ids};
-use aurtrack_core::{Frame, SampleRate};
+use aurtrack_core::{Frame, SampleRate, Tempo, TempoMap, TempoPoint, TimeSigPoint, TimeSignature};
 use aurtrack_doc::Project;
 use aurtrack_engine::{
     EngineError, LoadedMediaBank, PluginFactory, PreparedSession, TelemetryFrame,
@@ -19,6 +19,7 @@ impl RuntimeSession {
                 }
                 self.waveform_cache.clear();
                 self.pending_media_bytes.clear();
+                self.refresh_tempo_map();
                 self.reset_transport_to_origin();
             },
             cmd_ids::PROJECT_OPEN | cmd_ids::PROJECT_IMPORT_ARCHIVE => {
@@ -29,6 +30,7 @@ impl RuntimeSession {
                     self.waveform_cache = reloaded_peaks;
                     self.pending_media_bytes.clear();
                 }
+                self.refresh_tempo_map();
                 self.reset_transport_to_origin();
             },
             _ => {
@@ -182,9 +184,8 @@ impl RuntimeSession {
         let Some(project) = self.doc.project() else {
             return Ok(false);
         };
-        let active_sr = self.active_sample_rate();
-        let loop_start = project.loop_start.to_frame(project.tempo, active_sr);
-        let loop_end = project.loop_end.to_frame(project.tempo, active_sr);
+        let loop_start = self.cached_tempo_map.tick_to_frame(project.loop_start);
+        let loop_end = self.cached_tempo_map.tick_to_frame(project.loop_end);
         self.with_engine_control(|control| {
             control.set_loop(project.loop_enabled, loop_start, loop_end)?;
             control.set_master_mixer(
@@ -197,8 +198,18 @@ impl RuntimeSession {
         Ok(true)
     }
 
+    /// 按当前工程与生效输出采样率重新编译并缓存 [`TempoMap`]，避免 60Hz 遥测与走带查询重复编译。
+    pub(crate) fn refresh_tempo_map(&mut self) {
+        let active_sr = self.active_sample_rate();
+        self.cached_tempo_map = match self.doc.project() {
+            Some(project) => compile_tempo_map_for_rate(project, active_sr),
+            None => TempoMap::constant(Tempo::DEFAULT, TimeSignature::default(), active_sr),
+        };
+    }
+
     /// 重新编译实时音频会话并热替换；若仅因外部插件或素材缺失失败则保活旧会话并返回中文警告。
     pub(crate) fn sync_engine_session_soft(&mut self) -> Result<Vec<String>, CommandError> {
+        self.refresh_tempo_map();
         let Some(project) = self.doc.project().cloned() else {
             return Ok(Vec::new());
         };
@@ -293,6 +304,30 @@ impl RuntimeSession {
             }
         }
     }
+}
+
+/// 按指定采样率编译工程的 [`TempoMap`]；采样率与工程一致时直接复用 `Project::compile_tempo_map()`。
+pub(crate) fn compile_tempo_map_for_rate(project: &Project, sample_rate: SampleRate) -> TempoMap {
+    if project.sample_rate == sample_rate {
+        return project.compile_tempo_map();
+    }
+    let tempo_points: Vec<TempoPoint> = project
+        .tempo_events
+        .iter()
+        .map(|ev| TempoPoint::new(ev.tick, ev.bpm, ev.curve))
+        .collect();
+    let time_sig_points: Vec<TimeSigPoint> = project
+        .time_sig_events
+        .iter()
+        .map(|ev| TimeSigPoint::new(ev.tick, ev.signature))
+        .collect();
+    TempoMap::compile(
+        project.tempo,
+        project.time_signature,
+        &tempo_points,
+        &time_sig_points,
+        sample_rate,
+    )
 }
 
 pub(crate) fn build_output_config(device_name: Option<&str>) -> OutputConfig {

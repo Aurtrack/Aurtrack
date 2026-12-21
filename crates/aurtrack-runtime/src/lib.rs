@@ -35,6 +35,8 @@ mod dsp_backend_tests;
 #[cfg(test)]
 mod m6_tests;
 #[cfg(test)]
+mod m7_tests;
+#[cfg(test)]
 mod midi_freeze_tests;
 #[cfg(test)]
 mod plugin_feedback_tests;

@@ -4,7 +4,7 @@ use std::path::Path;
 
 use aurtrack_command::cmd_ids;
 use aurtrack_core::{
-    AssetId, ClipId, Frame, MidiPitch, NoteId, SampleRate, Tempo, Tick, TrackId, Velocity,
+    AssetId, ClipId, Frame, MidiPitch, NoteId, SampleRate, TempoMap, Tick, TrackId, Velocity,
 };
 use aurtrack_doc::{Clip, ClipContent, Note, Project, TrackKind};
 use aurtrack_engine::LoadedMediaBank;
@@ -14,6 +14,7 @@ use aurtrack_media::{
 };
 use serde_json::{Value, json};
 
+use crate::engine_sync::compile_tempo_map_for_rate;
 use crate::{RuntimeError, RuntimeEvent, RuntimeSession, media};
 
 /// 录制 MIDI 音符的最小安全时值（960 PPQ 下的十六分之一拍，避免极短敲击生成零时长音符）。
@@ -93,8 +94,7 @@ pub(crate) fn record_midi_message(state: &mut MidiCaptureState, frame: i64, msg:
 pub(crate) fn finalize_midi_capture(
     state: &mut MidiCaptureState,
     stop_frame: i64,
-    tempo: Tempo,
-    sample_rate: SampleRate,
+    tempo_map: &TempoMap,
 ) -> Option<Clip> {
     state.active = false;
     close_all_open_notes(state, stop_frame);
@@ -104,14 +104,14 @@ pub(crate) fn finalize_midi_capture(
     }
 
     let clip_start_frame = state.start_frame.max(0);
-    let clip_start_tick = Tick::from_frame(Frame(clip_start_frame), tempo, sample_rate);
+    let clip_start_tick = tempo_map.frame_to_tick(Frame(clip_start_frame));
     let mut notes: Vec<Note> = captured
         .into_iter()
         .map(|item| {
             let safe_start = item.start_frame.max(0);
             let safe_end = item.end_frame.max(safe_start.saturating_add(1));
-            let abs_start = Tick::from_frame(Frame(safe_start), tempo, sample_rate);
-            let abs_end = Tick::from_frame(Frame(safe_end), tempo, sample_rate);
+            let abs_start = tempo_map.frame_to_tick(Frame(safe_start));
+            let abs_end = tempo_map.frame_to_tick(Frame(safe_end));
             let rel_start = Tick(
                 abs_start
                     .as_i64()
@@ -137,7 +137,7 @@ pub(crate) fn finalize_midi_capture(
         .map(Note::end)
         .max()
         .unwrap_or(Tick(MIN_RECORDED_NOTE_TICKS));
-    let stop_tick = Tick::from_frame(Frame(stop_frame.max(clip_start_frame)), tempo, sample_rate);
+    let stop_tick = tempo_map.frame_to_tick(Frame(stop_frame.max(clip_start_frame)));
     let span_ticks = stop_tick.as_i64().saturating_sub(clip_start_tick.as_i64());
     let clip_duration = Tick(
         max_note_end
@@ -220,9 +220,14 @@ pub(crate) fn finalize_audio_capture(
     };
     let mut staged = media::stage_media_import(project, project_dir, prepared)?;
 
-    let start_tick = Tick::from_frame(Frame(start_frame.max(0)), project.tempo, active_output_sr);
-    let raw_duration = Tick::from_frame(Frame(frames as i64), project.tempo, project.sample_rate);
-    let duration_tick = Tick(raw_duration.as_i64().max(MIN_RECORDED_CLIP_TICKS));
+    let output_tempo_map = compile_tempo_map_for_rate(project, active_output_sr);
+    let start_tick = output_tempo_map.frame_to_tick(Frame(start_frame.max(0)));
+    let project_tempo_map = project.compile_tempo_map();
+    let start_proj_frame = project_tempo_map.tick_to_frame(start_tick).as_i64();
+    let end_tick =
+        project_tempo_map.frame_to_tick(Frame(start_proj_frame.saturating_add(frames as i64)));
+    let raw_duration = end_tick.as_i64().saturating_sub(start_tick.as_i64());
+    let duration_tick = Tick(raw_duration.max(MIN_RECORDED_CLIP_TICKS));
     let clip_id = ClipId::generate();
     let asset_id = staged.asset.id.clone();
     let clip = Clip::new_audio(
@@ -321,17 +326,14 @@ impl RuntimeSession {
         track_id: &TrackId,
         start_frame: i64,
         stop_frame: i64,
-        tempo: Tempo,
-        active_sr: SampleRate,
     ) -> Result<StopRecordingOutcome, RuntimeError> {
+        let tempo_map = &self.cached_tempo_map;
         let maybe_clip = self
             .recording
             .midi_capture
             .lock()
             .ok()
-            .and_then(|mut capture| {
-                finalize_midi_capture(&mut capture, stop_frame, tempo, active_sr)
-            });
+            .and_then(|mut capture| finalize_midi_capture(&mut capture, stop_frame, tempo_map));
         let Some(clip) = maybe_clip else {
             return Ok(empty_outcome(Some(track_id), 0));
         };

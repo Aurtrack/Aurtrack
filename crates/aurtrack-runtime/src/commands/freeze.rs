@@ -173,10 +173,8 @@ fn build_freeze_plan(
         ));
     }
     let sample_rate = project.sample_rate;
-    let base_frames = Tick(max_end_tick)
-        .to_frame(project.tempo, sample_rate)
-        .as_i64()
-        .max(1) as u64;
+    let tempo_map = project.compile_tempo_map();
+    let base_frames = tempo_map.tick_to_frame(Tick(max_end_tick)).as_i64().max(1) as u64;
     let tail_frames = (tail_seconds * sample_rate.as_f64()).round() as u64;
     Ok(FreezePlan {
         track_name: track.name.clone(),

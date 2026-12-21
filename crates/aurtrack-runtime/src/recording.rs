@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use aurtrack_core::{Frame, Tempo, Tick, TimeSignature, TrackId, safe_clamp_f32};
+use aurtrack_core::{Frame, Tempo, TimeSignature, TrackId, safe_clamp_f32};
 use aurtrack_doc::TrackKind;
 use aurtrack_engine::EngineControl;
 use aurtrack_io::{
@@ -277,7 +277,8 @@ impl RuntimeSession {
                 track.name
             )));
         }
-        Ok((track.kind, project.tempo, project.time_signature))
+        let (_, tempo, time_sig) = self.live_tempo_at_frame(self.current_transport_frame());
+        Ok((track.kind, tempo, time_sig))
     }
 
     pub(crate) fn stop_recording_detailed(&mut self) -> Result<StopRecordingOutcome, RuntimeError> {
@@ -298,11 +299,10 @@ impl RuntimeSession {
             self.cached_is_playing = false;
             self.cached_telemetry.is_playing = false;
             let frame = self.current_transport_frame();
-            let (cur_tempo, sr) = self.transport_clock();
             self.events.emit(&RuntimeEvent::TransportChanged {
                 is_playing: false,
                 frame,
-                tick: Tick::from_frame(frame, cur_tempo, sr),
+                tick: self.cached_tempo_map.frame_to_tick(frame),
             });
         }
 
@@ -342,7 +342,6 @@ impl RuntimeSession {
         }
 
         self.with_engine_control(EngineControl::play)?;
-        let (tempo, sr) = self.transport_clock();
         self.cached_frame = Frame(start_frame);
         self.cached_is_playing = true;
         self.cached_telemetry.transport_frame = Frame(start_frame);
@@ -350,7 +349,7 @@ impl RuntimeSession {
         self.events.emit(&RuntimeEvent::TransportChanged {
             is_playing: true,
             frame: Frame(start_frame),
-            tick: Tick::from_frame(Frame(start_frame), tempo, sr),
+            tick: self.cached_tempo_map.frame_to_tick(Frame(start_frame)),
         });
         Ok(())
     }
@@ -367,7 +366,7 @@ impl RuntimeSession {
 
         self.audition_scheduler.cancel_all();
         let _ = self.with_engine_control(EngineControl::stop);
-        let (tempo, active_sr) = self.transport_clock();
+        let active_sr = self.active_sample_rate();
         self.cached_is_playing = false;
         self.cached_frame = Frame(stop_frame);
         self.cached_telemetry.is_playing = false;
@@ -375,7 +374,7 @@ impl RuntimeSession {
         self.events.emit(&RuntimeEvent::TransportChanged {
             is_playing: false,
             frame: Frame(stop_frame),
-            tick: Tick::from_frame(Frame(stop_frame), tempo, active_sr),
+            tick: self.cached_tempo_map.frame_to_tick(Frame(stop_frame)),
         });
 
         let Some(track_id) = track_id else {
@@ -385,9 +384,7 @@ impl RuntimeSession {
 
         match track_kind {
             Some(TrackKind::Audio) => self.commit_audio_take(&track_id, start_frame, active_sr),
-            Some(TrackKind::Midi) => {
-                self.commit_midi_take(&track_id, start_frame, stop_frame, tempo, active_sr)
-            },
+            Some(TrackKind::Midi) => self.commit_midi_take(&track_id, start_frame, stop_frame),
             _ => Ok(empty_outcome(Some(&track_id), 0)),
         }
     }
