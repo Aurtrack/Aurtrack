@@ -3,20 +3,20 @@ use std::f64::consts::{PI, SQRT_2};
 use aurtrack_core::{AudioAnalysis, BandEnergy, SampleRate};
 
 /// 静音对应的分贝/响度下限（避免输出 JSON 不兼容的 `-inf`）。
-const SILENCE_DB: f32 = -120.0;
-const SILENCE_DB_F64: f64 = -120.0;
+pub(crate) const SILENCE_DB: f32 = -120.0;
+pub(crate) const SILENCE_DB_F64: f64 = -120.0;
 
 /// 三频段分频点（低/中 250 Hz，中/高 4 kHz）。
 const LOW_MID_CROSSOVER_HZ: f64 = 250.0;
 const MID_HIGH_CROSSOVER_HZ: f64 = 4_000.0;
 
 /// ITU-R BS.1770-4 绝对门控阈值与相对门控偏移（LUFS / LU）。
-const LUFS_ABSOLUTE_GATE: f64 = -70.0;
-const LUFS_RELATIVE_OFFSET: f64 = 10.0;
-const LUFS_OFFSET_DB: f64 = -0.691;
+pub(crate) const LUFS_ABSOLUTE_GATE: f64 = -70.0;
+pub(crate) const LUFS_RELATIVE_OFFSET: f64 = 10.0;
+pub(crate) const LUFS_OFFSET_DB: f64 = -0.691;
 
 /// Direct Form II Transposed 双精度双二阶滤波器，用于分析期高精度 K-加权与 LR4 分频。
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 struct BiquadF64 {
     b0: f64,
     b1: f64,
@@ -116,14 +116,14 @@ impl BiquadF64 {
 }
 
 /// 单声道 K-加权双级滤波器。
-#[derive(Clone, Copy)]
-struct KWeightChannel {
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct KWeightChannel {
     pre: BiquadF64,
     hp: BiquadF64,
 }
 
 impl KWeightChannel {
-    fn new(sample_rate: f64) -> Self {
+    pub(crate) fn new(sample_rate: f64) -> Self {
         Self {
             pre: BiquadF64::k_weight_pre_filter(sample_rate),
             hp: BiquadF64::k_weight_highpass(sample_rate),
@@ -131,7 +131,7 @@ impl KWeightChannel {
     }
 
     #[inline]
-    fn process(&mut self, x: f64) -> f64 {
+    pub(crate) fn process(&mut self, x: f64) -> f64 {
         let stage1 = self.pre.process(x);
         self.hp.process(stage1)
     }
@@ -332,7 +332,7 @@ fn linear_to_dbfs(peak: f32) -> f32 {
 }
 
 #[inline]
-fn energy_to_lufs(mean_square: f64) -> f64 {
+pub(crate) fn energy_to_lufs(mean_square: f64) -> f64 {
     if !mean_square.is_finite() || mean_square <= 1.0e-12 {
         SILENCE_DB_F64
     } else {
@@ -341,6 +341,6 @@ fn energy_to_lufs(mean_square: f64) -> f64 {
 }
 
 #[inline]
-fn sanitize_f32(sample: f32) -> f32 {
+pub(crate) fn sanitize_f32(sample: f32) -> f32 {
     if sample.is_finite() { sample } else { 0.0 }
 }

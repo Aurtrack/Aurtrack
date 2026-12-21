@@ -5,13 +5,15 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 
 use aurtrack_core::{
-    BlockProcessor, BusId, Frame, Gain, MidiPitch, NodeId, Pan, TrackId, Velocity, safe_clamp_f32,
+    BlockProcessor, BusId, Frame, Gain, MidiPitch, NodeId, Pan, SampleRate, TrackId, Velocity,
+    safe_clamp_f32,
 };
 use rtrb::{Consumer, Producer, RingBuffer};
 
 pub use self::command::ControlMessage;
 pub(crate) use self::command::{InlineId, RealtimeCommand};
 
+use crate::metering::{LiveMeterSnapshot, RealtimeMeterAnalyzer};
 use crate::{EngineError, PreparedSession};
 
 /// 单帧电平遥测最多携带的轨道峰值槽位数（固定栈数组，零堆分配）。
@@ -25,6 +27,9 @@ pub const DEFAULT_TELEMETRY_QUEUE_CAPACITY: usize = 256;
 
 /// 音频线程 -> 控制线程旧资源回收队列默认容量。
 pub const DEFAULT_RETIRED_QUEUE_CAPACITY: usize = 64;
+
+/// 音频线程 -> 控制线程主输出实时计量采样环缓冲默认容量（立体声帧对）。
+pub const DEFAULT_METER_TAP_CAPACITY: usize = 8192;
 
 /// 音频线程向控制/UI 线程单向推送的走带与立体声电平遥测帧（全栈布局，零堆分配）。
 #[non_exhaustive]
@@ -90,6 +95,8 @@ pub struct EngineControl {
     command_tx: Producer<RealtimeCommand>,
     telemetry_rx: Consumer<TelemetryFrame>,
     retired_rx: Consumer<RetiredResource>,
+    meter_rx: Consumer<(f32, f32)>,
+    meter_analyzer: RealtimeMeterAnalyzer,
     latest_telemetry: Option<TelemetryFrame>,
     transport_frame_atomic: Arc<AtomicI64>,
 }
@@ -101,6 +108,7 @@ impl fmt::Debug for EngineControl {
             .field("command_slots_free", &self.command_tx.slots())
             .field("telemetry_pending", &self.telemetry_rx.slots())
             .field("retired_pending", &self.retired_rx.slots())
+            .field("meter_pending", &self.meter_rx.slots())
             .field("transport_frame", &self.current_frame_relaxed())
             .finish_non_exhaustive()
     }
@@ -274,6 +282,32 @@ impl EngineControl {
         self.latest_telemetry
     }
 
+    /// 排空主输出无锁采样环缓冲并计算最新 LUFS、立体声相关性与 24 段频谱快照。
+    ///
+    /// 若本轮期间无新音频样本到达（如引擎停止或空闲），将对频谱条执行平滑衰减并返回最新快照。
+    pub fn poll_meter_snapshot(&mut self) -> LiveMeterSnapshot {
+        let mut received = false;
+        while let Ok((left, right)) = self.meter_rx.pop() {
+            self.meter_analyzer.push_sample(left, right);
+            received = true;
+        }
+        self.meter_analyzer.update_and_snapshot(received)
+    }
+
+    /// 重置实时响度积分/瞬时/短时累计器并清空频谱保持值。
+    pub fn reset_loudness_meter(&mut self) {
+        while self.meter_rx.pop().is_ok() {}
+        self.meter_analyzer.reset();
+    }
+
+    /// 当采样率变化时重建实时计量分析器（K-加权滤波器、100 ms 子块长度与 FFT 频段映射）。
+    pub fn set_meter_sample_rate(&mut self, sample_rate: SampleRate) {
+        if self.meter_analyzer.sample_rate() != sample_rate {
+            while self.meter_rx.pop().is_ok() {}
+            self.meter_analyzer = RealtimeMeterAnalyzer::new(sample_rate);
+        }
+    }
+
     /// 在控制线程集中释放所有由音频线程退回的旧会话与旧处理器，返回回收数量。
     pub fn drain_retired(&mut self) -> usize {
         let mut count = 0_usize;
@@ -296,20 +330,25 @@ pub(crate) struct RendererChannels {
     pub(crate) command_rx: Consumer<RealtimeCommand>,
     pub(crate) telemetry_tx: Producer<TelemetryFrame>,
     pub(crate) retired_tx: Producer<RetiredResource>,
+    pub(crate) meter_tx: Producer<(f32, f32)>,
 }
 
-/// 构造一对无锁 SPSC 控制/遥测/回收通道，并绑定共享原子走带帧游标。
+/// 构造一对无锁 SPSC 控制/遥测/回收/主输出采样通道，并绑定共享原子走带帧游标。
 pub(crate) fn create_channel_pair(
     transport_frame_atomic: Arc<AtomicI64>,
+    sample_rate: SampleRate,
 ) -> (EngineControl, RendererChannels) {
     let (command_tx, command_rx) = RingBuffer::new(DEFAULT_CONTROL_QUEUE_CAPACITY);
     let (telemetry_tx, telemetry_rx) = RingBuffer::new(DEFAULT_TELEMETRY_QUEUE_CAPACITY);
     let (retired_tx, retired_rx) = RingBuffer::new(DEFAULT_RETIRED_QUEUE_CAPACITY);
+    let (meter_tx, meter_rx) = RingBuffer::new(DEFAULT_METER_TAP_CAPACITY);
 
     let control = EngineControl {
         command_tx,
         telemetry_rx,
         retired_rx,
+        meter_rx,
+        meter_analyzer: RealtimeMeterAnalyzer::new(sample_rate),
         latest_telemetry: None,
         transport_frame_atomic,
     };
@@ -317,6 +356,7 @@ pub(crate) fn create_channel_pair(
         command_rx,
         telemetry_tx,
         retired_tx,
+        meter_tx,
     };
     (control, renderer)
 }

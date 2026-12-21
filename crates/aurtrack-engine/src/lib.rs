@@ -17,6 +17,8 @@ pub mod automation;
 pub mod control;
 pub mod error;
 pub mod factory;
+pub mod fft;
+pub mod metering;
 pub mod metronome;
 mod mixer;
 pub mod pdc;
@@ -31,12 +33,14 @@ pub use analysis::analyze_audio;
 pub use assets::LoadedMediaBank;
 pub use automation::{CompiledAutomationLane, CompiledAutomationPoint};
 pub use control::{
-    ControlMessage, DEFAULT_CONTROL_QUEUE_CAPACITY, DEFAULT_RETIRED_QUEUE_CAPACITY,
-    DEFAULT_TELEMETRY_QUEUE_CAPACITY, EngineControl, MAX_TELEMETRY_TRACKS, RetiredResource,
-    TelemetryFrame,
+    ControlMessage, DEFAULT_CONTROL_QUEUE_CAPACITY, DEFAULT_METER_TAP_CAPACITY,
+    DEFAULT_RETIRED_QUEUE_CAPACITY, DEFAULT_TELEMETRY_QUEUE_CAPACITY, EngineControl,
+    MAX_TELEMETRY_TRACKS, RetiredResource, TelemetryFrame,
 };
 pub use error::EngineError;
 pub use factory::{DspBackendFactory, NoopDspBackendFactory, NoopPluginFactory, PluginFactory};
+pub use fft::{FFT_SIZE, SPECTRUM_BAND_COUNT};
+pub use metering::{LiveMeterSnapshot, RealtimeMeterAnalyzer};
 pub use metronome::{DEFAULT_METRONOME_GAIN, MetronomeState};
 pub use pdc::PdcDelayLine;
 pub use render::{

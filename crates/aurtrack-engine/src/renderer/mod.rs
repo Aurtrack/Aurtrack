@@ -55,7 +55,7 @@ pub fn create_engine_pair(
 ) -> (EngineControl, EngineRenderer) {
     session.reprepare_for_sample_rate(sample_rate);
     let transport_frame_atomic = Arc::new(AtomicI64::new(0));
-    let (control, channels) = create_channel_pair(Arc::clone(&transport_frame_atomic));
+    let (control, channels) = create_channel_pair(Arc::clone(&transport_frame_atomic), sample_rate);
     let loop_enabled = session.loop_enabled;
     let loop_start = session.loop_start;
     let loop_end = session.loop_end;
@@ -132,6 +132,7 @@ impl EngineRenderer {
         }
 
         self.sync_transport_frame_atomic();
+        self.push_meter_tap(out_left, out_right);
         self.publish_telemetry(&peaks);
     }
 
@@ -204,6 +205,21 @@ impl EngineRenderer {
     pub(super) fn sync_transport_frame_atomic(&self) {
         self.transport_frame_atomic
             .store(self.transport_frame.as_i64(), Ordering::Release);
+    }
+
+    /// 将主输出立体声帧非阻塞写入无锁计量环缓冲；队列已满时立即静默中止，绝不分配、阻塞或 panic。
+    fn push_meter_tap(&mut self, left: &[f32], right: &[f32]) {
+        let frames = left.len().min(right.len());
+        for idx in 0..frames {
+            if self
+                .channels
+                .meter_tx
+                .push((left[idx], right[idx]))
+                .is_err()
+            {
+                break;
+            }
+        }
     }
 
     fn publish_telemetry(&mut self, peaks: &SegmentPeaks) {
