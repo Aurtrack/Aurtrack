@@ -300,8 +300,11 @@ fn has_parent_traversal(program: &str) -> bool {
 }
 
 fn has_root_or_prefix(program: &str) -> bool {
+    let bytes = program.as_bytes();
+    let has_windows_drive = bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':';
     program.starts_with('/')
         || program.starts_with('\\')
+        || has_windows_drive
         || Path::new(program)
             .components()
             .any(|component| matches!(component, Component::RootDir | Component::Prefix(_)))
@@ -309,7 +312,6 @@ fn has_root_or_prefix(program: &str) -> bool {
 
 fn is_known_command(command_id: &str) -> bool {
     aurtrack_command::find_command(command_id).is_some()
-        || matches!(command_id, "bus.send_set" | "render.stems")
 }
 
 fn is_read_only_command(command_id: &str) -> bool {
