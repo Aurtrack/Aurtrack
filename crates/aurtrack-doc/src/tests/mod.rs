@@ -1,5 +1,6 @@
 mod automation_tests;
 mod fades_freeze_tests;
+mod marker_tests;
 mod preset_security_tests;
 mod preset_tests;
 mod store_tests;

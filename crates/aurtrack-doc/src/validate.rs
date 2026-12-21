@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use aurtrack_core::{
-    AssetId, BusId, ClipId, Gain, MidiPitch, NodeId, NoteId, SampleRate, Tempo, Tick,
+    AssetId, BusId, ClipId, Gain, MarkerId, MidiPitch, NodeId, NoteId, SampleRate, Tempo, Tick,
     TimeSignature, TrackId,
 };
 use aurtrack_graph::validate_group_library;
@@ -28,6 +28,7 @@ pub fn validate_project(project: &Project) -> Result<(), DocError> {
     validate_buses(project, &mut bus_ids, &mut node_ids)?;
     validate_tracks(project, &bus_ids, &mut node_ids)?;
     validate_automation(project)?;
+    validate_markers(project)?;
     Ok(())
 }
 
@@ -410,6 +411,47 @@ fn validate_device_slot(
                 }
             }
         },
+    }
+    Ok(())
+}
+
+fn validate_markers(project: &Project) -> Result<(), DocError> {
+    let mut marker_ids = BTreeSet::new();
+    for marker in &project.markers {
+        MarkerId::new(marker.id.as_str())?;
+        if !marker_ids.insert(marker.id.clone()) {
+            return Err(DocError::Validation(format!(
+                "段落标记标识重复：{}",
+                marker.id
+            )));
+        }
+        if marker.name.trim().is_empty() {
+            return Err(DocError::Validation(format!(
+                "段落标记 `{}` 的名称不能为空白字符串",
+                marker.id
+            )));
+        }
+        if marker.tick < Tick::ZERO {
+            return Err(DocError::Validation(format!(
+                "段落标记 `{}` 的时间刻不能为负数：{}",
+                marker.id,
+                marker.tick.as_i64()
+            )));
+        }
+        if let Some(color) = &marker.color {
+            let trimmed = color.trim();
+            if trimmed.is_empty()
+                || trimmed.len() > 32
+                || !trimmed
+                    .chars()
+                    .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_'))
+            {
+                return Err(DocError::Validation(format!(
+                    "段落标记 `{}` 的标签色名 `{color}` 非法",
+                    marker.id
+                )));
+            }
+        }
     }
     Ok(())
 }

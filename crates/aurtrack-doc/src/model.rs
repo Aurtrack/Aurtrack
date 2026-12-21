@@ -1,7 +1,8 @@
 use std::collections::BTreeMap;
 
 use aurtrack_core::{
-    AssetId, AutomationLaneId, BusId, GroupId, SampleRate, Tempo, Tick, TimeSignature, TrackId,
+    AssetId, AutomationLaneId, BusId, GroupId, MarkerId, SampleRate, Tempo, Tick, TimeSignature,
+    TrackId,
 };
 use aurtrack_graph::{NodeGroup, builtin_groups};
 use schemars::JsonSchema;
@@ -10,6 +11,7 @@ use serde::{Deserialize, Serialize};
 pub use crate::automation::{
     AutomationCurve, AutomationLane, AutomationPoint, AutomationTarget, automation_target_bounds,
 };
+pub use crate::marker::Marker;
 pub use crate::mixer::{Bus, BusIdExt, BusSend, MASTER_BUS_ID, MixerChannel, master_bus_id};
 pub use crate::track::{
     Clip, ClipContent, DEFAULT_POLYPHONY, DeviceSlot, FadeCurve, MediaAsset, Note, Track,
@@ -52,6 +54,8 @@ pub struct Project {
     pub assets: BTreeMap<AssetId, MediaAsset>,
     #[serde(default)]
     pub automation: Vec<AutomationLane>,
+    #[serde(default)]
+    pub markers: Vec<Marker>,
 }
 
 impl Project {
@@ -80,6 +84,7 @@ impl Project {
             groups: builtin_groups(),
             assets: BTreeMap::new(),
             automation: Vec::new(),
+            markers: Vec::new(),
         }
     }
 
@@ -161,6 +166,19 @@ impl Project {
         self
     }
 
+    #[must_use]
+    pub fn with_marker(mut self, marker: Marker) -> Self {
+        self.markers.push(marker);
+        self.sort_markers();
+        self
+    }
+
+    /// 将工程段落标记按时间 `tick` 升序排列（同刻保持 `id` 稳定序）。
+    pub fn sort_markers(&mut self) {
+        self.markers
+            .sort_by(|a, b| a.tick.cmp(&b.tick).then_with(|| a.id.cmp(&b.id)));
+    }
+
     pub fn find_track(&self, id: &TrackId) -> Option<&Track> {
         self.tracks.iter().find(|track| track.id == *id)
     }
@@ -186,6 +204,14 @@ impl Project {
         id: &AutomationLaneId,
     ) -> Option<&mut AutomationLane> {
         self.automation.iter_mut().find(|lane| lane.id == *id)
+    }
+
+    pub fn find_marker(&self, id: &MarkerId) -> Option<&Marker> {
+        self.markers.iter().find(|marker| marker.id == *id)
+    }
+
+    pub fn find_marker_mut(&mut self, id: &MarkerId) -> Option<&mut Marker> {
+        self.markers.iter_mut().find(|marker| marker.id == *id)
     }
 
     /// 按 `blake3` 内容哈希查找已登记的媒体素材。

@@ -14,6 +14,7 @@
 pub mod automation;
 mod clip;
 pub mod error;
+pub mod marker;
 pub mod mixer;
 pub mod model;
 pub mod schema;
@@ -29,6 +30,7 @@ pub use automation::{
     AutomationCurve, AutomationLane, AutomationPoint, AutomationTarget, automation_target_bounds,
 };
 pub use error::DocError;
+pub use marker::Marker;
 pub use mixer::{Bus, BusIdExt, BusSend, MASTER_BUS_ID, MixerChannel, master_bus_id};
 pub use model::{DEFAULT_PROJECT_BARS, PROJECT_FORMAT_VERSION, Project};
 pub use schema::{project_json_schema, project_schema_json};
