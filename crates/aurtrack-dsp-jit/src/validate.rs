@@ -169,8 +169,10 @@ fn validate_instr_operands(
     };
     match &instr.op {
         IrOp::Copy(src) => check_type(*src, instr.val_type)?,
-        IrOp::DelayStereo { audio, .. }
+        IrOp::CompressorStereo { audio, .. }
+        | IrOp::DelayStereo { audio, .. }
         | IrOp::StereoGain { audio, .. }
+        | IrOp::StereoWidth { audio, .. }
         | IrOp::StereoSplitLeft { audio }
         | IrOp::StereoSplitRight { audio } => check_type(*audio, ValType::Stereo)?,
         IrOp::StereoMix { inputs } => {
@@ -213,7 +215,14 @@ fn validate_instr_side_indices(
         IrOp::OscTone { state_slot, .. } => check_state(state_slot, layout.osc_tones, "OscTone"),
         IrOp::OscNoise { state_slot, .. } => check_state(state_slot, layout.osc_noises, "OscNoise"),
         IrOp::EnvAdsr { state_slot, .. } => check_state(state_slot, layout.adsrs, "EnvAdsr"),
+        IrOp::EnvFollower { state_slot, .. } => {
+            check_state(state_slot, layout.env_followers, "EnvFollower")
+        },
         IrOp::Biquad { state_slot, .. } => check_state(state_slot, layout.biquads, "Biquad"),
+        IrOp::CompressorStereo { state_slot, .. } => {
+            check_stereo()?;
+            check_state(state_slot, layout.compressors, "CompressorStereo")
+        },
         IrOp::DelayStereo { state_slot, .. } => {
             check_stereo()?;
             check_state(state_slot, layout.delays, "DelayStereo")
@@ -226,6 +235,7 @@ fn validate_instr_side_indices(
         | IrOp::AudioInput
         | IrOp::StereoPan { .. }
         | IrOp::StereoGain { .. }
+        | IrOp::StereoWidth { .. }
         | IrOp::StereoFromMono { .. }
         | IrOp::StereoMix { .. } => check_stereo(),
         _ => Ok(()),

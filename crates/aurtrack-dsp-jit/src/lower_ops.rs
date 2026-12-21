@@ -1,7 +1,7 @@
 //! 源操作与指令分发的 Cranelift IR 降级实现。
 
 use aurtrack_dsp::jit_abi::SLOT_STRIDE_BYTES;
-use aurtrack_dsp::{EvalRate, IrInstr, IrOp, NoteField, ValId, ValType};
+use aurtrack_dsp::{EvalRate, IrInstr, IrOp, NoteField, UnaryOp, ValId, ValType};
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{InstBuilder, types};
 use cranelift_frontend::FunctionBuilder;
@@ -11,6 +11,7 @@ use crate::lower_io::{MEM_FLAGS, ScalarHint, emit_counted_loop, hint_for_rate};
 use crate::lower_math::{lower_math_op, sanitize_f32};
 use crate::lower_routing::{
     lower_stereo_from_mono, lower_stereo_gain, lower_stereo_mix, lower_stereo_split,
+    lower_stereo_width,
 };
 
 /// 降级单条 SSA 指令并返回其结果值的静态标量复用提示。
@@ -27,24 +28,32 @@ pub(crate) fn lower_instr(
         IrOp::LoadParam(param_id) => lower_load_param(ctx, builder, instr, *param_id),
         IrOp::NoteField(field) => lower_note_field(ctx, builder, instr_index, instr, *field),
         IrOp::Copy(src) => lower_copy(ctx, builder, instr_index, instr, *src),
+        IrOp::Unary {
+            op: UnaryOp::Tanh, ..
+        }
+        | IrOp::StereoPan { .. } => {
+            ctx.call_trampoline(builder, instr_index);
+            hint_for_rate(instr.rate)
+        },
         IrOp::Unary { .. }
         | IrOp::Binary { .. }
         | IrOp::Clamp { .. }
         | IrOp::MapRange { .. }
         | IrOp::Select { .. } => lower_math_op(ctx, builder, instr_index, instr),
         IrOp::StereoGain { audio, gain } => lower_stereo_gain(ctx, builder, instr, *audio, *gain),
+        IrOp::StereoWidth { audio, width } => {
+            lower_stereo_width(ctx, builder, instr, *audio, *width)
+        },
         IrOp::StereoFromMono { audio } => lower_stereo_from_mono(ctx, builder, instr, *audio),
         IrOp::StereoSplitLeft { audio } => lower_stereo_split(ctx, builder, instr, *audio, false),
         IrOp::StereoSplitRight { audio } => lower_stereo_split(ctx, builder, instr, *audio, true),
         IrOp::StereoMix { inputs } => lower_stereo_mix(ctx, builder, instr, inputs),
-        IrOp::StereoPan { .. } => {
-            ctx.call_trampoline(builder, instr_index);
-            hint_for_rate(instr.rate)
-        },
         IrOp::OscTone { .. }
         | IrOp::OscNoise { .. }
         | IrOp::EnvAdsr { .. }
+        | IrOp::EnvFollower { .. }
         | IrOp::Biquad { .. }
+        | IrOp::CompressorStereo { .. }
         | IrOp::DelayStereo { .. }
         | IrOp::BufferSample { .. } => {
             ctx.call_trampoline(builder, instr_index);

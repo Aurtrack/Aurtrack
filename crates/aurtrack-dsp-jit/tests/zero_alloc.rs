@@ -1,4 +1,5 @@
 use std::alloc::{GlobalAlloc, Layout, System};
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Instant;
 
@@ -10,7 +11,10 @@ use aurtrack_dsp::{
     CompileOptions, CompiledGroupProcessor, DEFAULT_POLYPHONY, SampleBank, compile_group_ir,
 };
 use aurtrack_dsp_jit::{compile_processor_with_jit, is_jit_supported};
-use aurtrack_graph::{PRESET_FX_REVERB, PRESET_PIANO_TRANSPARENT, builtin_groups};
+use aurtrack_graph::{
+    NodeGroup, PRESET_FX_COMPRESSOR, PRESET_FX_EQ3, PRESET_FX_REVERB, PRESET_PIANO_TRANSPARENT,
+    PRESET_SYNTH_PAD, builtin_groups,
+};
 
 struct CountingAlloc;
 static COUNTING_ENABLED: AtomicBool = AtomicBool::new(false);
@@ -77,6 +81,38 @@ fn push_chord_on(events: &mut EventBuffer, chord: [MidiPitch; 8], step: u32, vel
     }
 }
 
+fn push_chord_off(events: &mut EventBuffer, chord: [MidiPitch; 8]) {
+    for (idx, &pitch) in chord.iter().enumerate() {
+        events.push_note(NoteEvent::NoteOff {
+            sample_offset: 0,
+            note_id: (idx + 1) as u32,
+            pitch,
+        });
+    }
+}
+
+fn compile_pair_for_zero_alloc(
+    groups: &BTreeMap<GroupId, NodeGroup>,
+    raw_id: &str,
+    polyphony: u16,
+) -> Result<(CompiledGroupProcessor, CompiledGroupProcessor), BoxError> {
+    let group = groups
+        .get(&GroupId::new(raw_id)?)
+        .ok_or_else(|| format!("缺少内置预设 {raw_id}"))?;
+    let ir = compile_group_ir(
+        group,
+        groups,
+        &SampleBank::new(),
+        CompileOptions::optimized(),
+    )?;
+    let mut interp = CompiledGroupProcessor::from_compiled(ir.clone(), polyphony)?;
+    let mut jit = compile_processor_with_jit(ir, polyphony)?;
+    assert_eq!(jit.has_custom_backend(), is_jit_supported());
+    interp.prepare(SampleRate::DEFAULT, DEFAULT_BLOCK_SIZE)?;
+    jit.prepare(SampleRate::DEFAULT, DEFAULT_BLOCK_SIZE)?;
+    Ok((interp, jit))
+}
+
 fn run_piano_chain(
     piano: &mut CompiledGroupProcessor,
     reverb: &mut CompiledGroupProcessor,
@@ -101,13 +137,7 @@ fn run_piano_chain(
         } else if b == 50 {
             r_ev.push_param(ParamEvent::new(8, reverb_mix, 0.65));
         } else if b == 120 {
-            for (idx, &pitch) in chord.iter().enumerate() {
-                p_ev.push_note(NoteEvent::NoteOff {
-                    sample_offset: 0,
-                    note_id: (idx + 1) as u32,
-                    pitch,
-                });
-            }
+            push_chord_off(&mut p_ev, chord);
         }
         let ctx = make_ctx(b);
         let p_ok = piano
@@ -127,7 +157,63 @@ fn run_piano_chain(
     (all_ok, max_peak)
 }
 
-fn bench_piano_ms(
+fn run_pad_eq3_comp_chain(
+    pad: &mut CompiledGroupProcessor,
+    eq3: &mut CompiledGroupProcessor,
+    comp: &mut CompiledGroupProcessor,
+    params: (u32, u32, u32),
+    chord: [MidiPitch; 8],
+) -> (bool, f32) {
+    let (pad_width, eq_mid_gain, comp_thresh) = params;
+    let empty = StereoBlock::with_capacity(0);
+    let mut pad_out = StereoBlock::with_capacity(DEFAULT_BLOCK_SIZE);
+    let mut eq_out = StereoBlock::with_capacity(DEFAULT_BLOCK_SIZE);
+    let mut comp_out = StereoBlock::with_capacity(DEFAULT_BLOCK_SIZE);
+    let mut pad_ev = EventBuffer::with_capacity(16, 4);
+    let mut eq_ev = EventBuffer::with_capacity(0, 4);
+    let mut comp_ev = EventBuffer::with_capacity(0, 4);
+    ALLOC_COUNT.store(0, Ordering::SeqCst);
+    DEALLOC_COUNT.store(0, Ordering::SeqCst);
+    COUNTING_ENABLED.store(true, Ordering::SeqCst);
+
+    let (mut max_peak, mut all_ok) = (0.0_f32, true);
+    for b in 0..200_usize {
+        pad_ev.clear();
+        eq_ev.clear();
+        comp_ev.clear();
+        if b == 0 {
+            push_chord_on(&mut pad_ev, chord, 2, 0.8);
+        } else if b == 40 {
+            pad_ev.push_param(ParamEvent::new(4, pad_width, 1.8));
+        } else if b == 50 {
+            eq_ev.push_param(ParamEvent::new(8, eq_mid_gain, 6.0));
+        } else if b == 60 {
+            comp_ev.push_param(ParamEvent::new(12, comp_thresh, -28.0));
+        } else if b == 130 {
+            push_chord_off(&mut pad_ev, chord);
+        }
+        let ctx = make_ctx(b);
+        let ok1 = pad
+            .process(&ctx, empty.as_slice(), pad_out.as_slice_mut(), &pad_ev)
+            .is_ok();
+        let ok2 = eq3
+            .process(&ctx, pad_out.as_slice(), eq_out.as_slice_mut(), &eq_ev)
+            .is_ok();
+        let ok3 = comp
+            .process(&ctx, eq_out.as_slice(), comp_out.as_slice_mut(), &comp_ev)
+            .is_ok();
+        let (pl, pr) = comp_out.peak();
+        if !ok1 || !ok2 || !ok3 || !pl.is_finite() || !pr.is_finite() {
+            all_ok = false;
+            break;
+        }
+        max_peak = max_peak.max(pl).max(pr);
+    }
+    COUNTING_ENABLED.store(false, Ordering::SeqCst);
+    (all_ok, max_peak)
+}
+
+fn bench_instrument_ms(
     proc: &mut CompiledGroupProcessor,
     chord: [MidiPitch; 8],
     blocks: usize,
@@ -145,32 +231,43 @@ fn bench_piano_ms(
     Ok(start.elapsed().as_secs_f64() * 1000.0)
 }
 
-#[test]
-fn jit_zero_alloc_piano_plus_reverb_200_blocks() -> Result<(), BoxError> {
-    let groups = builtin_groups();
-    let piano_g = groups
-        .get(&GroupId::new(PRESET_PIANO_TRANSPARENT)?)
-        .ok_or("缺少 piano 预设")?;
-    let reverb_g = groups
-        .get(&GroupId::new(PRESET_FX_REVERB)?)
-        .ok_or("缺少 reverb 预设")?;
-    let bank = SampleBank::new();
-    let piano_ir = compile_group_ir(piano_g, &groups, &bank, CompileOptions::optimized())?;
-    let reverb_ir = compile_group_ir(reverb_g, &groups, &bank, CompileOptions::optimized())?;
+fn bench_pad_chain_ms(
+    pad: &mut CompiledGroupProcessor,
+    eq3: &mut CompiledGroupProcessor,
+    comp: &mut CompiledGroupProcessor,
+    chord: [MidiPitch; 8],
+    blocks: usize,
+) -> Result<f64, BoxError> {
+    pad.reset();
+    eq3.reset();
+    comp.reset();
+    let empty = StereoBlock::with_capacity(0);
+    let mut pad_out = StereoBlock::with_capacity(DEFAULT_BLOCK_SIZE);
+    let mut eq_out = StereoBlock::with_capacity(DEFAULT_BLOCK_SIZE);
+    let mut comp_out = StereoBlock::with_capacity(DEFAULT_BLOCK_SIZE);
+    let mut pad_ev = EventBuffer::with_capacity(16, 0);
+    let fx_ev = EventBuffer::default();
+    push_chord_on(&mut pad_ev, chord, 0, 0.8);
+    let start = Instant::now();
+    for b in 0..blocks {
+        let ctx = make_ctx(b);
+        pad.process(&ctx, empty.as_slice(), pad_out.as_slice_mut(), &pad_ev)?;
+        eq3.process(&ctx, pad_out.as_slice(), eq_out.as_slice_mut(), &fx_ev)?;
+        comp.process(&ctx, eq_out.as_slice(), comp_out.as_slice_mut(), &fx_ev)?;
+        pad_ev.clear();
+    }
+    Ok(start.elapsed().as_secs_f64() * 1000.0)
+}
 
-    let mut piano_interp =
-        CompiledGroupProcessor::from_compiled(piano_ir.clone(), DEFAULT_POLYPHONY)?;
-    let mut piano_jit = compile_processor_with_jit(piano_ir, DEFAULT_POLYPHONY)?;
-    let mut reverb_jit = compile_processor_with_jit(reverb_ir, 1)?;
-    assert_eq!(piano_jit.has_custom_backend(), is_jit_supported());
-    assert_eq!(reverb_jit.has_custom_backend(), is_jit_supported());
-    piano_interp.prepare(SampleRate::DEFAULT, DEFAULT_BLOCK_SIZE)?;
-    piano_jit.prepare(SampleRate::DEFAULT, DEFAULT_BLOCK_SIZE)?;
-    reverb_jit.prepare(SampleRate::DEFAULT, DEFAULT_BLOCK_SIZE)?;
+fn verify_piano_reverb_zero_alloc(
+    groups: &BTreeMap<GroupId, NodeGroup>,
+    chord: [MidiPitch; 8],
+) -> Result<(), BoxError> {
+    let (mut piano_interp, mut piano_jit) =
+        compile_pair_for_zero_alloc(groups, PRESET_PIANO_TRANSPARENT, DEFAULT_POLYPHONY)?;
+    let (_, mut reverb_jit) = compile_pair_for_zero_alloc(groups, PRESET_FX_REVERB, 1)?;
     let mix = reverb_jit.param_id("mix").ok_or("reverb 缺少 mix 参数")?;
 
-    let chord =
-        [48, 55, 60, 64, 67, 71, 74, 79].map(|m| MidiPitch::new(m).ok().unwrap_or(MidiPitch::C4));
     let (all_ok, peak) = run_piano_chain(&mut piano_jit, &mut reverb_jit, mix, chord);
     let (allocs, deallocs) = (
         ALLOC_COUNT.load(Ordering::SeqCst),
@@ -180,15 +277,87 @@ fn jit_zero_alloc_piano_plus_reverb_200_blocks() -> Result<(), BoxError> {
     assert_eq!(
         (allocs, deallocs),
         (0, 0),
-        "200 块处理期间发生堆操作：alloc={allocs}, dealloc={deallocs}"
+        "piano+reverb 200 块处理期间发生堆操作：alloc={allocs}, dealloc={deallocs}"
+    );
+    println!(
+        "[zero_alloc] piano+reverb (8 voices, 200 blocks): allocs={allocs}, deallocs={deallocs}, peak={peak:.4}"
     );
 
     let blocks = 2000;
-    let interp_ms = bench_piano_ms(&mut piano_interp, chord, blocks)?;
-    let jit_ms = bench_piano_ms(&mut piano_jit, chord, blocks)?;
+    let interp_ms = bench_instrument_ms(&mut piano_interp, chord, blocks)?;
+    let jit_ms = bench_instrument_ms(&mut piano_jit, chord, blocks)?;
     println!(
         "[bench] preset.piano.transparent (8 voices, {blocks} blocks): interpreter={interp_ms:.2} ms, jit={jit_ms:.2} ms, speedup={:.2}x",
         interp_ms / jit_ms.max(0.001)
     );
+    Ok(())
+}
+
+fn verify_pad_eq3_compressor_zero_alloc(
+    groups: &BTreeMap<GroupId, NodeGroup>,
+    chord: [MidiPitch; 8],
+) -> Result<(), BoxError> {
+    let (mut pad_interp, mut pad_jit) =
+        compile_pair_for_zero_alloc(groups, PRESET_SYNTH_PAD, DEFAULT_POLYPHONY)?;
+    let (mut eq3_interp, mut eq3_jit) = compile_pair_for_zero_alloc(groups, PRESET_FX_EQ3, 1)?;
+    let (mut comp_interp, mut comp_jit) =
+        compile_pair_for_zero_alloc(groups, PRESET_FX_COMPRESSOR, 1)?;
+    let pad_width = pad_jit.param_id("width").ok_or("pad 缺少 width 参数")?;
+    let eq_mid = eq3_jit
+        .param_id("mid_gain_db")
+        .ok_or("eq3 缺少 mid_gain_db 参数")?;
+    let comp_thresh = comp_jit
+        .param_id("threshold_db")
+        .ok_or("compressor 缺少 threshold_db 参数")?;
+
+    let (all_ok, peak) = run_pad_eq3_comp_chain(
+        &mut pad_jit,
+        &mut eq3_jit,
+        &mut comp_jit,
+        (pad_width, eq_mid, comp_thresh),
+        chord,
+    );
+    let (allocs, deallocs) = (
+        ALLOC_COUNT.load(Ordering::SeqCst),
+        DEALLOC_COUNT.load(Ordering::SeqCst),
+    );
+    assert!(
+        all_ok && peak > 0.02,
+        "pad+eq3+compressor 处理失败或峰值过低：{peak}"
+    );
+    assert_eq!(
+        (allocs, deallocs),
+        (0, 0),
+        "pad+eq3+compressor 200 块处理期间发生堆操作：alloc={allocs}, dealloc={deallocs}"
+    );
+    println!(
+        "[zero_alloc] pad+eq3+compressor (8 voices, 200 blocks): allocs={allocs}, deallocs={deallocs}, peak={peak:.4}"
+    );
+
+    let blocks = 1000;
+    let interp_ms = bench_pad_chain_ms(
+        &mut pad_interp,
+        &mut eq3_interp,
+        &mut comp_interp,
+        chord,
+        blocks,
+    )?;
+    let jit_ms = bench_pad_chain_ms(&mut pad_jit, &mut eq3_jit, &mut comp_jit, chord, blocks)?;
+    println!(
+        "[bench] pad(8v)+eq3+compressor ({blocks} blocks): interpreter={interp_ms:.2} ms, jit={jit_ms:.2} ms, speedup={:.2}x",
+        interp_ms / jit_ms.max(0.001)
+    );
+    Ok(())
+}
+
+// 两个零分配链路检查共享单一 `#[test]` 入口串行运行，避免 `libtest` 并发工作线程在
+// `COUNTING_ENABLED == true` 期间向进程全局 `CountingAlloc` 注入无关堆分配。
+#[test]
+fn jit_zero_alloc_piano_plus_reverb_200_blocks() -> Result<(), BoxError> {
+    let groups = builtin_groups();
+    let chord =
+        [48, 55, 60, 64, 67, 71, 74, 79].map(|m| MidiPitch::new(m).ok().unwrap_or(MidiPitch::C4));
+    verify_piano_reverb_zero_alloc(&groups, chord)?;
+    verify_pad_eq3_compressor_zero_alloc(&groups, chord)?;
     Ok(())
 }

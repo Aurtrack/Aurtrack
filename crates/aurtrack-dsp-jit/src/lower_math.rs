@@ -10,8 +10,6 @@ use crate::lower_io::{ScalarHint, hint_for_rate};
 
 /// 除零与退化区间保护阈值（与 `aurtrack-dsp/src/math.rs` 保持一致）。
 const EPSILON_F32: f32 = 1.0e-12;
-/// `StereoGain` 最大线性增益（与 `aurtrack_core::Gain::MAX_LINEAR` 一致）。
-const MAX_STEREO_GAIN_F32: f32 = 4.0;
 
 /// 判断 `f32` 是否为有限数（`v - v == 0.0` 在 IEEE-754 下仅对有限数为真）。
 #[inline]
@@ -53,18 +51,24 @@ pub(crate) fn emit_clamp_f32(
     builder.ins().select(finite, clamped, zero)
 }
 
-/// `StereoGain` 专用 `[0.0, 4.0]` 安全钳制（非有限数归零）。
+/// 常量边界 `[min, max]` 的安全钳制（与 `aurtrack_core::safe_clamp_f32` 一致，非有限数归零）。
 #[inline]
-pub(crate) fn emit_clamp_gain(builder: &mut FunctionBuilder<'_>, gain: Value) -> Value {
+pub(crate) fn emit_clamp_range(
+    builder: &mut FunctionBuilder<'_>,
+    value: Value,
+    min: f32,
+    max: f32,
+) -> Value {
+    debug_assert!(min.is_finite() && max.is_finite());
+    let (lo_f, hi_f) = if min <= max { (min, max) } else { (max, min) };
+    let lo = builder.ins().f32const(lo_f);
+    let hi = builder.ins().f32const(hi_f);
+    let below = builder.ins().fcmp(FloatCC::LessThan, value, lo);
+    let clamped_lo = builder.ins().select(below, lo, value);
+    let above = builder.ins().fcmp(FloatCC::GreaterThan, clamped_lo, hi);
+    let clamped = builder.ins().select(above, hi, clamped_lo);
+    let finite = is_finite_f32(builder, value);
     let zero = builder.ins().f32const(0.0);
-    let max_gain = builder.ins().f32const(MAX_STEREO_GAIN_F32);
-    let below = builder.ins().fcmp(FloatCC::LessThan, gain, zero);
-    let clamped_lo = builder.ins().select(below, zero, gain);
-    let above = builder
-        .ins()
-        .fcmp(FloatCC::GreaterThan, clamped_lo, max_gain);
-    let clamped = builder.ins().select(above, max_gain, clamped_lo);
-    let finite = is_finite_f32(builder, gain);
     builder.ins().select(finite, clamped, zero)
 }
 
@@ -185,19 +189,22 @@ pub(crate) fn lower_math_op(
             });
             hint_for_rate(instr.rate)
         },
-        IrOp::Unary { .. } | IrOp::Binary { .. }
-            if !matches!(
-                instr.op,
-                IrOp::Binary {
-                    op: BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div,
-                    ..
-                }
-            ) =>
-        {
+        IrOp::Unary {
+            op: UnaryOp::Sin | UnaryOp::Cos | UnaryOp::Exp | UnaryOp::Tanh | UnaryOp::IntRound,
+            ..
+        }
+        | IrOp::Binary {
+            op: BinaryOp::Pow, ..
+        } => {
             ctx.call_trampoline(builder, instr_index);
             hint_for_rate(instr.rate)
         },
-        IrOp::Binary { op, a, b } => {
+        IrOp::Binary { op, a, b }
+            if matches!(
+                op,
+                BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div
+            ) =>
+        {
             let a_in = ctx.prepare_mono(builder, a, scalar_dst);
             let b_in = ctx.prepare_mono(builder, b, scalar_dst);
             ctx.emit_rate_loop(builder, dst, instr.rate, |c, fb, i| {

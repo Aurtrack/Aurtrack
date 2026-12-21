@@ -1,9 +1,10 @@
 //! 职责：
 //! - 将 `aurtrack-dsp::CompiledGraph`（平坦无分支块级 SSA IR）在 `x86_64` / `aarch64`
 //!   上通过 Cranelift 编译为原生机器码，并实现 `aurtrack_dsp::SubblockBackend`
-//! - 将纯 SSA 数学与立体声路由原语直接内联为机器码，保留除零、负数开方、非有限数归零与
-//!   `EvalRate` 标量掩码语义；有状态 DSP、超越函数、`IntRound`、`Pow` 与 `StereoPan` 通过
-//!   `jit_abi::jit_eval_instr` 复用解释器实现以保证零漂移
+//! - 将纯 SSA 数学与立体声路由原语（含 `StereoWidth`）直接内联为机器码，保留除零、负数开方、
+//!   非有限数归零与 `EvalRate` 标量掩码语义；有状态 DSP（含 `EnvFollower` 与 `CompressorStereo`）、
+//!   超越函数（含 `Tanh`）、`IntRound`、`Pow` 与 `StereoPan` 通过 `jit_abi::jit_eval_instr`
+//!   复用解释器实现以保证零漂移
 //! - 提供基于环境变量 `AURTRACK_DSP_BACKEND` 的运行期后端选择策略与便捷处理器构造器
 //!
 //! 禁止：

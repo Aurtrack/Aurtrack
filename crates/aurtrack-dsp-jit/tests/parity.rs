@@ -1,5 +1,9 @@
 #[path = "parity/edges.rs"]
 mod edges;
+#[path = "parity/m4_edges.rs"]
+mod m4_edges;
+#[path = "parity/m4_validate.rs"]
+mod m4_validate;
 
 use std::collections::BTreeMap;
 use std::f32::consts::TAU;
@@ -18,9 +22,10 @@ use aurtrack_dsp_jit::{
     compile_with_env_policy, is_jit_supported,
 };
 use aurtrack_graph::{
-    NodeGroup, PRESET_FX_CHORUS, PRESET_FX_DELAY, PRESET_FX_GAIN, PRESET_FX_LOWPASS,
-    PRESET_FX_REVERB, PRESET_PIANO_TRANSPARENT, PRESET_SAMPLER_BASIC, PRESET_SYNTH_BASIC,
-    PRESET_SYNTH_FM, builtin_groups,
+    NodeGroup, PRESET_DRUM_KICK, PRESET_FX_CHORUS, PRESET_FX_COMPRESSOR, PRESET_FX_DELAY,
+    PRESET_FX_EQ3, PRESET_FX_GAIN, PRESET_FX_LOWPASS, PRESET_FX_REVERB, PRESET_FX_SATURATOR,
+    PRESET_PIANO_TRANSPARENT, PRESET_SAMPLER_BASIC, PRESET_SYNTH_BASIC, PRESET_SYNTH_FM,
+    PRESET_SYNTH_LEAD, PRESET_SYNTH_PAD, builtin_groups,
 };
 
 pub(crate) type BoxError = Box<dyn std::error::Error>;
@@ -32,12 +37,28 @@ const ALL_PRESETS: &[&str] = &[
     PRESET_PIANO_TRANSPARENT,
     PRESET_SYNTH_BASIC,
     PRESET_SYNTH_FM,
+    PRESET_SYNTH_LEAD,
+    PRESET_SYNTH_PAD,
+    PRESET_DRUM_KICK,
     PRESET_SAMPLER_BASIC,
     PRESET_FX_LOWPASS,
     PRESET_FX_DELAY,
     PRESET_FX_REVERB,
     PRESET_FX_CHORUS,
     PRESET_FX_GAIN,
+    PRESET_FX_EQ3,
+    PRESET_FX_COMPRESSOR,
+    PRESET_FX_SATURATOR,
+];
+const UNOPT_PRESETS: &[&str] = &[
+    PRESET_PIANO_TRANSPARENT,
+    PRESET_FX_REVERB,
+    PRESET_SYNTH_PAD,
+    PRESET_FX_EQ3,
+    PRESET_FX_COMPRESSOR,
+    PRESET_FX_SATURATOR,
+    PRESET_SYNTH_LEAD,
+    PRESET_DRUM_KICK,
 ];
 
 fn group_by_id(groups: &BTreeMap<GroupId, NodeGroup>, raw_id: &str) -> Result<NodeGroup, BoxError> {
@@ -48,7 +69,7 @@ fn group_by_id(groups: &BTreeMap<GroupId, NodeGroup>, raw_id: &str) -> Result<No
         .ok_or_else(|| format!("内置预设缺少 {raw_id}").into())
 }
 
-fn make_ctx(frames: usize, frame_pos: usize) -> ProcessContext {
+pub(crate) fn make_ctx(frames: usize, frame_pos: usize) -> ProcessContext {
     ProcessContext::new(
         SampleRate::DEFAULT,
         frames,
@@ -69,7 +90,7 @@ fn sample_bank_with_default() -> Result<SampleBank, BoxError> {
     Ok(bank)
 }
 
-fn make_pair(
+pub(crate) fn make_pair(
     compiled: CompiledGraph,
     polyphony: u16,
 ) -> Result<(CompiledGroupProcessor, CompiledGroupProcessor), BoxError> {
@@ -86,7 +107,7 @@ fn make_pair(
     Ok((reference, candidate))
 }
 
-fn compare_block(
+pub(crate) fn compare_block(
     label: &str,
     block_idx: usize,
     frames: usize,
@@ -224,8 +245,9 @@ fn run_preset_parity(
 }
 
 #[test]
-fn all_nine_builtin_presets_match_interpreter() -> TestResult {
+fn all_fifteen_builtin_presets_match_interpreter() -> TestResult {
     let groups = builtin_groups();
+    assert_eq!(groups.len(), ALL_PRESETS.len(), "内置预设总数与列表不一致");
     let bank = sample_bank_with_default()?;
     let mut global_max = 0.0_f32;
     for &preset_id in ALL_PRESETS {
@@ -235,7 +257,7 @@ fn all_nine_builtin_presets_match_interpreter() -> TestResult {
         println!("[parity] {preset_id} (opt): max_diff={diff:.3e}, peak={peak:.4}");
         global_max = global_max.max(diff);
     }
-    for &preset_id in &[PRESET_PIANO_TRANSPARENT, PRESET_FX_REVERB] {
+    for &preset_id in UNOPT_PRESETS {
         let (diff, peak) =
             run_preset_parity(preset_id, &groups, &bank, CompileOptions::unoptimized())?;
         assert!(peak > 1.0e-4, "{preset_id} (unopt) 输出峰值过低：{peak}");
@@ -243,6 +265,43 @@ fn all_nine_builtin_presets_match_interpreter() -> TestResult {
         global_max = global_max.max(diff);
     }
     println!("[parity] global_max_diff={global_max:.3e}");
+    Ok(())
+}
+
+#[test]
+fn synthetic_m4_primitives_edge_cases_match() -> TestResult {
+    let graph = m4_edges::build_m4_primitives_graph()?;
+    let input = m4_edges::make_m4_input();
+    let mut ref_out = StereoBlock::with_capacity(128);
+    let mut jit_out = StereoBlock::with_capacity(128);
+    let events = EventBuffer::default();
+    for options in [CompileOptions::unoptimized(), CompileOptions::optimized()] {
+        let compiled = compile_graph_ir(&graph, &BTreeMap::new(), &SampleBank::new(), options)?;
+        let (mut reference, mut candidate) = make_pair(compiled, 1)?;
+        let (mut max_diff, mut max_peak, mut frame_pos) = (0.0_f32, 0.0_f32, 0_usize);
+        for (idx, frames) in [37_usize, 64, 100, 128, 19, 65].into_iter().enumerate() {
+            let ctx = make_ctx(frames, frame_pos);
+            reference.process(&ctx, input.as_slice(), ref_out.as_slice_mut(), &events)?;
+            candidate.process(&ctx, input.as_slice(), jit_out.as_slice_mut(), &events)?;
+            compare_block(
+                "m4_edges",
+                idx,
+                frames,
+                &ref_out,
+                &jit_out,
+                &mut max_diff,
+                &mut max_peak,
+            );
+            frame_pos += frames;
+        }
+        assert!(max_peak > 0.05, "m4_edges 输出峰值过低：{max_peak}");
+        println!(
+            "[parity] m4_edges (opt={}): max_diff={max_diff:.3e}, peak={max_peak:.4}",
+            options.optimize
+        );
+    }
+    let width_nan_diff = m4_validate::run_width_and_tanh_nan_parity()?;
+    println!("[parity] m4_width_and_tanh_nan: max_diff={width_nan_diff:.3e}");
     Ok(())
 }
 
@@ -372,6 +431,7 @@ fn env_policy_and_invalid_graph_validation() -> TestResult {
                 Err(JitError::InvalidGraph(_))
             ));
         }
+        m4_validate::verify_m4_invalid_graphs(&groups)?;
     }
     Ok(())
 }
