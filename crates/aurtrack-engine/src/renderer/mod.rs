@@ -86,7 +86,7 @@ impl EngineRenderer {
             return;
         }
 
-        let mut peaks = SegmentPeaks::empty(self.session.track_count());
+        let mut peaks = SegmentPeaks::empty(self.session.track_count(), self.session.bus_count());
         let (out_left, out_right) = output.channels_mut();
         let mut rendered = 0_usize;
 
@@ -229,6 +229,8 @@ impl EngineRenderer {
         frame.master_peak = peaks.master;
         frame.track_count = peaks.track_count;
         frame.track_peaks = peaks.tracks;
+        frame.bus_count = peaks.bus_count;
+        frame.bus_peaks = peaks.buses;
         // 遥测通道为有损最新值流：若 UI 未及时拉取导致满队列则静默丢弃，绝不阻塞音频线程。
         let _ = self.channels.telemetry_tx.push(frame);
     }

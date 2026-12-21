@@ -1,9 +1,10 @@
 use std::mem;
 
 use aurtrack_core::Frame;
+use aurtrack_doc::MASTER_BUS_ID;
 
 use crate::control::{InlineId, RealtimeCommand, RetiredResource};
-use crate::session::{CompiledDevice, PreparedSession};
+use crate::session::{BusTarget, CompiledBus, CompiledDevice, PreparedSession};
 
 use super::EngineRenderer;
 
@@ -168,6 +169,14 @@ impl EngineRenderer {
                 return;
             }
         }
+        if let Some(device) = self
+            .session
+            .master_devices
+            .iter_mut()
+            .find(|dev| dev.id.as_str() == target_id)
+        {
+            device.enqueue_param_rt(param_id, value);
+        }
     }
 
     fn apply_audition_note(
@@ -220,8 +229,9 @@ fn migrate_session_state(old: &mut PreparedSession, new: &mut PreparedSession) {
                 mem::swap(&mut old_track.output_pdc, &mut new_track.output_pdc);
             }
             for new_send in &mut new_track.sends {
+                let new_target = bus_target_id(&new.buses, new_send.target);
                 if let Some(old_send) = old_track.sends.iter_mut().find(|send| {
-                    send.target == new_send.target
+                    bus_target_id(&old.buses, send.target) == new_target
                         && send.pre_fader == new_send.pre_fader
                         && send.pdc.delay_frames() == new_send.pdc.delay_frames()
                 }) {
@@ -241,16 +251,58 @@ fn migrate_session_state(old: &mut PreparedSession, new: &mut PreparedSession) {
         }
     }
 
-    for new_bus in &mut new.buses {
-        if let Some(old_bus) = old.buses.iter_mut().find(|b| b.id == new_bus.id) {
-            new_bus.mixer.inherit_from(&old_bus.mixer);
-            if old_bus.output_pdc.delay_frames() == new_bus.output_pdc.delay_frames() {
-                mem::swap(&mut old_bus.output_pdc, &mut new_bus.output_pdc);
+    migrate_buses_state(old, new);
+
+    for new_dev in &mut new.master_devices {
+        try_migrate_device(old, new_dev);
+    }
+}
+
+fn migrate_buses_state(old: &mut PreparedSession, new: &mut PreparedSession) {
+    for new_idx in 0..new.buses.len() {
+        let Some(old_idx) = old.buses.iter().position(|b| b.id == new.buses[new_idx].id) else {
+            continue;
+        };
+        let old_mixer = old.buses[old_idx].mixer;
+        new.buses[new_idx].mixer.inherit_from(&old_mixer);
+        if old.buses[old_idx].output_pdc.delay_frames()
+            == new.buses[new_idx].output_pdc.delay_frames()
+        {
+            mem::swap(
+                &mut old.buses[old_idx].output_pdc,
+                &mut new.buses[new_idx].output_pdc,
+            );
+        }
+        for send_idx in 0..new.buses[new_idx].sends.len() {
+            let new_send_target = new.buses[new_idx].sends[send_idx].target;
+            let new_pre_fader = new.buses[new_idx].sends[send_idx].pre_fader;
+            let new_delay = new.buses[new_idx].sends[send_idx].pdc.delay_frames();
+            let new_target_id = bus_target_id(&new.buses, new_send_target);
+            let old_send_idx = old.buses[old_idx].sends.iter().position(|send| {
+                bus_target_id(&old.buses, send.target) == new_target_id
+                    && send.pre_fader == new_pre_fader
+                    && send.pdc.delay_frames() == new_delay
+            });
+            if let Some(old_s) = old_send_idx {
+                mem::swap(
+                    &mut old.buses[old_idx].sends[old_s].pdc,
+                    &mut new.buses[new_idx].sends[send_idx].pdc,
+                );
             }
         }
+    }
+
+    for new_bus in &mut new.buses {
         for new_dev in &mut new_bus.devices {
             try_migrate_device(old, new_dev);
         }
+    }
+}
+
+fn bus_target_id(buses: &[CompiledBus], target: BusTarget) -> Option<&str> {
+    match target {
+        BusTarget::Master => Some(MASTER_BUS_ID),
+        BusTarget::Bus(idx) => buses.get(idx).map(|b| b.id.as_str()),
     }
 }
 
@@ -323,5 +375,8 @@ fn find_device_mut<'a>(
             return Some(dev);
         }
     }
-    None
+    session
+        .master_devices
+        .iter_mut()
+        .find(|dev| dev.id.as_str() == node_id)
 }

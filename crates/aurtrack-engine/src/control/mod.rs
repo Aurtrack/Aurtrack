@@ -19,6 +19,9 @@ use crate::{EngineError, PreparedSession};
 /// 单帧电平遥测最多携带的轨道峰值槽位数（固定栈数组，零堆分配）。
 pub const MAX_TELEMETRY_TRACKS: usize = 64;
 
+/// 单帧电平遥测最多携带的自定义总线峰值槽位数（固定栈数组，零堆分配）。
+pub const MAX_TELEMETRY_BUSES: usize = 32;
+
 /// 控制线程 -> 音频线程无锁命令队列默认容量。
 pub const DEFAULT_CONTROL_QUEUE_CAPACITY: usize = 1024;
 
@@ -40,6 +43,8 @@ pub struct TelemetryFrame {
     pub master_peak: (f32, f32),
     pub track_count: usize,
     pub track_peaks: [(f32, f32); MAX_TELEMETRY_TRACKS],
+    pub bus_count: usize,
+    pub bus_peaks: [(f32, f32); MAX_TELEMETRY_BUSES],
 }
 
 impl TelemetryFrame {
@@ -50,6 +55,8 @@ impl TelemetryFrame {
             master_peak: (0.0, 0.0),
             track_count: 0,
             track_peaks: [(0.0, 0.0); MAX_TELEMETRY_TRACKS],
+            bus_count: 0,
+            bus_peaks: [(0.0, 0.0); MAX_TELEMETRY_BUSES],
         }
     }
 
@@ -57,6 +64,15 @@ impl TelemetryFrame {
     pub fn track_peak(&self, index: usize) -> Option<(f32, f32)> {
         if index < self.track_count && index < MAX_TELEMETRY_TRACKS {
             Some(self.track_peaks[index])
+        } else {
+            None
+        }
+    }
+
+    /// 安全按工程总线顺序索引读取本帧遥测立体声峰值。
+    pub fn bus_peak(&self, index: usize) -> Option<(f32, f32)> {
+        if index < self.bus_count && index < MAX_TELEMETRY_BUSES {
+            Some(self.bus_peaks[index])
         } else {
             None
         }

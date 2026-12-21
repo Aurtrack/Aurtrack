@@ -25,6 +25,7 @@ pub mod pdc;
 pub mod render;
 pub mod renderer;
 pub mod session;
+mod stem_render;
 
 #[cfg(test)]
 mod tests;
@@ -35,7 +36,7 @@ pub use automation::{CompiledAutomationLane, CompiledAutomationPoint};
 pub use control::{
     ControlMessage, DEFAULT_CONTROL_QUEUE_CAPACITY, DEFAULT_METER_TAP_CAPACITY,
     DEFAULT_RETIRED_QUEUE_CAPACITY, DEFAULT_TELEMETRY_QUEUE_CAPACITY, EngineControl,
-    MAX_TELEMETRY_TRACKS, RetiredResource, TelemetryFrame,
+    MAX_TELEMETRY_BUSES, MAX_TELEMETRY_TRACKS, RetiredResource, TelemetryFrame,
 };
 pub use error::EngineError;
 pub use factory::{DspBackendFactory, NoopDspBackendFactory, NoopPluginFactory, PluginFactory};
@@ -44,7 +45,8 @@ pub use metering::{LiveMeterSnapshot, RealtimeMeterAnalyzer};
 pub use metronome::{DEFAULT_METRONOME_GAIN, MetronomeState};
 pub use pdc::PdcDelayLine;
 pub use render::{
-    RenderedAudio, render_offline, render_offline_with_dsp_backend, render_track_pre_fader,
+    NormalizeMode, RenderedAudio, StemKind, WavBitDepth, apply_normalization, render_offline,
+    render_offline_with_dsp_backend, render_stem_with_dsp_backend, render_track_pre_fader,
     render_track_pre_fader_with_dsp_backend,
 };
 pub use renderer::{EngineRenderer, create_engine_pair};

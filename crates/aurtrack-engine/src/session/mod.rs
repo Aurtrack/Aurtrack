@@ -187,12 +187,17 @@ impl CompiledTrack {
 #[derive(Debug)]
 pub(crate) struct CompiledBus {
     pub(crate) id: BusId,
+    /// 该总线在文档 `project.buses` 中的原始下标，用于保持遥测 `bus_peaks` 顺序与工程一致。
+    pub(crate) project_index: usize,
     pub(crate) mixer: ChannelMixerState,
     pub(crate) gain_auto: Option<CompiledAutomationLane>,
     pub(crate) pan_auto: Option<CompiledAutomationLane>,
     pub(crate) mute_auto: Option<CompiledAutomationLane>,
-    pub(crate) devices: Vec<CompiledDevice>,
+    pub(crate) output_bus: BusTarget,
     pub(crate) output_pdc: PdcDelayLine,
+    pub(crate) sends: Vec<CompiledSend>,
+    pub(crate) send_gain_auto: Vec<Option<CompiledAutomationLane>>,
+    pub(crate) devices: Vec<CompiledDevice>,
     pub(crate) buffer: StereoBlock,
 }
 
@@ -211,6 +216,7 @@ pub struct PreparedSession {
     pub(crate) master_mixer: ChannelMixerState,
     pub(crate) master_gain_auto: Option<CompiledAutomationLane>,
     pub(crate) master_pan_auto: Option<CompiledAutomationLane>,
+    pub(crate) master_devices: Vec<CompiledDevice>,
     pub(crate) buses: Vec<CompiledBus>,
     pub(crate) tracks: Vec<CompiledTrack>,
 }
@@ -277,7 +283,7 @@ impl PreparedSession {
         self.tracks.len()
     }
 
-    pub fn bus_count(&self) -> usize {
+    pub const fn bus_count(&self) -> usize {
         self.buses.len()
     }
 
@@ -298,6 +304,11 @@ impl PreparedSession {
                 return Some(device.processor.parameters());
             }
         }
+        for device in &self.master_devices {
+            if device.id == *node_id {
+                return Some(device.processor.parameters());
+            }
+        }
         None
     }
 
@@ -308,6 +319,9 @@ impl PreparedSession {
         }
         self.sample_rate = sample_rate;
         self.master_mixer.set_sample_rate(sample_rate);
+        for dev in &mut self.master_devices {
+            let _ = dev.processor.prepare(sample_rate, DEFAULT_BLOCK_SIZE);
+        }
         for bus in &mut self.buses {
             bus.mixer.set_sample_rate(sample_rate);
             for dev in &mut bus.devices {

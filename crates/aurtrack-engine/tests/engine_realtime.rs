@@ -442,3 +442,100 @@ fn realtime_zero_alloc_with_active_automation_and_swap() -> TestResult {
     assert_eq!(ctrl.drain_retired(), 1);
     Ok(())
 }
+
+#[test]
+fn realtime_zero_alloc_with_master_devices_and_submix_bus_routing() -> TestResult {
+    let _guard = ALLOC_SERIAL_GUARD
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+
+    let (mut project, _, _) = build_multitrack_loop_project()?;
+    let fx_bus_id = BusId::new("bus-delay-send")?;
+    let submix_bus_id = BusId::new("bus-submix")?;
+    let master_fx_id = NodeId::new("nde-master-delay")?;
+
+    // 上游子混音总线输出至主总线并向原 delay 总线发送；所有轨道经子混音汇聚，主总线挂载透明节点组效果器。
+    let submix_bus = Bus::new(submix_bus_id.clone(), "Submix")
+        .with_mixer(MixerChannel::new().with_gain(Gain::new(0.85)))
+        .with_send(BusSend::new(fx_bus_id.clone(), Gain::new(0.25)));
+    for track in &mut project.tracks {
+        track.output_bus = submix_bus_id.clone();
+    }
+    project = project
+        .with_bus(submix_bus)
+        .with_master_device(
+            DeviceSlot::node_group(master_fx_id.clone(), GroupId::new(PRESET_FX_DELAY)?)
+                .with_node_param("time_ms", 30.0)
+                .with_node_param("feedback", 0.2)
+                .with_node_param("mix", 0.15),
+        )
+        .with_automation_lane(
+            AutomationLane::new(
+                AutomationLaneId::new("aut-bus-send-rt")?,
+                AutomationTarget::BusSendGain {
+                    bus_id: submix_bus_id,
+                    target_bus_id: fx_bus_id,
+                },
+            )
+            .with_points(vec![
+                AutomationPoint::new(AutomationPointId::new("apt-bs0")?, Tick(0), 0.15),
+                AutomationPoint::new(AutomationPointId::new("apt-bs1")?, Tick(100), 0.45),
+            ]),
+        );
+
+    let media = LoadedMediaBank::new(project.sample_rate);
+    let session = PreparedSession::compile(&project, &media, &NoopPluginFactory)?;
+    let master_mix_param = session
+        .device_parameters(&master_fx_id)
+        .and_then(|params| params.iter().find(|p| p.key == "mix"))
+        .map_or(0, |p| p.id);
+    let swap_session = PreparedSession::compile(&project, &media, &NoopPluginFactory)?;
+    let (mut ctrl, mut renderer) = create_engine_pair(session, project.sample_rate);
+    ctrl.play()?;
+
+    let mut out_left = [0.0_f32; DEFAULT_BLOCK_SIZE];
+    let mut out_right = [0.0_f32; DEFAULT_BLOCK_SIZE];
+    let mut pending_swap = Some(swap_session);
+    let mut saw_bus_peaks = false;
+
+    ALLOC_COUNT.store(0, Ordering::SeqCst);
+    DEALLOC_COUNT.store(0, Ordering::SeqCst);
+    COUNTING_ENABLED.store(true, Ordering::SeqCst);
+
+    for block_idx in 0..160_usize {
+        if block_idx == 32 {
+            let _ = ctrl.set_device_param(&master_fx_id, master_mix_param, 0.35);
+        } else if block_idx == 64
+            && let Some(next) = pending_swap.take()
+        {
+            COUNTING_ENABLED.store(false, Ordering::SeqCst);
+            let _ = ctrl.swap_session(next);
+            COUNTING_ENABLED.store(true, Ordering::SeqCst);
+        }
+        if let Ok(slice) = StereoSliceMut::new(&mut out_left, &mut out_right) {
+            renderer.process_block(slice);
+        }
+        if let Some(tel) = ctrl.poll_telemetry()
+            && tel.bus_count == 2
+            && tel.bus_peak(0).is_some_and(|p| p.0 > 0.0 || p.1 > 0.0)
+            && tel.bus_peak(1).is_some_and(|p| p.0 > 0.0 || p.1 > 0.0)
+        {
+            saw_bus_peaks = true;
+        }
+    }
+
+    COUNTING_ENABLED.store(false, Ordering::SeqCst);
+    let allocs = ALLOC_COUNT.load(Ordering::SeqCst);
+    let deallocs = DEALLOC_COUNT.load(Ordering::SeqCst);
+    assert!(saw_bus_peaks, "遥测帧应同时汇报两条总线的非零电平峰值");
+    assert_eq!(
+        allocs, 0,
+        "多跳总线与主总线设备链实时渲染发生堆分配：{allocs}"
+    );
+    assert_eq!(
+        deallocs, 0,
+        "多跳总线与主总线设备链实时渲染发生堆释放：{deallocs}"
+    );
+    assert_eq!(ctrl.drain_retired(), 1);
+    Ok(())
+}

@@ -1,4 +1,5 @@
-use std::collections::BTreeMap;
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BinaryHeap};
 use std::sync::Arc;
 
 use aurtrack_core::{
@@ -56,17 +57,20 @@ pub(super) fn compile_session(
     }
     let total_frames = project.total_ticks().to_frame(tempo, sample_rate);
 
-    let bus_index_map: BTreeMap<BusId, usize> = project
-        .buses
-        .iter()
-        .enumerate()
-        .map(|(idx, bus)| (bus.id.clone(), idx))
-        .collect();
+    let (bus_topo_order, bus_index_map) = toposort_buses(project)?;
 
     let any_bus_solo = project.buses.iter().any(|bus| bus.mixer.solo);
     let mut raw_buses = Vec::with_capacity(project.buses.len());
-    for bus in &project.buses {
-        raw_buses.push(compile_bus(bus, project, deps, any_bus_solo)?);
+    for &project_idx in &bus_topo_order {
+        let bus = &project.buses[project_idx];
+        raw_buses.push(compile_bus(
+            bus,
+            project_idx,
+            project,
+            deps,
+            &bus_index_map,
+            any_bus_solo,
+        )?);
     }
 
     let any_track_solo = project.tracks.iter().any(|track| track.mixer.solo);
@@ -81,7 +85,11 @@ pub(super) fn compile_session(
         )?);
     }
 
-    let (tracks, buses, total_pdc_latency) = resolve_global_pdc(raw_tracks, raw_buses);
+    let master_devices = compile_device_chain(&project.master_devices, project, deps)?;
+    let master_chain_latency = sum_active_latency(&master_devices);
+
+    let (tracks, buses, total_pdc_latency) =
+        resolve_global_pdc(raw_tracks, raw_buses, master_chain_latency);
     let master_audible = !project.master.muted;
     let master_mixer = ChannelMixerState::new(project.master, master_audible, sample_rate);
 
@@ -97,6 +105,7 @@ pub(super) fn compile_session(
         master_mixer,
         master_gain_auto: None,
         master_pan_auto: None,
+        master_devices,
         buses,
         tracks,
     };
@@ -168,27 +177,108 @@ fn ensure_media_sample_rate(project: &Project, media: &LoadedMediaBank) -> Resul
     Ok(())
 }
 
+/// 对自定义总线执行确定性 Kahn 拓扑排序（上游子混音总线严格排在下游目标总线之前）。
+///
+/// 同层无依赖总线通过最小堆按原 `project.buses` 下标升序输出，返回 `(原下标拓扑序, BusId -> 拓扑下标)`。
+fn toposort_buses(project: &Project) -> Result<(Vec<usize>, BTreeMap<BusId, usize>), EngineError> {
+    let count = project.buses.len();
+    if count == 0 {
+        return Ok((Vec::new(), BTreeMap::new()));
+    }
+    let mut proj_idx_by_id = BTreeMap::new();
+    for (idx, bus) in project.buses.iter().enumerate() {
+        proj_idx_by_id.insert(bus.id.as_str(), idx);
+    }
+
+    let mut adj = vec![Vec::<usize>::new(); count];
+    let mut in_degree = vec![0_usize; count];
+
+    for (src_idx, bus) in project.buses.iter().enumerate() {
+        let targets =
+            std::iter::once(&bus.output_bus).chain(bus.sends.iter().map(|send| &send.target));
+        for target in targets {
+            if target.as_str() == MASTER_BUS_ID {
+                continue;
+            }
+            if let Some(&dst_idx) = proj_idx_by_id.get(target.as_str()) {
+                adj[src_idx].push(dst_idx);
+                in_degree[dst_idx] += 1;
+            }
+        }
+    }
+
+    let mut ready = BinaryHeap::new();
+    for (idx, &deg) in in_degree.iter().enumerate() {
+        if deg == 0 {
+            ready.push(Reverse(idx));
+        }
+    }
+
+    let mut topo_order = Vec::with_capacity(count);
+    while let Some(Reverse(node)) = ready.pop() {
+        topo_order.push(node);
+        for &next in &adj[node] {
+            in_degree[next] -= 1;
+            if in_degree[next] == 0 {
+                ready.push(Reverse(next));
+            }
+        }
+    }
+
+    if topo_order.len() != count {
+        return Err(EngineError::InvalidConfig(
+            "检测到总线路由环路：无法为自定义总线构建无环执行序".to_owned(),
+        ));
+    }
+
+    let mut bus_index_map = BTreeMap::new();
+    for (topo_idx, &project_idx) in topo_order.iter().enumerate() {
+        bus_index_map.insert(project.buses[project_idx].id.clone(), topo_idx);
+    }
+    Ok((topo_order, bus_index_map))
+}
+
 fn compile_bus(
     bus: &Bus,
+    project_index: usize,
     project: &Project,
     deps: CompileDeps<'_>,
+    bus_index_map: &BTreeMap<BusId, usize>,
     any_bus_solo: bool,
 ) -> Result<RawBus, EngineError> {
     let devices = compile_device_chain(&bus.devices, project, deps)?;
     let chain_latency = sum_active_latency(&devices);
+    let output_bus = resolve_bus_target(&bus.output_bus, bus_index_map)?;
+
+    let mut raw_sends = Vec::with_capacity(bus.sends.len());
+    for send in &bus.sends {
+        let target = resolve_bus_target(&send.target, bus_index_map)?;
+        let gain = safe_clamp_f32(send.gain.linear(), 0.0, aurtrack_core::Gain::MAX_LINEAR);
+        raw_sends.push(RawSend {
+            target,
+            gain,
+            pre_fader: send.pre_fader,
+        });
+    }
+
     let audible = !bus.mixer.muted && (!any_bus_solo || bus.mixer.solo);
     let compiled = CompiledBus {
         id: bus.id.clone(),
+        project_index,
         mixer: ChannelMixerState::new(bus.mixer, audible, project.sample_rate),
         gain_auto: None,
         pan_auto: None,
         mute_auto: None,
-        devices,
+        output_bus,
         output_pdc: PdcDelayLine::new(0),
+        sends: Vec::with_capacity(raw_sends.len()),
+        send_gain_auto: vec![None; raw_sends.len()],
+        devices,
         buffer: StereoBlock::with_capacity(DEFAULT_BLOCK_SIZE),
     };
     Ok(RawBus {
         bus: compiled,
+        raw_sends,
         chain_latency,
     })
 }

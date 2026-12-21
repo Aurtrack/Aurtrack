@@ -11,6 +11,10 @@ use crate::{
     PreparedSession, analyze_audio, create_engine_pair,
 };
 
+pub use crate::stem_render::{
+    NormalizeMode, StemKind, WavBitDepth, apply_normalization, render_stem_with_dsp_backend,
+};
+
 /// 离线渲染产物：包含完整立体声 `f32` 波形缓冲及同步生成的客观音频分析摘要。
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq)]

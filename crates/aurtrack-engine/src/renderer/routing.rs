@@ -15,7 +15,14 @@ pub(super) struct SendStage<'a> {
     pub(super) mute_auto: Option<&'a CompiledAutomationLane>,
 }
 
-/// 轨道单条发送的门控与自动化上下文（仅借用，零堆分配）。
+/// 轨道或上游总线写入下游自定义总线与主总线缓冲的目标集合（零分配切片视图）。
+pub(super) struct BusTargets<'a> {
+    pub(super) buses: &'a mut [CompiledBus],
+    pub(super) bus_index_offset: usize,
+    pub(super) master_buf: &'a mut StereoBlock,
+}
+
+/// 轨道或总线单条发送的门控与自动化上下文（仅借用，零堆分配）。
 #[derive(Clone, Copy)]
 struct SendGate<'a> {
     feed_source: bool,
@@ -24,15 +31,14 @@ struct SendGate<'a> {
     gain_auto: Option<&'a CompiledAutomationLane>,
 }
 
-/// 按推子前/推子后阶段路由轨道的全部发送，并对齐各自的独立 PDC 延迟线。
+/// 按推子前/推子后阶段路由轨道或总线的全部发送，并对齐各自的独立 PDC 延迟线。
 pub(super) fn route_sends_for_stage(
     stage: SendStage<'_>,
     sends: &mut [CompiledSend],
     send_gain_auto: &[Option<CompiledAutomationLane>],
     source: &StereoBlock,
     scratch_send: &mut StereoBlock,
-    buses: &mut [CompiledBus],
-    master_buf: &mut StereoBlock,
+    targets: &mut BusTargets<'_>,
 ) {
     for (idx, send) in sends.iter_mut().enumerate() {
         if send.pre_fader != stage.pre_fader {
@@ -48,15 +54,7 @@ pub(super) fn route_sends_for_stage(
             mute_auto: stage.mute_auto,
             gain_auto,
         };
-        route_send_signal(
-            source,
-            scratch_send,
-            send,
-            gate,
-            buses,
-            master_buf,
-            stage.seg_len,
-        );
+        route_send_signal(source, scratch_send, send, gate, targets, stage.seg_len);
     }
 }
 
@@ -66,8 +64,7 @@ fn route_send_signal(
     scratch_send: &mut StereoBlock,
     send: &mut CompiledSend,
     gate: SendGate<'_>,
-    buses: &mut [CompiledBus],
-    master_buf: &mut StereoBlock,
+    targets: &mut BusTargets<'_>,
     seg_len: usize,
 ) {
     let _ = scratch_send.set_frames(seg_len);
@@ -92,8 +89,7 @@ fn route_send_signal(
         scratch_send.left(),
         scratch_send.right(),
         output_gain,
-        buses,
-        master_buf,
+        targets,
         seg_len,
     );
 }
@@ -136,18 +132,19 @@ pub(super) fn accumulate_to_target(
     src_left: &[f32],
     src_right: &[f32],
     gain: f32,
-    buses: &mut [CompiledBus],
-    master_buf: &mut StereoBlock,
+    targets: &mut BusTargets<'_>,
     seg_len: usize,
 ) {
     match target {
         BusTarget::Master => {
-            let mut master_slice = master_buf.as_slice_mut();
+            let mut master_slice = targets.master_buf.as_slice_mut();
             let (dst_l, dst_r) = master_slice.channels_mut();
             add_scaled_stereo(dst_l, dst_r, src_left, src_right, gain, seg_len);
         },
         BusTarget::Bus(bus_idx) => {
-            if let Some(bus) = buses.get_mut(bus_idx) {
+            if let Some(rel_idx) = bus_idx.checked_sub(targets.bus_index_offset)
+                && let Some(bus) = targets.buses.get_mut(rel_idx)
+            {
                 let mut bus_slice = bus.buffer.as_slice_mut();
                 let (dst_l, dst_r) = bus_slice.channels_mut();
                 add_scaled_stereo(dst_l, dst_r, src_left, src_right, gain, seg_len);

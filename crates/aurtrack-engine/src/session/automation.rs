@@ -37,6 +37,11 @@ pub(super) fn attach_project_automation(project: &Project, session: &mut Prepare
                 .sort_by_key(|(param_id, _)| *param_id);
         }
     }
+    for device in &mut session.master_devices {
+        device
+            .param_automation
+            .sort_by_key(|(param_id, _)| *param_id);
+    }
 }
 
 /// 仅编译并挂载作用于单条轨道设备链的 `DeviceParam` 自动化通道（忽略混音台、总线与其他轨道）。
@@ -123,6 +128,10 @@ fn bind_compiled_lane(
                 bus.mute_auto = Some(compiled);
             }
         },
+        AutomationTarget::BusSendGain {
+            bus_id,
+            target_bus_id,
+        } => bind_bus_send_gain(project, session, bus_id, target_bus_id, &compiled),
         AutomationTarget::MasterGain => {
             session.master_gain_auto = Some(compiled);
         },
@@ -154,6 +163,28 @@ fn bind_track_send_gain(
     for (send_idx, send) in doc_track.sends.iter().enumerate() {
         if send.target == *target_bus_id
             && let Some(slot) = compiled_track.send_gain_auto.get_mut(send_idx)
+        {
+            *slot = Some(compiled.clone());
+        }
+    }
+}
+
+fn bind_bus_send_gain(
+    project: &Project,
+    session: &mut PreparedSession,
+    bus_id: &aurtrack_core::BusId,
+    target_bus_id: &aurtrack_core::BusId,
+    compiled: &CompiledAutomationLane,
+) {
+    let Some(doc_bus) = project.buses.iter().find(|b| b.id == *bus_id) else {
+        return;
+    };
+    let Some(compiled_bus) = session.buses.iter_mut().find(|b| b.id == *bus_id) else {
+        return;
+    };
+    for (send_idx, send) in doc_bus.sends.iter().enumerate() {
+        if send.target == *target_bus_id
+            && let Some(slot) = compiled_bus.send_gain_auto.get_mut(send_idx)
         {
             *slot = Some(compiled.clone());
         }
@@ -212,6 +243,7 @@ fn find_device_slot<'a>(project: &'a Project, device_id: &NodeId) -> Option<&'a 
         .iter()
         .flat_map(|track| track.devices.iter())
         .chain(project.buses.iter().flat_map(|bus| bus.devices.iter()))
+        .chain(project.master_devices.iter())
         .find(|slot| slot.id() == device_id)
 }
 
@@ -229,5 +261,8 @@ fn find_compiled_device_mut<'a>(
             return Some(device);
         }
     }
-    None
+    session
+        .master_devices
+        .iter_mut()
+        .find(|dev| dev.id == *device_id)
 }
