@@ -1,8 +1,8 @@
 use aurtrack_core::{GroupId, ParameterUnit};
 
 use super::{
-    GraphBuilder, PRESET_FX_COMPRESSOR, PRESET_FX_EQ3, PRESET_FX_SATURATOR, ctrl_socket,
-    stereo_fx_interface,
+    GraphBuilder, PRESET_FX_COMPRESSOR, PRESET_FX_EQ3, PRESET_FX_SATURATOR,
+    PRESET_FX_SIDECHAIN_COMPRESSOR, ctrl_socket, stereo_fx_interface,
 };
 use crate::error::GraphError;
 use crate::graph::NodeGroup;
@@ -209,6 +209,95 @@ pub(super) fn build_fx_compressor() -> Result<NodeGroup, GraphError> {
     Ok(NodeGroup::new(
         GroupId::new(PRESET_FX_COMPRESSOR)?,
         "透明立体声压缩器",
+        false,
+        interface,
+        b.build(),
+    ))
+}
+
+/// 透明侧链压缩器：主立体声输入 + 外部侧链 `io.sidechain_in` -> `dynamics.compressor` -> 干湿比 `mix` -> 输出。
+pub(super) fn build_fx_sidechain_compressor() -> Result<NodeGroup, GraphError> {
+    let interface = stereo_fx_interface(vec![
+        ctrl_socket(
+            "threshold_db",
+            "阈值",
+            -24.0,
+            -60.0,
+            0.0,
+            ParameterUnit::Decibels,
+        ),
+        ctrl_socket("ratio", "压缩比", 6.0, 1.0, 20.0, ParameterUnit::Generic),
+        ctrl_socket(
+            "attack_ms",
+            "启动时间",
+            5.0,
+            0.1,
+            200.0,
+            ParameterUnit::Milliseconds,
+        ),
+        ctrl_socket(
+            "release_ms",
+            "释放时间",
+            120.0,
+            5.0,
+            2000.0,
+            ParameterUnit::Milliseconds,
+        ),
+        ctrl_socket(
+            "knee_db",
+            "拐点宽度",
+            6.0,
+            0.0,
+            24.0,
+            ParameterUnit::Decibels,
+        ),
+        ctrl_socket(
+            "makeup_db",
+            "补偿增益",
+            0.0,
+            -12.0,
+            24.0,
+            ParameterUnit::Decibels,
+        ),
+        ctrl_socket("mix", "干湿比", 1.0, 0.0, 1.0, ParameterUnit::Generic),
+    ]);
+
+    let mut b = GraphBuilder::new();
+    for (id, kind) in [
+        ("in", node_types::GROUP_INPUT),
+        ("sc_in", node_types::IO_SIDECHAIN_IN),
+        ("comp", node_types::DYNAMICS_COMPRESSOR),
+        ("dry_gain", node_types::STEREO_GAIN),
+        ("wet_gain", node_types::STEREO_GAIN),
+        ("dry_wet_mix", node_types::STEREO_MIX),
+        ("out", node_types::GROUP_OUTPUT),
+    ] {
+        b.node(id, kind)?;
+    }
+    b.node_with("dry_inv", node_types::MATH_SUB, &[("a", 1.0)])?;
+
+    b.wires(&[
+        ("in", "audio", "comp", "audio"),
+        ("sc_in", "out", "comp", "sidechain"),
+        ("in", "threshold_db", "comp", "threshold_db"),
+        ("in", "ratio", "comp", "ratio"),
+        ("in", "attack_ms", "comp", "attack_ms"),
+        ("in", "release_ms", "comp", "release_ms"),
+        ("in", "knee_db", "comp", "knee_db"),
+        ("in", "makeup_db", "comp", "makeup_db"),
+        ("in", "mix", "dry_inv", "b"),
+        ("in", "audio", "dry_gain", "audio"),
+        ("dry_inv", "out", "dry_gain", "gain"),
+        ("comp", "out", "wet_gain", "audio"),
+        ("in", "mix", "wet_gain", "gain"),
+        ("dry_gain", "out", "dry_wet_mix", "audio"),
+        ("wet_gain", "out", "dry_wet_mix", "audio"),
+        ("dry_wet_mix", "out", "out", "audio"),
+    ])?;
+
+    Ok(NodeGroup::new(
+        GroupId::new(PRESET_FX_SIDECHAIN_COMPRESSOR)?,
+        "透明侧链压缩器",
         false,
         interface,
         b.build(),

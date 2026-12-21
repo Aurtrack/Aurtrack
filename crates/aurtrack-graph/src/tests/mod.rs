@@ -39,7 +39,7 @@ pub(super) fn conn(
 #[test]
 fn registry_catalog_is_unique_and_schema_exportable() -> TestResult {
     let specs = all_node_types();
-    assert_eq!(specs.len(), 48);
+    assert_eq!(specs.len(), 49);
 
     let mut seen = BTreeSet::new();
     for spec in specs {
@@ -477,6 +477,7 @@ fn m4_primitives_and_dynamics_category_are_registered() -> TestResult {
             NodeCategory::Dynamics,
             &[
                 "audio",
+                "sidechain",
                 "threshold_db",
                 "ratio",
                 "attack_ms",
@@ -527,4 +528,24 @@ fn m4_primitives_and_dynamics_category_are_registered() -> TestResult {
     assert_eq!(pw.min, Some(0.05));
     assert_eq!(pw.max, Some(0.95));
     Ok(())
+}
+
+#[test]
+fn m7_sidechain_in_and_compressor_optional_socket_are_registered() {
+    let Some(sc_in) = find_node_type(node_types::IO_SIDECHAIN_IN) else {
+        panic!("缺少 io.sidechain_in 原语");
+    };
+    assert_eq!(sc_in.category, NodeCategory::Input);
+    assert_eq!(sc_in.inputs.len(), 0);
+    assert_eq!(sc_in.outputs.len(), 1);
+    assert_eq!(sc_in.outputs[0].id, "out");
+    assert_eq!(sc_in.outputs[0].socket_type, SocketType::AudioStereo);
+
+    let Some(comp) = find_node_type(node_types::DYNAMICS_COMPRESSOR) else {
+        panic!("缺少立体声压缩器原语");
+    };
+    let Some(sc_port) = comp.find_input("sidechain") else {
+        panic!("dynamics.compressor 缺少可选 sidechain 端口");
+    };
+    assert_eq!(sc_port.socket_type, SocketType::AudioStereo);
 }

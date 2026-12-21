@@ -277,6 +277,7 @@ pub(super) const ENV_FOLLOWER_IN: &[PortSpecRef] = &[
 ];
 pub(super) const COMPRESSOR_IN: &[PortSpecRef] = &[
     PortSpecRef::basic("audio", "音频输入", SocketType::AudioStereo),
+    PortSpecRef::basic("sidechain", "侧链输入", SocketType::AudioStereo),
     ctrl_ranged(
         "threshold_db",
         "阈值",

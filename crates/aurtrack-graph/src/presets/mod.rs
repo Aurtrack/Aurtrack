@@ -17,7 +17,9 @@ use crate::types::{RepeatZoneSpec, SocketType};
 use self::effects::{
     build_fx_chorus, build_fx_delay, build_fx_gain, build_fx_lowpass, build_fx_reverb,
 };
-use self::effects_mixing::{build_fx_compressor, build_fx_eq3, build_fx_saturator};
+use self::effects_mixing::{
+    build_fx_compressor, build_fx_eq3, build_fx_saturator, build_fx_sidechain_compressor,
+};
 use self::instruments::{build_piano_transparent, build_sampler_basic, build_synth_basic};
 use self::instruments_extended::{build_drum_kick, build_synth_lead, build_synth_pad};
 use self::synth_fm::build_synth_fm;
@@ -37,6 +39,7 @@ pub const PRESET_FX_REVERB: &str = "preset.fx.reverb";
 pub const PRESET_FX_CHORUS: &str = "preset.fx.chorus";
 pub const PRESET_FX_EQ3: &str = "preset.fx.eq3";
 pub const PRESET_FX_COMPRESSOR: &str = "preset.fx.compressor";
+pub const PRESET_FX_SIDECHAIN_COMPRESSOR: &str = "preset.fx.sidechain_compressor";
 pub const PRESET_FX_SATURATOR: &str = "preset.fx.saturator";
 
 pub(super) fn ctrl_socket(
@@ -138,7 +141,7 @@ impl GraphBuilder {
 
 /// 返回 Aurtrack v1 内置的全部透明乐器与效果器节点组（完全由公开原语拼装，无黑箱）。
 pub fn builtin_groups() -> BTreeMap<GroupId, NodeGroup> {
-    let builders: [fn() -> Result<NodeGroup, GraphError>; 15] = [
+    let builders: [fn() -> Result<NodeGroup, GraphError>; 16] = [
         build_synth_basic,
         build_synth_fm,
         build_synth_lead,
@@ -153,6 +156,7 @@ pub fn builtin_groups() -> BTreeMap<GroupId, NodeGroup> {
         build_fx_chorus,
         build_fx_eq3,
         build_fx_compressor,
+        build_fx_sidechain_compressor,
         build_fx_saturator,
     ];
 

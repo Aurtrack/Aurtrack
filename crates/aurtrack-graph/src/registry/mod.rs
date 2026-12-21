@@ -12,6 +12,7 @@ pub mod node_types {
     pub const NOTE_INPUT: &str = "note.input";
     pub const NOTE_SEPARATE: &str = "note.separate";
     pub const AUDIO_INPUT: &str = "audio.input";
+    pub const IO_SIDECHAIN_IN: &str = "io.sidechain_in";
     pub const AUDIO_OUTPUT: &str = "audio.output";
     pub const GROUP_INPUT: &str = "group.input";
     pub const GROUP_OUTPUT: &str = "group.output";
@@ -91,6 +92,13 @@ const NODE_REGISTRY: &[NodeTypeSpec] = &[
         p::NOTE_SEP_OUT,
     ),
     spec(nt::AUDIO_INPUT, "音频输入", Cat::Input, p::EMPTY, p::STEREO),
+    spec(
+        nt::IO_SIDECHAIN_IN,
+        "侧链输入",
+        Cat::Input,
+        p::EMPTY,
+        p::STEREO_OUT,
+    ),
     spec(
         nt::AUDIO_OUTPUT,
         "音频输出",

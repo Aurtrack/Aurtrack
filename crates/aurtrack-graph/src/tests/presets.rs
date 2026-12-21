@@ -4,9 +4,9 @@ use super::{TestResult, gid};
 use crate::{
     Node, NodeGroup, PRESET_DRUM_KICK, PRESET_FX_CHORUS, PRESET_FX_COMPRESSOR, PRESET_FX_DELAY,
     PRESET_FX_EQ3, PRESET_FX_GAIN, PRESET_FX_LOWPASS, PRESET_FX_REVERB, PRESET_FX_SATURATOR,
-    PRESET_PIANO_TRANSPARENT, PRESET_SAMPLER_BASIC, PRESET_SYNTH_BASIC, PRESET_SYNTH_FM,
-    PRESET_SYNTH_LEAD, PRESET_SYNTH_PAD, SocketType, builtin_groups, find_node_type, node_types,
-    validate_group, validate_group_library,
+    PRESET_FX_SIDECHAIN_COMPRESSOR, PRESET_PIANO_TRANSPARENT, PRESET_SAMPLER_BASIC,
+    PRESET_SYNTH_BASIC, PRESET_SYNTH_FM, PRESET_SYNTH_LEAD, PRESET_SYNTH_PAD, SocketType,
+    builtin_groups, find_node_type, node_types, validate_group, validate_group_library,
 };
 
 fn assert_control_socket(
@@ -45,8 +45,10 @@ fn all_builtin_groups_validate_and_json_round_trip() -> TestResult {
         PRESET_FX_CHORUS,
         PRESET_FX_EQ3,
         PRESET_FX_COMPRESSOR,
+        PRESET_FX_SIDECHAIN_COMPRESSOR,
         PRESET_FX_SATURATOR,
     ];
+    assert_eq!(groups.len(), 16);
     assert_eq!(groups.len(), expected_ids.len());
 
     validate_group_library(&groups)?;
@@ -409,5 +411,80 @@ fn m4_instrument_presets_have_expected_interfaces_and_repeat_zone() -> TestResul
             .values()
             .any(|n| n.type_id == node_types::FILTER_BIQUAD_BANDPASS)
     );
+    Ok(())
+}
+
+#[test]
+fn m7_sidechain_compressor_preset_validates_and_uses_sidechain_in() -> TestResult {
+    let groups = builtin_groups();
+    let Some(sc) = groups.get(&gid(PRESET_FX_SIDECHAIN_COMPRESSOR)?) else {
+        panic!("缺少透明侧链压缩器预设");
+    };
+    assert!(!sc.is_instrument);
+    assert_eq!(sc.name, "透明侧链压缩器");
+    assert_eq!(sc.interface.inputs.len(), 8);
+    assert_eq!(sc.interface.inputs[0].id, "audio");
+    assert_eq!(sc.interface.inputs[0].socket_type, SocketType::AudioStereo);
+    assert_eq!(sc.interface.outputs.len(), 1);
+    assert_control_socket(
+        sc,
+        "threshold_db",
+        -24.0,
+        -60.0,
+        0.0,
+        ParameterUnit::Decibels,
+    );
+    assert_control_socket(sc, "ratio", 6.0, 1.0, 20.0, ParameterUnit::Generic);
+    assert_control_socket(
+        sc,
+        "attack_ms",
+        5.0,
+        0.1,
+        200.0,
+        ParameterUnit::Milliseconds,
+    );
+    assert_control_socket(
+        sc,
+        "release_ms",
+        120.0,
+        5.0,
+        2000.0,
+        ParameterUnit::Milliseconds,
+    );
+    assert_control_socket(sc, "knee_db", 6.0, 0.0, 24.0, ParameterUnit::Decibels);
+    assert_control_socket(sc, "makeup_db", 0.0, -12.0, 24.0, ParameterUnit::Decibels);
+    assert_control_socket(sc, "mix", 1.0, 0.0, 1.0, ParameterUnit::Generic);
+
+    // 确认内部显式包含 io.sidechain_in 并连接到 dynamics.compressor 的 sidechain 端口。
+    assert_eq!(
+        sc.graph
+            .nodes
+            .values()
+            .filter(|n| n.type_id == node_types::IO_SIDECHAIN_IN)
+            .count(),
+        1
+    );
+    assert_eq!(
+        sc.graph
+            .nodes
+            .values()
+            .filter(|n| n.type_id == node_types::DYNAMICS_COMPRESSOR)
+            .count(),
+        1
+    );
+    assert!(sc.graph.connections.iter().any(|c| {
+        sc.graph
+            .nodes
+            .get(&c.from.node)
+            .is_some_and(|n| n.type_id == node_types::IO_SIDECHAIN_IN)
+            && c.from.port == "out"
+            && sc
+                .graph
+                .nodes
+                .get(&c.to.node)
+                .is_some_and(|n| n.type_id == node_types::DYNAMICS_COMPRESSOR)
+            && c.to.port == "sidechain"
+    }));
+    validate_group(sc, &groups)?;
     Ok(())
 }
