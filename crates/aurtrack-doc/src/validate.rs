@@ -2,8 +2,8 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use aurtrack_core::{
-    AssetId, BusId, ClipId, Gain, MidiPitch, NodeId, NoteId, SampleRate, Tempo, Tick,
-    TimeSignature, TrackId,
+    AssetId, BusId, ClipId, Gain, MidiExpressionId, MidiPitch, NodeId, NoteId, SampleRate, Tempo,
+    Tick, TimeSignature, TrackId,
 };
 use aurtrack_graph::validate_group_library;
 
@@ -11,7 +11,10 @@ use crate::error::DocError;
 use crate::mixer::{MixerChannel, master_bus_id};
 use crate::model::{PROJECT_FORMAT_VERSION, Project};
 use crate::store::sanitize_relative_path;
-use crate::track::{ClipContent, DeviceSlot, MediaAsset, Note, Track, TrackKind};
+use crate::track::{
+    ClipContent, DeviceSlot, MediaAsset, MidiExpressionKind, MidiExpressionPoint, Note, Track,
+    TrackKind,
+};
 use crate::validate_automation::validate_automation;
 use crate::validate_routing::validate_routing_and_sidechain;
 use crate::validate_timeline::{validate_markers, validate_tempo_and_time_sig_events};
@@ -196,6 +199,7 @@ fn validate_tracks(
     let mut track_ids = BTreeSet::new();
     let mut clip_ids = BTreeSet::new();
     let mut note_ids = BTreeSet::new();
+    let mut midi_expr_ids = BTreeSet::new();
 
     for track in &project.tracks {
         TrackId::new(track.id.as_str())?;
@@ -228,7 +232,13 @@ fn validate_tracks(
         for device in &track.devices {
             validate_device_slot(device, project, node_ids)?;
         }
-        validate_clips(track, project, &mut clip_ids, &mut note_ids)?;
+        validate_clips(
+            track,
+            project,
+            &mut clip_ids,
+            &mut note_ids,
+            &mut midi_expr_ids,
+        )?;
         validate_track_freeze(track, project)?;
     }
     Ok(track_ids)
@@ -259,6 +269,7 @@ fn validate_clips(
     project: &Project,
     clip_ids: &mut BTreeSet<ClipId>,
     note_ids: &mut BTreeSet<NoteId>,
+    midi_expr_ids: &mut BTreeSet<MidiExpressionId>,
 ) -> Result<(), DocError> {
     for clip in &track.clips {
         ClipId::new(clip.id.as_str())?;
@@ -284,8 +295,9 @@ fn validate_clips(
         }
 
         match (track.kind, &clip.content) {
-            (TrackKind::Midi, ClipContent::Midi { notes }) => {
+            (TrackKind::Midi, ClipContent::Midi { notes, cc_events }) => {
                 validate_notes(notes, note_ids)?;
+                validate_midi_expression_points(cc_events, midi_expr_ids)?;
             },
             (
                 TrackKind::Audio,
@@ -381,6 +393,60 @@ fn validate_notes(notes: &[Note], note_ids: &mut BTreeSet<NoteId>) -> Result<(),
                 "音符 `{}` 的力度值非法：{velocity}（须落在 [0.0, 1.0] 之间）",
                 note.id
             )));
+        }
+    }
+    Ok(())
+}
+
+fn validate_midi_expression_points(
+    events: &[MidiExpressionPoint],
+    midi_expr_ids: &mut BTreeSet<MidiExpressionId>,
+) -> Result<(), DocError> {
+    for point in events {
+        MidiExpressionId::new(point.id.as_str())?;
+        if !midi_expr_ids.insert(point.id.clone()) {
+            return Err(DocError::DuplicateId {
+                kind: "midi_expression",
+                id: point.id.to_string(),
+            });
+        }
+        if point.tick < Tick::ZERO {
+            return Err(DocError::Validation(format!(
+                "MIDI 表情事件 `{}` 的时间刻不能为负数：{}",
+                point.id,
+                point.tick.as_i64()
+            )));
+        }
+        if !point.value.is_finite() {
+            return Err(DocError::Validation(format!(
+                "MIDI 表情事件 `{}` 的数值不是有限数：{}",
+                point.id, point.value
+            )));
+        }
+        match point.kind {
+            MidiExpressionKind::Cc { controller } => {
+                if controller > MidiExpressionKind::MAX_CC_CONTROLLER {
+                    return Err(DocError::Validation(format!(
+                        "MIDI CC 表情事件 `{}` 的控制器编号非法：{controller}（须落在 [0, {}] 之间）",
+                        point.id,
+                        MidiExpressionKind::MAX_CC_CONTROLLER
+                    )));
+                }
+                if !(0.0..=1.0).contains(&point.value) {
+                    return Err(DocError::Validation(format!(
+                        "MIDI CC 表情事件 `{}` 的归一化数值非法：{}（须落在 [0.0, 1.0] 之间）",
+                        point.id, point.value
+                    )));
+                }
+            },
+            MidiExpressionKind::PitchBend => {
+                if !(-1.0..=1.0).contains(&point.value) {
+                    return Err(DocError::Validation(format!(
+                        "MIDI 弯音表情事件 `{}` 的归一化数值非法：{}（须落在 [-1.0, 1.0] 之间）",
+                        point.id, point.value
+                    )));
+                }
+            },
         }
     }
     Ok(())

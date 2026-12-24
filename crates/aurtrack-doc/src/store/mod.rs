@@ -3,6 +3,7 @@ mod preset;
 mod preset_import;
 mod preset_merge;
 mod preset_types;
+mod recovery;
 mod zip_util;
 
 use std::ffi::OsStr;
@@ -26,6 +27,11 @@ pub use self::preset_types::{
     ImportedPresetMedia, MAX_PRESET_MANIFEST_BYTES, MAX_PRESET_MEDIA_TOTAL_BYTES,
     PRESET_FILE_EXTENSION, PRESET_FORMAT_VERSION, PRESET_MANIFEST_FILE_NAME, PresetExportOptions,
     PresetExportReport, PresetImportReport, PresetManifest, PresetSummary,
+};
+pub use self::recovery::{
+    MAX_RECOVERY_BYTES, RECOVERY_FILE_NAME, RecoverySnapshot, RecoverySummary,
+    clear_recovery_snapshot, default_recovery_path, inspect_recovery_snapshot,
+    load_recovery_snapshot, write_recovery_snapshot,
 };
 
 /// 工程主文档文件名。

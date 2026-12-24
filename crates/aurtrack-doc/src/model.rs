@@ -15,8 +15,8 @@ pub use crate::marker::Marker;
 pub use crate::mixer::{Bus, BusIdExt, BusSend, MASTER_BUS_ID, MixerChannel, master_bus_id};
 pub use crate::tempo::{TempoEvent, TimeSignatureEvent};
 pub use crate::track::{
-    Clip, ClipContent, DEFAULT_POLYPHONY, DeviceSlot, FadeCurve, MediaAsset, Note, SidechainSource,
-    Track, TrackFreezeState, TrackKind,
+    Clip, ClipContent, DEFAULT_POLYPHONY, DeviceSlot, FadeCurve, MediaAsset, MidiExpressionKind,
+    MidiExpressionPoint, Note, SidechainSource, Track, TrackFreezeState, TrackKind,
 };
 
 /// Aurtrack v1 工程文档格式版本号。

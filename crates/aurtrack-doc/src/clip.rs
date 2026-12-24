@@ -1,6 +1,6 @@
 use std::f32::consts::FRAC_PI_2;
 
-use aurtrack_core::{AssetId, ClipId, Gain, MidiPitch, NoteId, Tick, Velocity};
+use aurtrack_core::{AssetId, ClipId, Gain, MidiExpressionId, MidiPitch, NoteId, Tick, Velocity};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -92,6 +92,59 @@ impl Note {
     }
 }
 
+/// MIDI 片段表情事件类型（连续控制器 CC 或弯音 Pitch Bend）。
+#[non_exhaustive]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum MidiExpressionKind {
+    /// 标准 MIDI 连续控制器（`controller` 合法范围 `0..=127`）。
+    Cc { controller: u8 },
+    /// MIDI 弯音事件（归一化范围 `[-1.0, 1.0]`）。
+    PitchBend,
+}
+
+impl MidiExpressionKind {
+    /// 标准 MIDI CC 控制器编号的最大允许值（7 位无符号上限 `127`）。
+    pub const MAX_CC_CONTROLLER: u8 = 127;
+}
+
+/// MIDI 片段中的单个表情控制点（`tick` 相对于所属片段起点，单位为 960 PPQ `Tick`）。
+///
+/// - `Cc` 的归一化数值合法范围为 `[0.0, 1.0]`；
+/// - `PitchBend` 的归一化数值合法范围为 `[-1.0, 1.0]`。
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct MidiExpressionPoint {
+    pub id: MidiExpressionId,
+    pub tick: Tick,
+    pub kind: MidiExpressionKind,
+    pub value: f32,
+}
+
+impl MidiExpressionPoint {
+    /// 构造一条 MIDI 连续控制器（CC）表情事件。
+    pub fn cc(id: MidiExpressionId, tick: Tick, controller: u8, value: f32) -> Self {
+        Self {
+            id,
+            tick,
+            kind: MidiExpressionKind::Cc { controller },
+            value,
+        }
+    }
+
+    /// 构造一条 MIDI 弯音（Pitch Bend）表情事件。
+    pub fn pitch_bend(id: MidiExpressionId, tick: Tick, value: f32) -> Self {
+        Self {
+            id,
+            tick,
+            kind: MidiExpressionKind::PitchBend,
+            value,
+        }
+    }
+}
+
 /// 片段载荷：按轨道类型显式区分 MIDI 音符序列与音频素材切片。
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -100,6 +153,8 @@ pub enum ClipContent {
     Midi {
         #[serde(default)]
         notes: Vec<Note>,
+        #[serde(default)]
+        cc_events: Vec<MidiExpressionPoint>,
     },
     Audio {
         asset_id: AssetId,
@@ -145,7 +200,19 @@ impl ClipContent {
     pub const MAX_PITCH_SEMITONES: f64 = 24.0;
 
     pub fn midi(notes: Vec<Note>) -> Self {
-        Self::Midi { notes }
+        Self::Midi {
+            notes,
+            cc_events: Vec::new(),
+        }
+    }
+
+    /// 设置 MIDI 片段的 CC / 弯音表情事件序列；对音频片段无效果。
+    #[must_use]
+    pub fn with_cc_events(mut self, events: Vec<MidiExpressionPoint>) -> Self {
+        if let Self::Midi { cc_events, .. } = &mut self {
+            *cc_events = events;
+        }
+        self
     }
 
     pub fn audio(asset_id: AssetId) -> Self {

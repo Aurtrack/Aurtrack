@@ -194,6 +194,7 @@ dependencies = [
  "aurtrack-core",
  "aurtrack-graph",
  "blake3",
+ "dirs",
  "schemars 0.8.22",
  "serde",
  "serde_json",

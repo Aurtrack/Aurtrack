@@ -39,16 +39,18 @@ pub use model::{DEFAULT_PROJECT_BARS, PROJECT_FORMAT_VERSION, Project};
 pub use schema::{project_json_schema, project_schema_json};
 pub use store::{
     CACHE_DIR_NAME, ImportedPresetMedia, MAX_PRESET_MANIFEST_BYTES, MAX_PRESET_MEDIA_TOTAL_BYTES,
-    MAX_UI_LAYOUT_BYTES, MEDIA_DIR_NAME, PRESET_FILE_EXTENSION, PRESET_FORMAT_VERSION,
-    PRESET_MANIFEST_FILE_NAME, PROJECT_FILE_NAME, PresetExportOptions, PresetExportReport,
-    PresetImportReport, PresetManifest, PresetSummary, UI_LAYOUT_FILE_NAME, export_archive,
-    export_preset, import_archive, import_media_bytes, import_preset, inspect_preset_archive,
-    load_folder, load_ui_layout, resolve_media_path, save_folder, save_ui_layout,
-    verify_media_files,
+    MAX_RECOVERY_BYTES, MAX_UI_LAYOUT_BYTES, MEDIA_DIR_NAME, PRESET_FILE_EXTENSION,
+    PRESET_FORMAT_VERSION, PRESET_MANIFEST_FILE_NAME, PROJECT_FILE_NAME, PresetExportOptions,
+    PresetExportReport, PresetImportReport, PresetManifest, PresetSummary, RECOVERY_FILE_NAME,
+    RecoverySnapshot, RecoverySummary, UI_LAYOUT_FILE_NAME, clear_recovery_snapshot,
+    default_recovery_path, export_archive, export_preset, import_archive, import_media_bytes,
+    import_preset, inspect_preset_archive, inspect_recovery_snapshot, load_folder,
+    load_recovery_snapshot, load_ui_layout, resolve_media_path, save_folder, save_ui_layout,
+    verify_media_files, write_recovery_snapshot,
 };
 pub use tempo::{TempoEvent, TimeSignatureEvent};
 pub use track::{
-    Clip, ClipContent, DEFAULT_POLYPHONY, DeviceSlot, FadeCurve, MediaAsset, Note, SidechainSource,
-    Track, TrackFreezeState, TrackKind,
+    Clip, ClipContent, DEFAULT_POLYPHONY, DeviceSlot, FadeCurve, MediaAsset, MidiExpressionKind,
+    MidiExpressionPoint, Note, SidechainSource, Track, TrackFreezeState, TrackKind,
 };
 pub use validate::validate_project;

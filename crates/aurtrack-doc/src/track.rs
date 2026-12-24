@@ -4,7 +4,9 @@ use aurtrack_core::{AssetId, BusId, GroupId, NodeId, SampleRate, TrackId};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-pub use crate::clip::{Clip, ClipContent, FadeCurve, Note};
+pub use crate::clip::{
+    Clip, ClipContent, FadeCurve, MidiExpressionKind, MidiExpressionPoint, Note,
+};
 use crate::mixer::{BusSend, MixerChannel, master_bus_id};
 
 /// 节点组乐器设备槽的默认复音上限。
