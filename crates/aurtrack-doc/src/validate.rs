@@ -12,12 +12,14 @@ use crate::mixer::{MixerChannel, master_bus_id};
 use crate::model::{PROJECT_FORMAT_VERSION, Project};
 use crate::store::sanitize_relative_path;
 use crate::track::{
-    ClipContent, DeviceSlot, MediaAsset, MidiExpressionKind, MidiExpressionPoint, Note, Track,
-    TrackKind,
+    Clip, ClipContent, DeviceSlot, MediaAsset, MidiExpressionKind, MidiExpressionPoint, Note,
+    Track, TrackKind,
 };
 use crate::validate_automation::validate_automation;
 use crate::validate_routing::validate_routing_and_sidechain;
-use crate::validate_timeline::{validate_markers, validate_tempo_and_time_sig_events};
+use crate::validate_timeline::{
+    validate_markers, validate_optional_color, validate_tempo_and_time_sig_events,
+};
 
 /// 对工程文档执行完整静态校验：版本、时间与循环、全局 ID 唯一性、引用完整性、路由/侧链 DAG、速度/拍号与节点组库。
 pub fn validate_project(project: &Project) -> Result<(), DocError> {
@@ -163,6 +165,7 @@ fn validate_buses(
                 id: bus.id.to_string(),
             });
         }
+        validate_optional_color(bus.color.as_deref(), &format!("总线 `{}`", bus.id))?;
         validate_mixer_channel(bus.mixer, &format!("总线 {}", bus.id))?;
         for device in &bus.devices {
             validate_device_slot(device, project, node_ids)?;
@@ -209,6 +212,7 @@ fn validate_tracks(
                 id: track.id.to_string(),
             });
         }
+        validate_optional_color(track.color.as_deref(), &format!("轨道 `{}`", track.id))?;
         validate_mixer_channel(track.mixer, &format!("轨道 {}", track.id))?;
 
         if !bus_ids.contains(&track.output_bus) {
@@ -293,72 +297,92 @@ fn validate_clips(
                 clip.duration.as_i64()
             )));
         }
-
-        match (track.kind, &clip.content) {
-            (TrackKind::Midi, ClipContent::Midi { notes, cc_events }) => {
-                validate_notes(notes, note_ids)?;
-                validate_midi_expression_points(cc_events, midi_expr_ids)?;
-            },
-            (
-                TrackKind::Audio,
-                ClipContent::Audio {
-                    asset_id,
-                    source_offset_frames,
-                    gain,
-                    playback_rate,
-                    pitch_semitones,
-                    ..
-                },
-            ) => {
-                let Some(asset) = project.assets.get(asset_id) else {
-                    return Err(DocError::MissingReference {
-                        kind: "asset",
-                        id: asset_id.to_string(),
-                    });
-                };
-                if *source_offset_frames > asset.frames {
-                    return Err(DocError::Validation(format!(
-                        "音频片段 `{}` 的源偏移帧（{source_offset_frames}）超出素材长度（{}）",
-                        clip.id, asset.frames
-                    )));
-                }
-                validate_gain(*gain, &format!("音频片段 {}", clip.id))?;
-                if !playback_rate.is_finite()
-                    || !(ClipContent::MIN_PLAYBACK_RATE..=ClipContent::MAX_PLAYBACK_RATE)
-                        .contains(playback_rate)
-                {
-                    return Err(DocError::Validation(format!(
-                        "音频片段 `{}` 的播放倍速非法：{playback_rate}（须落在 [{}, {}] 之间）",
-                        clip.id,
-                        ClipContent::MIN_PLAYBACK_RATE,
-                        ClipContent::MAX_PLAYBACK_RATE
-                    )));
-                }
-                if !pitch_semitones.is_finite()
-                    || !(ClipContent::MIN_PITCH_SEMITONES..=ClipContent::MAX_PITCH_SEMITONES)
-                        .contains(pitch_semitones)
-                {
-                    return Err(DocError::Validation(format!(
-                        "音频片段 `{}` 的移调半音数非法：{pitch_semitones}（须落在 [{}, {}] 之间）",
-                        clip.id,
-                        ClipContent::MIN_PITCH_SEMITONES,
-                        ClipContent::MAX_PITCH_SEMITONES
-                    )));
-                }
-            },
-            (TrackKind::Midi, ClipContent::Audio { .. }) => {
-                return Err(DocError::Validation(format!(
-                    "MIDI 轨道 `{}` 不允许包含音频片段 `{}`",
-                    track.id, clip.id
-                )));
-            },
-            (TrackKind::Audio, ClipContent::Midi { .. }) => {
-                return Err(DocError::Validation(format!(
-                    "音频轨道 `{}` 不允许包含 MIDI 片段 `{}`",
-                    track.id, clip.id
-                )));
-            },
+        if let Some(loop_length) = clip.loop_length
+            && loop_length <= Tick::ZERO
+        {
+            return Err(DocError::Validation(format!(
+                "片段 `{}` 的循环周期长度 loop_length 必须大于 0：{}",
+                clip.id,
+                loop_length.as_i64()
+            )));
         }
+
+        validate_clip_content(track, clip, project, note_ids, midi_expr_ids)?;
+    }
+    Ok(())
+}
+
+fn validate_clip_content(
+    track: &Track,
+    clip: &Clip,
+    project: &Project,
+    note_ids: &mut BTreeSet<NoteId>,
+    midi_expr_ids: &mut BTreeSet<MidiExpressionId>,
+) -> Result<(), DocError> {
+    match (track.kind, &clip.content) {
+        (TrackKind::Midi, ClipContent::Midi { notes, cc_events }) => {
+            validate_notes(notes, note_ids)?;
+            validate_midi_expression_points(cc_events, midi_expr_ids)?;
+        },
+        (
+            TrackKind::Audio,
+            ClipContent::Audio {
+                asset_id,
+                source_offset_frames,
+                gain,
+                playback_rate,
+                pitch_semitones,
+                ..
+            },
+        ) => {
+            let Some(asset) = project.assets.get(asset_id) else {
+                return Err(DocError::MissingReference {
+                    kind: "asset",
+                    id: asset_id.to_string(),
+                });
+            };
+            if *source_offset_frames > asset.frames {
+                return Err(DocError::Validation(format!(
+                    "音频片段 `{}` 的源偏移帧（{source_offset_frames}）超出素材长度（{}）",
+                    clip.id, asset.frames
+                )));
+            }
+            validate_gain(*gain, &format!("音频片段 {}", clip.id))?;
+            if !playback_rate.is_finite()
+                || !(ClipContent::MIN_PLAYBACK_RATE..=ClipContent::MAX_PLAYBACK_RATE)
+                    .contains(playback_rate)
+            {
+                return Err(DocError::Validation(format!(
+                    "音频片段 `{}` 的播放倍速非法：{playback_rate}（须落在 [{}, {}] 之间）",
+                    clip.id,
+                    ClipContent::MIN_PLAYBACK_RATE,
+                    ClipContent::MAX_PLAYBACK_RATE
+                )));
+            }
+            if !pitch_semitones.is_finite()
+                || !(ClipContent::MIN_PITCH_SEMITONES..=ClipContent::MAX_PITCH_SEMITONES)
+                    .contains(pitch_semitones)
+            {
+                return Err(DocError::Validation(format!(
+                    "音频片段 `{}` 的移调半音数非法：{pitch_semitones}（须落在 [{}, {}] 之间）",
+                    clip.id,
+                    ClipContent::MIN_PITCH_SEMITONES,
+                    ClipContent::MAX_PITCH_SEMITONES
+                )));
+            }
+        },
+        (TrackKind::Midi, ClipContent::Audio { .. }) => {
+            return Err(DocError::Validation(format!(
+                "MIDI 轨道 `{}` 不允许包含音频片段 `{}`",
+                track.id, clip.id
+            )));
+        },
+        (TrackKind::Audio, ClipContent::Midi { .. }) => {
+            return Err(DocError::Validation(format!(
+                "音频轨道 `{}` 不允许包含 MIDI 片段 `{}`",
+                track.id, clip.id
+            )));
+        },
     }
     Ok(())
 }

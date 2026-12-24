@@ -71,6 +71,24 @@ fn validate_time_sig_events(project: &Project) -> Result<(), DocError> {
     Ok(())
 }
 
+/// 校验实体可选语义色标签：若提供则须为非空、长度不超过 32 且仅含 ASCII 字母、数字、`-` 或 `_` 的色名。
+pub(crate) fn validate_optional_color(color: Option<&str>, context: &str) -> Result<(), DocError> {
+    if let Some(color) = color {
+        let trimmed = color.trim();
+        if trimmed.is_empty()
+            || trimmed.len() > 32
+            || !trimmed
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_'))
+        {
+            return Err(DocError::Validation(format!(
+                "{context} 的标签色名 `{color}` 非法"
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// 校验工程时间线段落标记：ID 唯一、名称非空白、时间刻非负、可选色名合法。
 pub(crate) fn validate_markers(project: &Project) -> Result<(), DocError> {
     let mut marker_ids = BTreeSet::new();
@@ -95,20 +113,10 @@ pub(crate) fn validate_markers(project: &Project) -> Result<(), DocError> {
                 marker.tick.as_i64()
             )));
         }
-        if let Some(color) = &marker.color {
-            let trimmed = color.trim();
-            if trimmed.is_empty()
-                || trimmed.len() > 32
-                || !trimmed
-                    .chars()
-                    .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_'))
-            {
-                return Err(DocError::Validation(format!(
-                    "段落标记 `{}` 的标签色名 `{color}` 非法",
-                    marker.id
-                )));
-            }
-        }
+        validate_optional_color(
+            marker.color.as_deref(),
+            &format!("段落标记 `{}`", marker.id),
+        )?;
     }
     Ok(())
 }

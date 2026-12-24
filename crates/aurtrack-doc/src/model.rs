@@ -25,6 +25,11 @@ pub const PROJECT_FORMAT_VERSION: u32 = 1;
 /// 新建工程的默认小节数。
 pub const DEFAULT_PROJECT_BARS: u32 = 4;
 
+/// 工程布尔字段缺失时的默认真值（`true`）。
+const fn default_true() -> bool {
+    true
+}
+
 /// 完整音乐工程的纯数据根文档模型（不包含任何 UI 坐标、颜色或运行态）。
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -43,6 +48,9 @@ pub struct Project {
     #[serde(default)]
     pub loop_start: Tick,
     pub loop_end: Tick,
+    /// 同轨音频片段重叠时是否自动建立交叉淡变（默认 `true`）。
+    #[serde(default = "default_true")]
+    pub auto_crossfade: bool,
     #[serde(default)]
     pub master: MixerChannel,
     #[serde(default)]
@@ -85,6 +93,7 @@ impl Project {
             loop_enabled: false,
             loop_start: Tick::ZERO,
             loop_end: default_length,
+            auto_crossfade: true,
             master: MixerChannel::default(),
             master_devices: Vec::new(),
             buses: Vec::new(),
@@ -137,6 +146,13 @@ impl Project {
         self.loop_enabled = enabled;
         self.loop_start = start;
         self.loop_end = end;
+        self
+    }
+
+    /// 设置同轨音频片段重叠时是否自动建立交叉淡变。
+    #[must_use]
+    pub fn with_auto_crossfade(mut self, enabled: bool) -> Self {
+        self.auto_crossfade = enabled;
         self
     }
 

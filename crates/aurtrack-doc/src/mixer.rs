@@ -122,6 +122,9 @@ impl BusSend {
 pub struct Bus {
     pub id: BusId,
     pub name: String,
+    /// 可选语义色标签（如 `"accent"` / `"teal"` / `"amber"` / `"rose"` / `"violet"`）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
     #[serde(default)]
     pub mixer: MixerChannel,
     #[serde(default = "master_bus_id")]
@@ -137,6 +140,7 @@ impl Bus {
         Self {
             id,
             name: name.into(),
+            color: None,
             mixer: MixerChannel::default(),
             output_bus: master_bus_id(),
             sends: Vec::new(),
@@ -147,6 +151,13 @@ impl Bus {
     /// 返回约定的主总线标识（`"bus-master"`）。
     pub fn master_id() -> BusId {
         master_bus_id()
+    }
+
+    /// 设置总线的可选语义色标签。
+    #[must_use]
+    pub fn with_color(mut self, color: impl Into<String>) -> Self {
+        self.color = Some(color.into());
+        self
     }
 
     #[must_use]

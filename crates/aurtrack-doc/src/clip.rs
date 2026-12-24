@@ -300,6 +300,15 @@ pub struct Clip {
     pub start: Tick,
     pub duration: Tick,
     pub content: ClipContent,
+    /// 片段是否处于静音状态（静音片段在播放与导出时跳过发声）。
+    #[serde(default)]
+    pub muted: bool,
+    /// 是否启用片段内部循环播放。
+    #[serde(default)]
+    pub loop_enabled: bool,
+    /// 可选自定义循环周期长度（单位 `Tick`；为 `None` 时默认使用片段自身 `duration`）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loop_length: Option<Tick>,
 }
 
 impl Clip {
@@ -316,6 +325,9 @@ impl Clip {
             start,
             duration,
             content,
+            muted: false,
+            loop_enabled: false,
+            loop_length: None,
         }
     }
 
@@ -337,6 +349,30 @@ impl Clip {
         asset_id: AssetId,
     ) -> Self {
         Self::new(id, name, start, duration, ClipContent::audio(asset_id))
+    }
+
+    /// 设置片段是否处于静音状态。
+    #[must_use]
+    pub fn with_muted(mut self, muted: bool) -> Self {
+        self.muted = muted;
+        self
+    }
+
+    /// 设置片段循环开关与可选自定义循环周期长度（`None` 表示以片段自身 `duration` 作为周期）。
+    #[must_use]
+    pub fn with_loop(mut self, enabled: bool, length: Option<Tick>) -> Self {
+        self.loop_enabled = enabled;
+        self.loop_length = length;
+        self
+    }
+
+    /// 返回片段启用循环时的有效循环周期长度；未启用或周期非正数时返回 `None`。
+    pub fn effective_loop_length(&self) -> Option<Tick> {
+        if !self.loop_enabled {
+            return None;
+        }
+        let len = self.loop_length.unwrap_or(self.duration);
+        (len > Tick::ZERO).then_some(len)
     }
 
     /// 设置音频片段的淡入/淡出帧数与曲线形态；对 MIDI 片段无效果。
