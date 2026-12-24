@@ -4,8 +4,9 @@ use aurtrack_core::{
 };
 use aurtrack_doc::TrackKind;
 
+use super::audio::mix_audio_clips;
 use super::routing::{BusTargets, SendStage, accumulate_to_target, route_sends_for_stage};
-use super::scheduler::{collect_track_notes, mix_audio_clips, run_device_chain};
+use super::scheduler::{collect_track_notes, run_device_chain};
 use crate::control::{MAX_TELEMETRY_BUSES, MAX_TELEMETRY_TRACKS};
 use crate::metronome::MetronomeState;
 use crate::mixer::{ChannelAutomation, sanitize_sample};
@@ -189,9 +190,8 @@ fn process_single_track(
     scratch.work_a.clear();
 
     if (track.kind == TrackKind::Audio || track.is_frozen) && spec.is_playing {
-        let mut work_a_slice = scratch.work_a.as_slice_mut();
-        let (left, right) = work_a_slice.channels_mut();
-        mix_audio_clips(&track.audio_clips, spec.seg_start, seg_len, left, right);
+        let dst = scratch.work_a.as_slice_mut();
+        mix_audio_clips(&track.audio_clips, spec.sample_rate, spec.seg_start, dst);
     }
 
     if track.is_frozen {

@@ -174,9 +174,8 @@ pub fn render_track_pre_fader_with_dsp_backend(
         scratch.work_a.clear();
 
         if track.kind == TrackKind::Audio {
-            let mut work_a_slice = scratch.work_a.as_slice_mut();
-            let (dst_l, dst_r) = work_a_slice.channels_mut();
-            mix_audio_clips(&track.audio_clips, cursor, seg_len, dst_l, dst_r);
+            let dst = scratch.work_a.as_slice_mut();
+            mix_audio_clips(&track.audio_clips, sample_rate, cursor, dst);
         }
 
         collect_track_notes(&mut track, cursor, seg_len, true, &mut scratch.track_notes);

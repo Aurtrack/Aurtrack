@@ -5,6 +5,7 @@ mod m6_routing_master_tests;
 mod m6_stem_normalize_tests;
 mod m7_engine_tests;
 mod m8_midi_expression_tests;
+mod m9_clip_playback_tests;
 mod metering_tests;
 mod metronome_tests;
 mod mixer_pdc_tests;

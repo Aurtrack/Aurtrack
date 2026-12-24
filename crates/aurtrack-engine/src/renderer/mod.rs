@@ -1,3 +1,4 @@
+mod audio;
 mod process;
 mod routing;
 mod scheduler;
@@ -9,9 +10,10 @@ use std::sync::atomic::{AtomicI64, Ordering};
 
 use aurtrack_core::{DEFAULT_BLOCK_SIZE, Frame, Latency, SampleRate, StereoSliceMut};
 
+pub(crate) use self::audio::mix_audio_clips;
 pub(crate) use self::process::ScratchBuffers;
 use self::process::{SegmentPeaks, SegmentSpec, render_segment};
-pub(crate) use self::scheduler::{collect_track_notes, mix_audio_clips, run_device_chain};
+pub(crate) use self::scheduler::{collect_track_notes, run_device_chain};
 use crate::control::{EngineControl, RendererChannels, TelemetryFrame, create_channel_pair};
 use crate::metronome::MetronomeState;
 use crate::{EngineError, PreparedSession};

@@ -296,6 +296,7 @@ fn compile_track(
             fade_out_curve: FadeCurve::Linear,
             reversed: false,
             effective_rate: 1.0,
+            loop_period_frames: None,
             audio: Arc::clone(decoded),
         };
         (

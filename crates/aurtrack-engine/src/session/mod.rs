@@ -84,6 +84,7 @@ pub(crate) struct ScheduledAudioClip {
     pub(crate) fade_out_curve: FadeCurve,
     pub(crate) reversed: bool,
     pub(crate) effective_rate: f64,
+    pub(crate) loop_period_frames: Option<u64>,
     pub(crate) audio: Arc<DecodedAudio>,
 }
 
@@ -415,6 +416,15 @@ impl PreparedSession {
                 clip.end_frame = rescale_frame(clip.end_frame, old_rate, sample_rate);
                 clip.fade_in_frames = rescale_u64(clip.fade_in_frames, old_rate, sample_rate);
                 clip.fade_out_frames = rescale_u64(clip.fade_out_frames, old_rate, sample_rate);
+                if let Some(period) = clip.loop_period_frames {
+                    let clip_len = clip
+                        .end_frame
+                        .as_i64()
+                        .saturating_sub(clip.start_frame.as_i64())
+                        .max(0) as u64;
+                    let scaled = rescale_u64(period, old_rate, sample_rate);
+                    clip.loop_period_frames = (scaled >= 1 && scaled < clip_len).then_some(scaled);
+                }
             }
             reprepare_devices(&mut track.devices, old_rate, sample_rate);
         }
