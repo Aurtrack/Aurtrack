@@ -65,6 +65,7 @@ pub enum BiquadMode {
     Peaking,
     LowShelf,
     HighShelf,
+    Allpass,
 }
 
 /// 统一块级 SSA 指令操作码（覆盖 `aurtrack-graph` 全部公开原语）。
@@ -153,6 +154,31 @@ pub enum IrOp {
         makeup_db: ValId,
         state_slot: u32,
     },
+    Limiter {
+        audio: ValId,
+        drive_db: ValId,
+        ceiling_db: ValId,
+        release_ms: ValId,
+        state_slot: u32,
+    },
+    Gate {
+        audio: ValId,
+        sidechain: Option<ValId>,
+        threshold_db: ValId,
+        ratio: ValId,
+        attack_ms: ValId,
+        hold_ms: ValId,
+        release_ms: ValId,
+        range_db: ValId,
+        state_slot: u32,
+    },
+    Bitcrush {
+        audio: ValId,
+        bits: ValId,
+        downsample: ValId,
+        mix: ValId,
+        state_slot: u32,
+    },
     DelayStereo {
         audio: ValId,
         time_ms: ValId,
@@ -205,6 +231,9 @@ impl IrOp {
                 | Self::EnvFollower { .. }
                 | Self::Biquad { .. }
                 | Self::CompressorStereo { .. }
+                | Self::Limiter { .. }
+                | Self::Gate { .. }
+                | Self::Bitcrush { .. }
                 | Self::DelayStereo { .. }
                 | Self::BufferSample { .. }
         )
@@ -223,7 +252,6 @@ impl IrOp {
             Self::Copy(v)
             | Self::MidiCcInput { cc: v }
             | Self::Unary { x: v, .. }
-            | Self::OscNoise { seed: v, .. }
             | Self::StereoFromMono { audio: v }
             | Self::StereoSplitLeft { audio: v }
             | Self::StereoSplitRight { audio: v } => visit(*v),
@@ -243,8 +271,35 @@ impl IrOp {
                 condition: a,
                 when_true: b,
                 when_false: c,
-            }
-            | Self::OscTone {
+            } => {
+                for id in [*a, *b, *c] {
+                    visit(id);
+                }
+            },
+            Self::MapRange {
+                value: v0,
+                from_min: v1,
+                from_max: v2,
+                to_min: v3,
+                to_max: v4,
+            } => {
+                for id in [*v0, *v1, *v2, *v3, *v4] {
+                    visit(id);
+                }
+            },
+            Self::StereoMix { inputs } => {
+                for &id in inputs {
+                    visit(id);
+                }
+            },
+            _ => self.visit_stateful_operands(&mut visit),
+        }
+    }
+
+    fn visit_stateful_operands(&self, visit: &mut impl FnMut(ValId)) {
+        match self {
+            Self::OscNoise { seed, .. } => visit(*seed),
+            Self::OscTone {
                 freq: a,
                 phase: b,
                 pulse_width: c,
@@ -274,6 +329,20 @@ impl IrOp {
                 mix: d,
                 ..
             }
+            | Self::Limiter {
+                audio: a,
+                drive_db: b,
+                ceiling_db: c,
+                release_ms: d,
+                ..
+            }
+            | Self::Bitcrush {
+                audio: a,
+                bits: b,
+                downsample: c,
+                mix: d,
+                ..
+            }
             | Self::BufferSample {
                 gate: a,
                 pitch_hz: b,
@@ -285,14 +354,7 @@ impl IrOp {
                     visit(id);
                 }
             },
-            Self::MapRange {
-                value: v0,
-                from_min: v1,
-                from_max: v2,
-                to_min: v3,
-                to_max: v4,
-            }
-            | Self::EnvAdsr {
+            Self::EnvAdsr {
                 gate: v0,
                 attack: v1,
                 decay: v2,
@@ -314,6 +376,17 @@ impl IrOp {
                 knee_db: v5,
                 makeup_db: v6,
                 ..
+            }
+            | Self::Gate {
+                audio: v0,
+                sidechain,
+                threshold_db: v1,
+                ratio: v2,
+                attack_ms: v3,
+                hold_ms: v4,
+                release_ms: v5,
+                range_db: v6,
+                ..
             } => {
                 for id in [*v0, *v1, *v2, *v3, *v4, *v5, *v6] {
                     visit(id);
@@ -322,11 +395,7 @@ impl IrOp {
                     visit(*sc);
                 }
             },
-            Self::StereoMix { inputs } => {
-                for &id in inputs {
-                    visit(id);
-                }
-            },
+            _ => {},
         }
     }
 
@@ -343,7 +412,6 @@ impl IrOp {
             Self::Copy(v)
             | Self::MidiCcInput { cc: v }
             | Self::Unary { x: v, .. }
-            | Self::OscNoise { seed: v, .. }
             | Self::StereoFromMono { audio: v }
             | Self::StereoSplitLeft { audio: v }
             | Self::StereoSplitRight { audio: v } => *v = map(*v),
@@ -363,8 +431,35 @@ impl IrOp {
                 condition: a,
                 when_true: b,
                 when_false: c,
-            }
-            | Self::OscTone {
+            } => {
+                for id in [a, b, c] {
+                    *id = map(*id);
+                }
+            },
+            Self::MapRange {
+                value: v0,
+                from_min: v1,
+                from_max: v2,
+                to_min: v3,
+                to_max: v4,
+            } => {
+                for id in [v0, v1, v2, v3, v4] {
+                    *id = map(*id);
+                }
+            },
+            Self::StereoMix { inputs } => {
+                for id in inputs {
+                    *id = map(*id);
+                }
+            },
+            _ => self.remap_stateful_operands(&mut map),
+        }
+    }
+
+    fn remap_stateful_operands(&mut self, map: &mut impl FnMut(ValId) -> ValId) {
+        match self {
+            Self::OscNoise { seed, .. } => *seed = map(*seed),
+            Self::OscTone {
                 freq: a,
                 phase: b,
                 pulse_width: c,
@@ -394,6 +489,20 @@ impl IrOp {
                 mix: d,
                 ..
             }
+            | Self::Limiter {
+                audio: a,
+                drive_db: b,
+                ceiling_db: c,
+                release_ms: d,
+                ..
+            }
+            | Self::Bitcrush {
+                audio: a,
+                bits: b,
+                downsample: c,
+                mix: d,
+                ..
+            }
             | Self::BufferSample {
                 gate: a,
                 pitch_hz: b,
@@ -405,14 +514,7 @@ impl IrOp {
                     *id = map(*id);
                 }
             },
-            Self::MapRange {
-                value: v0,
-                from_min: v1,
-                from_max: v2,
-                to_min: v3,
-                to_max: v4,
-            }
-            | Self::EnvAdsr {
+            Self::EnvAdsr {
                 gate: v0,
                 attack: v1,
                 decay: v2,
@@ -434,6 +536,17 @@ impl IrOp {
                 knee_db: v5,
                 makeup_db: v6,
                 ..
+            }
+            | Self::Gate {
+                audio: v0,
+                sidechain,
+                threshold_db: v1,
+                ratio: v2,
+                attack_ms: v3,
+                hold_ms: v4,
+                release_ms: v5,
+                range_db: v6,
+                ..
             } => {
                 for id in [v0, v1, v2, v3, v4, v5, v6] {
                     *id = map(*id);
@@ -442,11 +555,7 @@ impl IrOp {
                     *sc = map(*sc);
                 }
             },
-            Self::StereoMix { inputs } => {
-                for id in inputs {
-                    *id = map(*id);
-                }
-            },
+            _ => {},
         }
     }
 }

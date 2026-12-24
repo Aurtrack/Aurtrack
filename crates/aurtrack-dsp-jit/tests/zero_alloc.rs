@@ -1,3 +1,6 @@
+#[path = "zero_alloc/m9.rs"]
+mod m9;
+
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -495,6 +498,19 @@ fn verify_drum_kit_and_midi_zero_alloc(
     Ok(())
 }
 
+fn with_counting<T>(f: impl FnOnce() -> T) -> (T, usize, usize) {
+    ALLOC_COUNT.store(0, Ordering::SeqCst);
+    DEALLOC_COUNT.store(0, Ordering::SeqCst);
+    COUNTING_ENABLED.store(true, Ordering::SeqCst);
+    let out = f();
+    COUNTING_ENABLED.store(false, Ordering::SeqCst);
+    (
+        out,
+        ALLOC_COUNT.load(Ordering::SeqCst),
+        DEALLOC_COUNT.load(Ordering::SeqCst),
+    )
+}
+
 // 多个零分配链路检查共享单一 `#[test]` 入口串行运行，避免 `libtest` 并发工作线程在
 // `COUNTING_ENABLED == true` 期间向进程全局 `CountingAlloc` 注入无关堆分配。
 #[test]
@@ -506,5 +522,6 @@ fn jit_zero_alloc_piano_plus_reverb_200_blocks() -> Result<(), BoxError> {
     verify_pad_eq3_compressor_zero_alloc(&groups, chord)?;
     verify_sidechain_compressor_zero_alloc(&groups)?;
     verify_drum_kit_and_midi_zero_alloc(&groups)?;
+    m9::verify_m9_pluck_phaser_limiter_zero_alloc(&groups, chord)?;
     Ok(())
 }

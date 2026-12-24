@@ -71,6 +71,9 @@ pub(crate) fn lower_instr(
         | IrOp::EnvFollower { .. }
         | IrOp::Biquad { .. }
         | IrOp::CompressorStereo { .. }
+        | IrOp::Limiter { .. }
+        | IrOp::Gate { .. }
+        | IrOp::Bitcrush { .. }
         | IrOp::DelayStereo { .. }
         | IrOp::BufferSample { .. } => {
             ctx.call_trampoline(builder, instr_index);

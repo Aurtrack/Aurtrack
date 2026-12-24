@@ -219,7 +219,11 @@ pub(super) fn lower_primitive_node(
         | node_types::FILTER_BIQUAD_PEAKING
         | node_types::FILTER_BIQUAD_LOWSHELF
         | node_types::FILTER_BIQUAD_HIGHSHELF
+        | node_types::FILTER_BIQUAD_ALLPASS
         | node_types::DYNAMICS_COMPRESSOR
+        | node_types::DYNAMICS_LIMITER
+        | node_types::DYNAMICS_GATE
+        | node_types::DYNAMICS_BITCRUSH
         | node_types::DELAY_STEREO
         | node_types::BUFFER_SAMPLE => lower_signal_node(ctx, node),
         node_types::STEREO_PAN

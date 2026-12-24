@@ -172,13 +172,18 @@ fn validate_instr_operands(
         IrOp::MidiCcInput { cc } => check_type(*cc, ValType::Scalar)?,
         IrOp::CompressorStereo {
             audio, sidechain, ..
+        }
+        | IrOp::Gate {
+            audio, sidechain, ..
         } => {
             check_type(*audio, ValType::Stereo)?;
             if let Some(sc) = sidechain {
                 check_type(*sc, ValType::Stereo)?;
             }
         },
-        IrOp::DelayStereo { audio, .. }
+        IrOp::Limiter { audio, .. }
+        | IrOp::Bitcrush { audio, .. }
+        | IrOp::DelayStereo { audio, .. }
         | IrOp::StereoGain { audio, .. }
         | IrOp::StereoWidth { audio, .. }
         | IrOp::StereoSplitLeft { audio }
@@ -230,6 +235,18 @@ fn validate_instr_side_indices(
         IrOp::CompressorStereo { state_slot, .. } => {
             check_stereo()?;
             check_state(state_slot, layout.compressors, "CompressorStereo")
+        },
+        IrOp::Limiter { state_slot, .. } => {
+            check_stereo()?;
+            check_state(state_slot, layout.limiters, "Limiter")
+        },
+        IrOp::Gate { state_slot, .. } => {
+            check_stereo()?;
+            check_state(state_slot, layout.gates, "Gate")
+        },
+        IrOp::Bitcrush { state_slot, .. } => {
+            check_stereo()?;
+            check_state(state_slot, layout.bitcrushers, "Bitcrush")
         },
         IrOp::DelayStereo { state_slot, .. } => {
             check_stereo()?;

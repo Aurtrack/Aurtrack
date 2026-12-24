@@ -71,6 +71,9 @@ pub struct StateLayout {
     pub env_followers: usize,
     pub biquads: usize,
     pub compressors: usize,
+    pub limiters: usize,
+    pub gates: usize,
+    pub bitcrushers: usize,
     pub delays: usize,
     pub samplers: usize,
 }

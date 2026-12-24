@@ -1,15 +1,19 @@
+#[path = "m9.rs"]
+mod m9;
+
 use aurtrack_core::ParameterUnit;
 
 use super::{TestResult, gid};
 use crate::{
-    Node, NodeGroup, PRESET_DRUM_KICK, PRESET_DRUM_KIT, PRESET_FX_CHORUS, PRESET_FX_COMPRESSOR,
-    PRESET_FX_DELAY, PRESET_FX_EQ3, PRESET_FX_GAIN, PRESET_FX_LOWPASS, PRESET_FX_REVERB,
-    PRESET_FX_SATURATOR, PRESET_FX_SIDECHAIN_COMPRESSOR, PRESET_PIANO_TRANSPARENT,
-    PRESET_SAMPLER_BASIC, PRESET_SYNTH_BASIC, PRESET_SYNTH_FM, PRESET_SYNTH_LEAD, PRESET_SYNTH_PAD,
+    Node, NodeGroup, PRESET_DRUM_KICK, PRESET_DRUM_KIT, PRESET_FX_BITCRUSHER, PRESET_FX_CHORUS,
+    PRESET_FX_COMPRESSOR, PRESET_FX_DELAY, PRESET_FX_EQ3, PRESET_FX_GAIN, PRESET_FX_GATE,
+    PRESET_FX_LIMITER, PRESET_FX_LOWPASS, PRESET_FX_PHASER, PRESET_FX_REVERB, PRESET_FX_SATURATOR,
+    PRESET_FX_SIDECHAIN_COMPRESSOR, PRESET_PIANO_TRANSPARENT, PRESET_SAMPLER_BASIC,
+    PRESET_SYNTH_BASIC, PRESET_SYNTH_FM, PRESET_SYNTH_LEAD, PRESET_SYNTH_PAD, PRESET_SYNTH_PLUCK,
     SocketType, builtin_groups, find_node_type, node_types, validate_group, validate_group_library,
 };
 
-fn assert_control_socket(
+pub(super) fn assert_control_socket(
     group: &NodeGroup,
     id: &str,
     default: f64,
@@ -35,6 +39,7 @@ fn all_builtin_groups_validate_and_json_round_trip() -> TestResult {
         PRESET_SYNTH_FM,
         PRESET_SYNTH_LEAD,
         PRESET_SYNTH_PAD,
+        PRESET_SYNTH_PLUCK,
         PRESET_DRUM_KICK,
         PRESET_DRUM_KIT,
         PRESET_PIANO_TRANSPARENT,
@@ -48,8 +53,12 @@ fn all_builtin_groups_validate_and_json_round_trip() -> TestResult {
         PRESET_FX_COMPRESSOR,
         PRESET_FX_SIDECHAIN_COMPRESSOR,
         PRESET_FX_SATURATOR,
+        PRESET_FX_LIMITER,
+        PRESET_FX_GATE,
+        PRESET_FX_PHASER,
+        PRESET_FX_BITCRUSHER,
     ];
-    assert_eq!(groups.len(), 17);
+    assert_eq!(groups.len(), 22);
     assert_eq!(groups.len(), expected_ids.len());
 
     validate_group_library(&groups)?;

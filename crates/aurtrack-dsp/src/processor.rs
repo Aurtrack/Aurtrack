@@ -22,7 +22,7 @@ use crate::{DspError, SampleBank};
 #[derive(Debug)]
 enum RuntimeState {
     Instrument(VoiceAllocator),
-    Effect(InstanceState),
+    Effect(Box<InstanceState>),
 }
 
 /// Aurtrack v1 统一的透明节点图立体声块处理器（同时支持复音乐器与立体声效果器）。
@@ -405,7 +405,10 @@ fn allocate_runtime(
             sample_rate,
         ))
     } else {
-        RuntimeState::Effect(InstanceState::allocate(compiled.state_layout, sample_rate))
+        RuntimeState::Effect(Box::new(InstanceState::allocate(
+            compiled.state_layout,
+            sample_rate,
+        )))
     }
 }
 

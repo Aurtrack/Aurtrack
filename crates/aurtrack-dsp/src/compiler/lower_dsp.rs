@@ -20,10 +20,14 @@ pub(super) fn lower_signal_node(ctx: &mut LowerCtx<'_, '_>, node: &Node) -> Resu
         | node_types::FILTER_BIQUAD_NOTCH
         | node_types::FILTER_BIQUAD_PEAKING
         | node_types::FILTER_BIQUAD_LOWSHELF
-        | node_types::FILTER_BIQUAD_HIGHSHELF => lower_biquad_node(ctx, node),
-        node_types::DYNAMICS_COMPRESSOR | node_types::DELAY_STEREO | node_types::BUFFER_SAMPLE => {
-            lower_stereo_dsp_node(ctx, node)
-        },
+        | node_types::FILTER_BIQUAD_HIGHSHELF
+        | node_types::FILTER_BIQUAD_ALLPASS => lower_biquad_node(ctx, node),
+        node_types::DYNAMICS_COMPRESSOR
+        | node_types::DYNAMICS_LIMITER
+        | node_types::DYNAMICS_GATE
+        | node_types::DYNAMICS_BITCRUSH
+        | node_types::DELAY_STEREO
+        | node_types::BUFFER_SAMPLE => lower_stereo_dsp_node(ctx, node),
         other => Err(DspError::UnsupportedNodeType {
             node: node.id.clone(),
             node_type: other.to_owned(),
@@ -144,6 +148,7 @@ fn lower_biquad_node(ctx: &mut LowerCtx<'_, '_>, node: &Node) -> Result<(), DspE
             node_types::FILTER_BIQUAD_PEAKING => (BiquadMode::Peaking, 1000.0, 1.0, true),
             node_types::FILTER_BIQUAD_LOWSHELF => (BiquadMode::LowShelf, 200.0, 0.707, true),
             node_types::FILTER_BIQUAD_HIGHSHELF => (BiquadMode::HighShelf, 4000.0, 0.707, true),
+            node_types::FILTER_BIQUAD_ALLPASS => (BiquadMode::Allpass, 1000.0, 0.707, false),
             other => {
                 return Err(DspError::UnsupportedNodeType {
                     node: node.id.clone(),
@@ -206,6 +211,9 @@ fn lower_stereo_dsp_node(ctx: &mut LowerCtx<'_, '_>, node: &Node) -> Result<(), 
                 )
             }
         },
+        node_types::DYNAMICS_LIMITER => lower_limiter_node(ctx, node)?,
+        node_types::DYNAMICS_GATE => lower_gate_node(ctx, node)?,
+        node_types::DYNAMICS_BITCRUSH => lower_bitcrush_node(ctx, node)?,
         node_types::DELAY_STEREO => {
             let audio = ctx.read_stereo(node, "audio")?;
             if node.bypassed {
@@ -259,6 +267,83 @@ fn lower_stereo_dsp_node(ctx: &mut LowerCtx<'_, '_>, node: &Node) -> Result<(), 
     };
     ctx.set_stereo(node, "out", id);
     Ok(())
+}
+
+fn lower_limiter_node(
+    ctx: &mut LowerCtx<'_, '_>,
+    node: &Node,
+) -> Result<crate::ir::ValId, DspError> {
+    let audio = ctx.read_stereo(node, "audio")?;
+    if node.bypassed {
+        return Ok(audio);
+    }
+    let drive_db = ctx.read_scalar(node, "drive_db", 0.0)?;
+    let ceiling_db = ctx.read_scalar(node, "ceiling_db", -1.0)?;
+    let release_ms = ctx.read_scalar(node, "release_ms", 80.0)?;
+    Ok(ctx.builder.emit(
+        ctx.out,
+        ValType::Stereo,
+        IrOp::Limiter {
+            audio,
+            drive_db,
+            ceiling_db,
+            release_ms,
+            state_slot: 0,
+        },
+    ))
+}
+
+fn lower_gate_node(ctx: &mut LowerCtx<'_, '_>, node: &Node) -> Result<crate::ir::ValId, DspError> {
+    let audio = ctx.read_stereo(node, "audio")?;
+    if node.bypassed {
+        return Ok(audio);
+    }
+    let sidechain = ctx.read_optional_stereo(node, "sidechain")?;
+    let threshold_db = ctx.read_scalar(node, "threshold_db", -40.0)?;
+    let ratio = ctx.read_scalar(node, "ratio", 10.0)?;
+    let attack_ms = ctx.read_scalar(node, "attack_ms", 2.0)?;
+    let hold_ms = ctx.read_scalar(node, "hold_ms", 40.0)?;
+    let release_ms = ctx.read_scalar(node, "release_ms", 120.0)?;
+    let range_db = ctx.read_scalar(node, "range_db", -60.0)?;
+    Ok(ctx.builder.emit(
+        ctx.out,
+        ValType::Stereo,
+        IrOp::Gate {
+            audio,
+            sidechain,
+            threshold_db,
+            ratio,
+            attack_ms,
+            hold_ms,
+            release_ms,
+            range_db,
+            state_slot: 0,
+        },
+    ))
+}
+
+fn lower_bitcrush_node(
+    ctx: &mut LowerCtx<'_, '_>,
+    node: &Node,
+) -> Result<crate::ir::ValId, DspError> {
+    let audio = ctx.read_stereo(node, "audio")?;
+    if node.bypassed {
+        return Ok(audio);
+    }
+    let bits = ctx.read_scalar(node, "bits", 12.0)?;
+    let downsample = ctx.read_scalar(node, "downsample", 4.0)?;
+    let mix = ctx.read_scalar(node, "mix", 1.0)?;
+    Ok(ctx.builder.emit(
+        ctx.out,
+        ValType::Stereo,
+        IrOp::Bitcrush {
+            audio,
+            bits,
+            downsample,
+            mix,
+            state_slot: 0,
+        },
+    ))
 }
 
 /// 降级立体声声像、混音、增益、宽度、单转双与双拆单路由节点。

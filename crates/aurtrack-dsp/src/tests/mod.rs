@@ -2,6 +2,7 @@ mod edge_cases;
 mod jit_abi;
 mod m4_presets;
 mod m4_primitives;
+mod m9;
 mod midi_and_drum_kit;
 mod presets_extended;
 mod sidechain;

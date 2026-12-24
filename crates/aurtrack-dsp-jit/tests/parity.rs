@@ -6,6 +6,8 @@ mod m4_edges;
 mod m4_validate;
 #[path = "parity/m8_midi.rs"]
 mod m8_midi;
+#[path = "parity/m9_presets.rs"]
+mod m9_presets;
 
 use std::collections::BTreeMap;
 use std::f32::consts::TAU;
@@ -24,10 +26,11 @@ use aurtrack_dsp_jit::{
     compile_with_env_policy, is_jit_supported,
 };
 use aurtrack_graph::{
-    NodeGroup, PRESET_DRUM_KICK, PRESET_DRUM_KIT, PRESET_FX_CHORUS, PRESET_FX_COMPRESSOR,
-    PRESET_FX_DELAY, PRESET_FX_EQ3, PRESET_FX_GAIN, PRESET_FX_LOWPASS, PRESET_FX_REVERB,
-    PRESET_FX_SATURATOR, PRESET_FX_SIDECHAIN_COMPRESSOR, PRESET_PIANO_TRANSPARENT,
-    PRESET_SAMPLER_BASIC, PRESET_SYNTH_BASIC, PRESET_SYNTH_FM, PRESET_SYNTH_LEAD, PRESET_SYNTH_PAD,
+    NodeGroup, PRESET_DRUM_KICK, PRESET_DRUM_KIT, PRESET_FX_BITCRUSHER, PRESET_FX_CHORUS,
+    PRESET_FX_COMPRESSOR, PRESET_FX_DELAY, PRESET_FX_EQ3, PRESET_FX_GAIN, PRESET_FX_GATE,
+    PRESET_FX_LIMITER, PRESET_FX_LOWPASS, PRESET_FX_PHASER, PRESET_FX_REVERB, PRESET_FX_SATURATOR,
+    PRESET_FX_SIDECHAIN_COMPRESSOR, PRESET_PIANO_TRANSPARENT, PRESET_SAMPLER_BASIC,
+    PRESET_SYNTH_BASIC, PRESET_SYNTH_FM, PRESET_SYNTH_LEAD, PRESET_SYNTH_PAD, PRESET_SYNTH_PLUCK,
     builtin_groups,
 };
 
@@ -42,6 +45,7 @@ const ALL_PRESETS: &[&str] = &[
     PRESET_SYNTH_FM,
     PRESET_SYNTH_LEAD,
     PRESET_SYNTH_PAD,
+    PRESET_SYNTH_PLUCK,
     PRESET_DRUM_KICK,
     PRESET_DRUM_KIT,
     PRESET_SAMPLER_BASIC,
@@ -54,15 +58,24 @@ const ALL_PRESETS: &[&str] = &[
     PRESET_FX_COMPRESSOR,
     PRESET_FX_SIDECHAIN_COMPRESSOR,
     PRESET_FX_SATURATOR,
+    PRESET_FX_LIMITER,
+    PRESET_FX_GATE,
+    PRESET_FX_PHASER,
+    PRESET_FX_BITCRUSHER,
 ];
 const UNOPT_PRESETS: &[&str] = &[
     PRESET_PIANO_TRANSPARENT,
     PRESET_FX_REVERB,
     PRESET_SYNTH_PAD,
+    PRESET_SYNTH_PLUCK,
     PRESET_FX_EQ3,
     PRESET_FX_COMPRESSOR,
     PRESET_FX_SIDECHAIN_COMPRESSOR,
     PRESET_FX_SATURATOR,
+    PRESET_FX_LIMITER,
+    PRESET_FX_GATE,
+    PRESET_FX_PHASER,
+    PRESET_FX_BITCRUSHER,
     PRESET_SYNTH_LEAD,
     PRESET_DRUM_KICK,
     PRESET_DRUM_KIT,
@@ -252,9 +265,9 @@ fn run_preset_parity(
 }
 
 #[test]
-fn all_seventeen_builtin_presets_match_interpreter() -> TestResult {
+fn all_twenty_two_builtin_presets_match_interpreter() -> TestResult {
     let groups = builtin_groups();
-    assert_eq!(groups.len(), 17, "内置预设总数应为 17");
+    assert_eq!(groups.len(), 22, "内置预设总数应为 22");
     assert_eq!(groups.len(), ALL_PRESETS.len(), "内置预设总数与列表不一致");
     let bank = sample_bank_with_default()?;
     let mut global_max = 0.0_f32;
@@ -273,8 +286,13 @@ fn all_seventeen_builtin_presets_match_interpreter() -> TestResult {
         global_max = global_max.max(diff);
     }
     println!("[parity] global_max_diff={global_max:.3e}");
-    assert_eq!(global_max, 0.0, "全 17 预设 JIT 偏差必须为 0.000e0");
+    assert_eq!(global_max, 0.0, "全 22 预设 JIT 偏差必须为 0.000e0");
     Ok(())
+}
+
+#[test]
+fn m9_five_new_presets_dedicated_parity() -> TestResult {
+    m9_presets::run_m9_presets_parity(&builtin_groups())
 }
 
 #[test]
@@ -548,6 +566,7 @@ fn env_policy_and_invalid_graph_validation() -> TestResult {
         }
         m4_validate::verify_m4_invalid_graphs(&groups)?;
         m8_midi::verify_m8_invalid_graphs()?;
+        m9_presets::verify_m9_invalid_graphs(&groups)?;
     }
     Ok(())
 }

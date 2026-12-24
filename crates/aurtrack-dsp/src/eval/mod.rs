@@ -1,5 +1,6 @@
 mod dsp;
 mod dynamics;
+mod dynamics_m9;
 mod filter;
 mod ops;
 
@@ -184,7 +185,11 @@ fn eval_instruction(
             eval_osc_env_op(compiled, &instr.op, ctx, frames, &mut slices, state);
             false
         },
-        IrOp::EnvFollower { .. } | IrOp::CompressorStereo { .. } => {
+        IrOp::EnvFollower { .. }
+        | IrOp::CompressorStereo { .. }
+        | IrOp::Limiter { .. }
+        | IrOp::Gate { .. }
+        | IrOp::Bitcrush { .. } => {
             eval_dynamics_op(compiled, &instr.op, ctx, frames, &mut slices, state);
             false
         },

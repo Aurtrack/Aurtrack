@@ -283,6 +283,7 @@ pub(super) const FILTER_PEAKING_IN: &[PortSpecRef] = &biquad_eq_in("中心频率
 pub(super) const FILTER_LOWSHELF_IN: &[PortSpecRef] = &biquad_eq_in("转折频率", 200.0, 0.707, 4.0);
 pub(super) const FILTER_HIGHSHELF_IN: &[PortSpecRef] =
     &biquad_eq_in("转折频率", 4000.0, 0.707, 4.0);
+pub(super) const FILTER_ALLPASS_IN: &[PortSpecRef] = &biquad_in("中心频率", 1000.0, 0.707);
 pub(super) const ENV_FOLLOWER_IN: &[PortSpecRef] = &[
     PortSpecRef::basic("audio", "音频输入", SocketType::AudioMono),
     ctrl_ranged(
@@ -346,6 +347,91 @@ pub(super) const COMPRESSOR_IN: &[PortSpecRef] = &[
         24.0,
         ParameterUnit::Decibels,
     ),
+];
+pub(super) const LIMITER_IN: &[PortSpecRef] = &[
+    PortSpecRef::basic("audio", "音频输入", SocketType::AudioStereo),
+    ctrl_ranged(
+        "drive_db",
+        "输入驱动",
+        0.0,
+        0.0,
+        24.0,
+        ParameterUnit::Decibels,
+    ),
+    ctrl_ranged(
+        "ceiling_db",
+        "输出上限",
+        -1.0,
+        -24.0,
+        0.0,
+        ParameterUnit::Decibels,
+    ),
+    ctrl_ranged(
+        "release_ms",
+        "释放时间",
+        80.0,
+        5.0,
+        1000.0,
+        ParameterUnit::Milliseconds,
+    ),
+];
+pub(super) const GATE_IN: &[PortSpecRef] = &[
+    PortSpecRef::basic("audio", "音频输入", SocketType::AudioStereo),
+    PortSpecRef::basic("sidechain", "侧链输入", SocketType::AudioStereo),
+    ctrl_ranged(
+        "threshold_db",
+        "阈值",
+        -40.0,
+        -80.0,
+        0.0,
+        ParameterUnit::Decibels,
+    ),
+    ctrl_ranged("ratio", "扩展比", 10.0, 1.0, 20.0, ParameterUnit::Generic),
+    ctrl_ranged(
+        "attack_ms",
+        "启动时间",
+        2.0,
+        0.1,
+        200.0,
+        ParameterUnit::Milliseconds,
+    ),
+    ctrl_ranged(
+        "hold_ms",
+        "保持时间",
+        40.0,
+        0.0,
+        500.0,
+        ParameterUnit::Milliseconds,
+    ),
+    ctrl_ranged(
+        "release_ms",
+        "释放时间",
+        120.0,
+        5.0,
+        2000.0,
+        ParameterUnit::Milliseconds,
+    ),
+    ctrl_ranged(
+        "range_db",
+        "衰减深度",
+        -60.0,
+        -80.0,
+        0.0,
+        ParameterUnit::Decibels,
+    ),
+];
+pub(super) const BITCRUSH_IN: &[PortSpecRef] = &[
+    PortSpecRef::basic("audio", "音频输入", SocketType::AudioStereo),
+    ctrl_ranged("bits", "量化位深", 12.0, 1.0, 24.0, ParameterUnit::Generic),
+    ctrl_ranged(
+        "downsample",
+        "降采样倍数",
+        4.0,
+        1.0,
+        64.0,
+        ParameterUnit::Generic,
+    ),
+    ctrl_ranged("mix", "干湿比", 1.0, 0.0, 1.0, ParameterUnit::Generic),
 ];
 pub(super) const DELAY_IN: &[PortSpecRef] = &[
     PortSpecRef::basic("audio", "音频输入", SocketType::AudioStereo),

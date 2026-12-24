@@ -15,7 +15,7 @@ pub(super) struct BiquadInputs<'a> {
     pub(super) gain_db: MonoIn<'a>,
 }
 
-/// 7 模式二阶 RBJ 滤波器（Direct Form II Transposed，双精度状态与安全参数钳制）。
+/// 8 模式二阶 RBJ 滤波器（Direct Form II Transposed，双精度状态与安全参数钳制）。
 pub(super) fn eval_biquad(
     mode: BiquadMode,
     inputs: &BiquadInputs<'_>,
@@ -149,6 +149,14 @@ fn update_biquad_coeffs(
                 a_plus - a_minus * cos_w0 - beta,
             )
         },
+        BiquadMode::Allpass => (
+            1.0 - alpha,
+            -2.0 * cos_w0,
+            1.0 + alpha,
+            1.0 + alpha,
+            -2.0 * cos_w0,
+            1.0 - alpha,
+        ),
     };
 
     let inv_a0 = 1.0 / a0;

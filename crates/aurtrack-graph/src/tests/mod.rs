@@ -39,7 +39,7 @@ pub(super) fn conn(
 #[test]
 fn registry_catalog_is_unique_and_schema_exportable() -> TestResult {
     let specs = all_node_types();
-    assert_eq!(specs.len(), 51);
+    assert_eq!(specs.len(), 55);
 
     let mut seen = BTreeSet::new();
     for spec in specs {

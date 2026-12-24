@@ -1,9 +1,11 @@
+mod dynamics_m9;
 mod voices;
 
 use aurtrack_core::{DEFAULT_BLOCK_SIZE, ParameterDescriptor, SampleRate, safe_clamp_f64};
 
 use crate::ir::{StateLayout, ValId};
 
+pub(crate) use self::dynamics_m9::{BitcrushState, GateState, LimiterState};
 pub(crate) use self::voices::VoiceAllocator;
 pub use self::voices::{DEFAULT_POLYPHONY, MAX_POLYPHONY, MIN_POLYPHONY};
 
@@ -318,6 +320,9 @@ pub(crate) struct InstanceState {
     pub(crate) env_followers: Vec<EnvFollowerState>,
     pub(crate) biquads: Vec<BiquadState>,
     pub(crate) compressors: Vec<CompressorState>,
+    pub(crate) limiters: Vec<LimiterState>,
+    pub(crate) gates: Vec<GateState>,
+    pub(crate) bitcrushers: Vec<BitcrushState>,
     pub(crate) delays: Vec<DelayState>,
     pub(crate) samplers: Vec<SamplerState>,
 }
@@ -331,6 +336,9 @@ impl InstanceState {
             env_followers: vec![EnvFollowerState::default(); layout.env_followers],
             biquads: vec![BiquadState::default(); layout.biquads],
             compressors: vec![CompressorState::default(); layout.compressors],
+            limiters: vec![LimiterState::default(); layout.limiters],
+            gates: vec![GateState::default(); layout.gates],
+            bitcrushers: vec![BitcrushState::default(); layout.bitcrushers],
             delays: (0..layout.delays)
                 .map(|_| DelayState::new(sample_rate))
                 .collect(),
@@ -345,6 +353,9 @@ impl InstanceState {
         self.env_followers.fill(EnvFollowerState::default());
         self.biquads.fill(BiquadState::default());
         self.compressors.fill(CompressorState::default());
+        self.limiters.fill(LimiterState::default());
+        self.gates.fill(GateState::default());
+        self.bitcrushers.fill(BitcrushState::default());
         for delay in &mut self.delays {
             delay.reset();
         }

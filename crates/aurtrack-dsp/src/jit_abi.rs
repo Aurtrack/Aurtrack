@@ -4,8 +4,8 @@
 //! - 为外部 Cranelift JIT 后端（如 `aurtrack-dsp-jit`）提供稳定的 `#[repr(C)]` [`JitCallFrame`] 布局
 //! - 暴露不透明宿主句柄 [`JitEvalHost`] 与 [`SubblockBackend`] 执行 trait
 //! - 通过单一 `extern "C"` 跳板函数 [`jit_eval_instr`] 复用内置解释器的单指令求值实现，
-//!   使有状态 DSP（振荡器、ADSR、二阶滤波、立体声延迟、采样回放）、超越函数与 `StereoPan`
-//!   与解释器保持 100% 按位一致
+//!   使有状态 DSP（振荡器、ADSR、二阶滤波含全通、压缩/限制/噪声门/降采样破碎、立体声延迟、
+//!   采样回放）、超越函数与 `StereoPan` 与解释器保持 100% 按位一致
 //!
 //! 约束：
 //! - 本模块位于 `#![forbid(unsafe_code)]` 的 `aurtrack-dsp` 内，不包含任何 `unsafe` 代码

@@ -7,6 +7,10 @@ use super::dsp::{
 use super::dynamics::{
     CompressorInputs, EnvFollowerInputs, eval_compressor_stereo, eval_env_follower,
 };
+use super::dynamics_m9::{
+    BitcrushInputs, GateInputs, LimiterInputs, eval_bitcrush_stereo, eval_gate_stereo,
+    eval_limiter_stereo,
+};
 use super::filter::{BiquadInputs, eval_biquad};
 use super::{EvalContext, EvalSlices, mono_in, stereo_in};
 use crate::ir::{CompiledGraph, IrOp};
@@ -151,7 +155,7 @@ pub(super) fn eval_osc_env_op(
     }
 }
 
-/// 调度包络跟随器与立体声压缩器动态内核。
+/// 调度包络跟随器、立体声压缩器、限制器、噪声门与降采样破碎动态内核。
 pub(super) fn eval_dynamics_op(
     compiled: &CompiledGraph,
     op: &IrOp,
@@ -210,6 +214,108 @@ pub(super) fn eval_dynamics_op(
                 frames,
                 sr,
                 &mut state.compressors[state_slot as usize],
+            );
+        },
+        IrOp::Limiter { .. } | IrOp::Gate { .. } | IrOp::Bitcrush { .. } => {
+            eval_m9_dynamics_op(compiled, op, ctx, frames, slices, state);
+        },
+        _ => {},
+    }
+}
+
+fn eval_m9_dynamics_op(
+    compiled: &CompiledGraph,
+    op: &IrOp,
+    ctx: &EvalContext<'_>,
+    frames: usize,
+    slices: &mut EvalSlices<'_>,
+    state: &mut InstanceState,
+) {
+    let sr = ctx.sample_rate.as_f64();
+    match *op {
+        IrOp::Limiter {
+            audio,
+            drive_db,
+            ceiling_db,
+            release_ms,
+            state_slot,
+        } => {
+            let inputs = LimiterInputs {
+                audio: stereo_in(compiled, slices.before, slices.flags, audio),
+                drive_db: mono_in(compiled, slices.before, slices.flags, drive_db),
+                ceiling_db: mono_in(compiled, slices.before, slices.flags, ceiling_db),
+                release_ms: mono_in(compiled, slices.before, slices.flags, release_ms),
+            };
+            let (out_l, rest) = slices.after.split_at_mut(1);
+            eval_limiter_stereo(
+                &inputs,
+                &mut out_l[0],
+                &mut rest[0],
+                frames,
+                sr,
+                &mut state.limiters[state_slot as usize],
+            );
+        },
+        IrOp::Gate {
+            audio,
+            sidechain,
+            threshold_db,
+            ratio,
+            attack_ms,
+            hold_ms,
+            release_ms,
+            range_db,
+            state_slot,
+        } => {
+            let external_sc_connected =
+                !ctx.sidechain_left.is_empty() && !ctx.sidechain_right.is_empty();
+            let active_sc = sidechain.filter(|&sc| {
+                let is_external_io = compiled
+                    .instructions
+                    .get(sc.index())
+                    .is_some_and(|ins| matches!(ins.op, IrOp::SidechainInput));
+                !is_external_io || external_sc_connected
+            });
+            let inputs = GateInputs {
+                audio: stereo_in(compiled, slices.before, slices.flags, audio),
+                sidechain: active_sc.map(|sc| stereo_in(compiled, slices.before, slices.flags, sc)),
+                threshold_db: mono_in(compiled, slices.before, slices.flags, threshold_db),
+                ratio: mono_in(compiled, slices.before, slices.flags, ratio),
+                attack_ms: mono_in(compiled, slices.before, slices.flags, attack_ms),
+                hold_ms: mono_in(compiled, slices.before, slices.flags, hold_ms),
+                release_ms: mono_in(compiled, slices.before, slices.flags, release_ms),
+                range_db: mono_in(compiled, slices.before, slices.flags, range_db),
+            };
+            let (out_l, rest) = slices.after.split_at_mut(1);
+            eval_gate_stereo(
+                &inputs,
+                &mut out_l[0],
+                &mut rest[0],
+                frames,
+                sr,
+                &mut state.gates[state_slot as usize],
+            );
+        },
+        IrOp::Bitcrush {
+            audio,
+            bits,
+            downsample,
+            mix,
+            state_slot,
+        } => {
+            let inputs = BitcrushInputs {
+                audio: stereo_in(compiled, slices.before, slices.flags, audio),
+                bits: mono_in(compiled, slices.before, slices.flags, bits),
+                downsample: mono_in(compiled, slices.before, slices.flags, downsample),
+                mix: mono_in(compiled, slices.before, slices.flags, mix),
+            };
+            let (out_l, rest) = slices.after.split_at_mut(1);
+            eval_bitcrush_stereo(
+                &inputs,
+                &mut out_l[0],
+                &mut rest[0],
+                frames,
+                &mut state.bitcrushers[state_slot as usize],
             );
         },
         _ => {},

@@ -51,7 +51,11 @@ pub mod node_types {
     pub const FILTER_BIQUAD_PEAKING: &str = "filter.biquad.peaking";
     pub const FILTER_BIQUAD_LOWSHELF: &str = "filter.biquad.lowshelf";
     pub const FILTER_BIQUAD_HIGHSHELF: &str = "filter.biquad.highshelf";
+    pub const FILTER_BIQUAD_ALLPASS: &str = "filter.biquad.allpass";
     pub const DYNAMICS_COMPRESSOR: &str = "dynamics.compressor";
+    pub const DYNAMICS_LIMITER: &str = "dynamics.limiter";
+    pub const DYNAMICS_GATE: &str = "dynamics.gate";
+    pub const DYNAMICS_BITCRUSH: &str = "dynamics.bitcrush";
     pub const DELAY_STEREO: &str = "delay.stereo";
     pub const BUFFER_SAMPLE: &str = "buffer.sample";
     pub const STEREO_PAN: &str = "stereo.pan";
@@ -319,6 +323,13 @@ const NODE_REGISTRY: &[NodeTypeSpec] = &[
         p::MONO_OUT,
     ),
     spec(
+        nt::FILTER_BIQUAD_ALLPASS,
+        "全通滤波器",
+        Cat::Filter,
+        p::FILTER_ALLPASS_IN,
+        p::MONO_OUT,
+    ),
+    spec(
         nt::ENV_FOLLOWER,
         "包络跟随器",
         Cat::Dynamics,
@@ -330,6 +341,27 @@ const NODE_REGISTRY: &[NodeTypeSpec] = &[
         "立体声压缩器",
         Cat::Dynamics,
         p::COMPRESSOR_IN,
+        p::STEREO_OUT,
+    ),
+    spec(
+        nt::DYNAMICS_LIMITER,
+        "立体声限制器",
+        Cat::Dynamics,
+        p::LIMITER_IN,
+        p::STEREO_OUT,
+    ),
+    spec(
+        nt::DYNAMICS_GATE,
+        "立体声噪声门",
+        Cat::Dynamics,
+        p::GATE_IN,
+        p::STEREO_OUT,
+    ),
+    spec(
+        nt::DYNAMICS_BITCRUSH,
+        "立体声降采样破碎",
+        Cat::Dynamics,
+        p::BITCRUSH_IN,
         p::STEREO_OUT,
     ),
     spec(
