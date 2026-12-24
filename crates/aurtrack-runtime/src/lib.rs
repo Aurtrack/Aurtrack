@@ -15,6 +15,7 @@
 mod audition;
 mod commands;
 pub mod config;
+mod consolidate;
 mod dsp_backend;
 mod engine_sync;
 pub mod error;
@@ -40,6 +41,8 @@ mod m6_tests;
 mod m7_tests;
 #[cfg(test)]
 mod m8_tests;
+#[cfg(test)]
+mod m9_tests;
 #[cfg(test)]
 mod midi_freeze_tests;
 #[cfg(test)]

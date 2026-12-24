@@ -350,6 +350,7 @@ impl RuntimeSession {
             cmd_ids::EXTENSION_LIST => self.execute_extension_list(request),
             cmd_ids::EXTENSION_RUN => self.execute_extension_run(request),
             cmd_ids::CLIP_SLICE_TRANSIENTS => self.execute_clip_slice_transients(request),
+            cmd_ids::CLIP_CONSOLIDATE => self.execute_clip_consolidate(request),
             cmd_ids::PROJECT_TEMPLATES => self.execute_project_templates(request),
             cmd_ids::PROJECT_CREATE_FROM_TEMPLATE => {
                 self.execute_project_create_from_template(request)

@@ -454,7 +454,7 @@ fn m8_3_project_templates_list_create_validate_and_render_all_four() {
             &format!("模板 {tpl_id} 静态校验失败"),
         );
         if tpl_id == "electronic_sidechain" {
-            assert_eq!(proj.master_devices.len(), 3);
+            assert_eq!(proj.master_devices.len(), 4);
             assert_eq!(proj.buses.len(), 3);
             let pad = &proj.tracks[1];
             let has_sc = pad.devices.iter().any(|slot| {

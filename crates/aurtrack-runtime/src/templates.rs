@@ -11,7 +11,7 @@ use aurtrack_doc::{
 };
 use aurtrack_graph::{
     PRESET_DRUM_KICK, PRESET_DRUM_KIT, PRESET_FX_CHORUS, PRESET_FX_COMPRESSOR, PRESET_FX_EQ3,
-    PRESET_FX_REVERB, PRESET_FX_SATURATOR, PRESET_FX_SIDECHAIN_COMPRESSOR,
+    PRESET_FX_LIMITER, PRESET_FX_REVERB, PRESET_FX_SATURATOR, PRESET_FX_SIDECHAIN_COMPRESSOR,
     PRESET_PIANO_TRANSPARENT, PRESET_SYNTH_BASIC, PRESET_SYNTH_LEAD, PRESET_SYNTH_PAD,
 };
 use serde::{Deserialize, Serialize};
@@ -212,13 +212,7 @@ fn build_electronic_template(name: &str) -> Result<Project, CommandError> {
                 ("click", 0.22),
             ],
         )?)
-        .with_clip(Clip::new_midi(
-            ClipId::generate(),
-            "4-on-Floor",
-            Tick::ZERO,
-            FOUR_BARS,
-            kick_notes,
-        ));
+        .with_clip(four_bar_clip("4-on-Floor", kick_notes));
 
     let pad_chords: &[(i64, &[u8])] = &[
         (0, &[57, 60, 64, 67]),
@@ -251,13 +245,7 @@ fn build_electronic_template(name: &str) -> Result<Project, CommandError> {
             ],
         )?)
         .with_device(sc_comp)
-        .with_clip(Clip::new_midi(
-            ClipId::generate(),
-            "Sidechain Chords",
-            Tick::ZERO,
-            FOUR_BARS,
-            pad_notes,
-        ));
+        .with_clip(four_bar_clip("Sidechain Chords", pad_notes));
 
     Ok(Project::new(name)
         .with_tempo(Tempo::new(128.0)?)
@@ -288,6 +276,7 @@ fn build_electronic_template(name: &str) -> Result<Project, CommandError> {
                 ("output", 0.95),
             ],
         )?)
+        .with_master_device(master_limiter()?)
         .with_track(kick)
         .with_track(pad))
 }
@@ -326,11 +315,8 @@ fn build_lofi_template(name: &str) -> Result<Project, CommandError> {
             PRESET_FX_CHORUS,
             &[("rate", 0.65), ("depth_ms", 3.2), ("mix", 0.30)],
         )?)
-        .with_clip(Clip::new_midi(
-            ClipId::generate(),
+        .with_clip(four_bar_clip(
             "Jazz Chords",
-            Tick::ZERO,
-            FOUR_BARS,
             chord_notes(chords, 3_600, 0.68)?,
         ));
 
@@ -362,13 +348,7 @@ fn build_lofi_template(name: &str) -> Result<Project, CommandError> {
             PRESET_DRUM_KIT,
             &[("level", 0.85), ("snare_tone", 0.45), ("hat_decay", 0.22)],
         )?)
-        .with_clip(Clip::new_midi(
-            ClipId::generate(),
-            "Swing Beat",
-            Tick::ZERO,
-            FOUR_BARS,
-            drum_notes,
-        ));
+        .with_clip(four_bar_clip("Swing Beat", drum_notes));
 
     Ok(Project::new(name)
         .with_tempo(Tempo::new(82.0)?)
@@ -423,6 +403,7 @@ fn build_band_submix_template(name: &str) -> Result<Project, CommandError> {
                 ("makeup_db", 0.8),
             ],
         )?)
+        .with_master_device(master_limiter()?)
         .with_track(drums)
         .with_track(bass)
         .with_track(keys)
@@ -449,13 +430,7 @@ fn build_band_submix_tracks(
     let drums = Track::new(TrackId::generate(), "Drums", TrackKind::Midi)
         .with_output_bus(drums_bus_id)
         .with_device(dev(PRESET_DRUM_KIT, &[])?)
-        .with_clip(Clip::new_midi(
-            ClipId::generate(),
-            "Drum Groove",
-            Tick::ZERO,
-            FOUR_BARS,
-            drum_notes,
-        ));
+        .with_clip(four_bar_clip("Drum Groove", drum_notes));
 
     let bass_notes: Vec<Note> = [
         (0, 36),
@@ -477,13 +452,7 @@ fn build_band_submix_tracks(
             PRESET_SYNTH_BASIC,
             &[("cutoff", 700.0), ("sub_mix", 0.5)],
         )?)
-        .with_clip(Clip::new_midi(
-            ClipId::generate(),
-            "Bassline",
-            Tick::ZERO,
-            FOUR_BARS,
-            bass_notes,
-        ));
+        .with_clip(four_bar_clip("Bassline", bass_notes));
 
     let keys_notes = chord_notes(
         &[
@@ -503,13 +472,7 @@ fn build_band_submix_tracks(
         )
         .with_output_bus(music_bus_id.clone())
         .with_device(dev(PRESET_PIANO_TRANSPARENT, &[])?)
-        .with_clip(Clip::new_midi(
-            ClipId::generate(),
-            "Keys Chords",
-            Tick::ZERO,
-            FOUR_BARS,
-            keys_notes,
-        ));
+        .with_clip(four_bar_clip("Keys Chords", keys_notes));
 
     let lead_notes: Vec<Note> = [
         (0, 64, 960),
@@ -534,15 +497,20 @@ fn build_band_submix_tracks(
         )
         .with_output_bus(music_bus_id)
         .with_device(dev(PRESET_SYNTH_LEAD, &[("cutoff", 2200.0)])?)
-        .with_clip(Clip::new_midi(
-            ClipId::generate(),
-            "Lead Melody",
-            Tick::ZERO,
-            FOUR_BARS,
-            lead_notes,
-        ));
+        .with_clip(four_bar_clip("Lead Melody", lead_notes));
 
     Ok([drums, bass, keys, lead])
+}
+
+fn four_bar_clip(name: &str, notes: Vec<Note>) -> Clip {
+    Clip::new_midi(ClipId::generate(), name, Tick::ZERO, FOUR_BARS, notes)
+}
+
+fn master_limiter() -> Result<DeviceSlot, CommandError> {
+    dev(
+        PRESET_FX_LIMITER,
+        &[("ceiling_db", -1.0), ("release_ms", 80.0)],
+    )
 }
 
 fn dev(preset_id: &str, params: &[(&str, f64)]) -> Result<DeviceSlot, CommandError> {

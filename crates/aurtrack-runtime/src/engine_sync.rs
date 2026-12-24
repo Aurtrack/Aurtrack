@@ -179,6 +179,9 @@ impl RuntimeSession {
             || raw_args.get("tempo").is_some_and(|val| !val.is_null())
             || raw_args
                 .get("time_signature")
+                .is_some_and(|val| !val.is_null())
+            || raw_args
+                .get("auto_crossfade")
                 .is_some_and(|val| !val.is_null());
         if changes_clock {
             return Ok(false);
