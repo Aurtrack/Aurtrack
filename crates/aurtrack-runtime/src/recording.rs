@@ -338,6 +338,7 @@ impl RuntimeSession {
             capture.start_frame = start_frame;
             capture.open_notes.clear();
             capture.completed_notes.clear();
+            capture.cc_events.clear();
             capture.active = true;
         }
 

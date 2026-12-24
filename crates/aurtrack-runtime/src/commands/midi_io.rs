@@ -5,10 +5,15 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use aurtrack_command::CommandError;
-use aurtrack_core::{ClipId, GroupId, NodeId, NoteId, TICKS_PER_QUARTER, Tick, TrackId};
-use aurtrack_doc::{Clip, ClipContent, DeviceSlot, Note, Project, Track, TrackKind};
+use aurtrack_core::{
+    ClipId, GroupId, MidiExpressionId, NodeId, NoteId, TICKS_PER_QUARTER, Tick, TrackId,
+};
+use aurtrack_doc::{
+    Clip, ClipContent, DeviceSlot, MidiExpressionKind, MidiExpressionPoint, Note, Project, Track,
+    TrackKind,
+};
 use aurtrack_graph::PRESET_PIANO_TRANSPARENT;
-use aurtrack_media::{MidiFileNote, MidiFileTrack};
+use aurtrack_media::{MidiFileExpression, MidiFileExpressionKind, MidiFileNote, MidiFileTrack};
 
 /// 允许读取的单个 MIDI 文件最大字节数（16 MiB），与 `aurtrack-media` 解析上限一致。
 const MAX_MIDI_FILE_BYTES: u64 = 16 * 1024 * 1024;
@@ -79,6 +84,7 @@ pub(super) fn apply_imported_tracks(
             clip_name,
             base_tick,
             tracks.iter().flat_map(|mt| mt.notes.iter()),
+            tracks.iter().flat_map(|mt| mt.cc_events.iter()),
         );
         max_end = clip.end();
         created_clip_ids.push(clip.id.clone());
@@ -100,7 +106,7 @@ pub(super) fn apply_imported_tracks(
                 .devices
                 .push(DeviceSlot::node_group(NodeId::generate(), gid.clone()));
         }
-        let clip = build_midi_clip(&mt.name, base_tick, mt.notes.iter());
+        let clip = build_midi_clip(&mt.name, base_tick, mt.notes.iter(), mt.cc_events.iter());
         max_end = max_end.max(clip.end());
         created_clip_ids.push(clip.id.clone());
         imported_tracks.push(track.id.clone());
@@ -128,15 +134,23 @@ pub(super) fn expand_project_bars(project: &mut Project, min_end_tick: Tick) {
 
 pub(super) fn flatten_midi_track(track: &Track) -> Option<MidiFileTrack> {
     let mut notes = Vec::new();
+    let mut cc_events = Vec::new();
     for clip in &track.clips {
-        let ClipContent::Midi { notes: clip_notes } = &clip.content else {
+        let ClipContent::Midi {
+            notes: clip_notes,
+            cc_events: clip_cc,
+        } = &clip.content
+        else {
             continue;
         };
         let clip_start = clip.start.as_i64().max(0);
         let clip_dur = clip.duration.as_i64();
+        if clip_dur <= 0 {
+            continue;
+        }
         for note in clip_notes {
             let rel_start = note.start.as_i64();
-            if clip_dur <= 0 || rel_start < 0 || rel_start >= clip_dur {
+            if rel_start < 0 || rel_start >= clip_dur {
                 continue;
             }
             let dur = rel_start
@@ -152,12 +166,28 @@ pub(super) fn flatten_midi_track(track: &Track) -> Option<MidiFileTrack> {
                 ));
             }
         }
+        for ev in clip_cc {
+            let rel_tick = ev.tick.as_i64();
+            if rel_tick < 0 || rel_tick >= clip_dur {
+                continue;
+            }
+            let abs_tick = Tick(clip_start.saturating_add(rel_tick));
+            let file_ev = match ev.kind {
+                MidiExpressionKind::Cc { controller } => {
+                    MidiFileExpression::cc(abs_tick, controller, ev.value)
+                },
+                MidiExpressionKind::PitchBend => MidiFileExpression::pitch_bend(abs_tick, ev.value),
+                _ => continue,
+            };
+            cc_events.push(file_ev);
+        }
     }
-    if notes.is_empty() {
+    if notes.is_empty() && cc_events.is_empty() {
         return None;
     }
     notes.sort_by_key(|note| (note.start_tick, note.pitch.as_u8(), note.duration_tick));
-    Some(MidiFileTrack::new(&track.name, notes))
+    cc_events.sort_by_key(|ev| ev.tick);
+    Some(MidiFileTrack::new(&track.name, notes).with_cc_events(cc_events))
 }
 
 pub(super) fn write_bytes_atomically(dest: &Path, bytes: &[u8]) -> Result<(), CommandError> {
@@ -208,6 +238,7 @@ fn build_midi_clip<'a>(
     name: &str,
     start: Tick,
     file_notes: impl IntoIterator<Item = &'a MidiFileNote>,
+    file_cc: impl IntoIterator<Item = &'a MidiFileExpression>,
 ) -> Clip {
     let mut notes = Vec::new();
     let mut max_end = 0_i64;
@@ -220,13 +251,50 @@ fn build_midi_clip<'a>(
                 .with_velocity(item.velocity),
         );
     }
+    let mut cc_events = Vec::new();
+    for item in file_cc {
+        let tick = Tick(item.tick.as_i64().max(0));
+        max_end = max_end.max(tick.as_i64().saturating_add(1));
+        let point = match item.kind {
+            MidiFileExpressionKind::Cc { controller } => {
+                let value = if item.value.is_finite() {
+                    item.value.clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                MidiExpressionPoint::cc(
+                    MidiExpressionId::generate(),
+                    tick,
+                    controller & 0x7F,
+                    value,
+                )
+            },
+            MidiFileExpressionKind::PitchBend => {
+                let value = if item.value.is_finite() {
+                    item.value.clamp(-1.0, 1.0)
+                } else {
+                    0.0
+                };
+                MidiExpressionPoint::pitch_bend(MidiExpressionId::generate(), tick, value)
+            },
+            _ => continue,
+        };
+        cc_events.push(point);
+    }
     notes.sort_by_key(|note| (note.start, note.pitch, note.duration));
-    Clip::new_midi(
+    cc_events.sort_by(|a, b| {
+        a.tick
+            .cmp(&b.tick)
+            .then_with(|| a.kind.cmp(&b.kind))
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    let content = ClipContent::midi(notes).with_cc_events(cc_events);
+    Clip::new(
         ClipId::generate(),
         name,
         start,
         Tick(max_end.max(TICKS_PER_QUARTER)),
-        notes,
+        content,
     )
 }
 

@@ -175,7 +175,7 @@ impl RuntimeSession {
 
     fn emit_feedback_project_changed(&mut self) {
         self.events.emit(&RuntimeEvent::ProjectChanged {
-            revision: self.doc.revision(),
+            revision: self.revision(),
             reason: cmd_ids::DEVICE_SET_PARAM.to_owned(),
         });
     }

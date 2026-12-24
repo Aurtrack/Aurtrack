@@ -492,7 +492,7 @@ fn extension_list_and_run_all_three_builtins_with_single_step_undo() {
         assert_eq!(track.clips.len(), 1);
         assert!(matches!(
             &track.clips[0].content,
-            aurtrack_doc::ClipContent::Midi { notes } if notes.len() == 16
+            aurtrack_doc::ClipContent::Midi { notes, .. } if notes.len() == 16
         ));
     }
     exec(&mut session, cmd_ids::HISTORY_UNDO, json!({}));

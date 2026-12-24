@@ -9,7 +9,7 @@ use aurtrack_engine::create_engine_pair;
 use aurtrack_host::{
     ClapGuiHandle, ClapGuiRegistry, inspect_plugin_in_process, scan_plugin_isolated_with_config,
 };
-use aurtrack_io::{OutputDeviceInfo, list_output_devices};
+use aurtrack_io::{MidiMessage, OutputDeviceInfo, list_output_devices};
 
 use crate::engine_sync::build_output_config;
 use crate::media;
@@ -142,6 +142,68 @@ impl RuntimeSession {
         }
         self.with_engine_control(|control| control.audition_note(track_id, pitch, velocity, on))?;
         self.capture_audition_note_if_recording(track_id, pitch, velocity, on);
+        Ok(())
+    }
+
+    /// 桌面实时交互：向指定 MIDI 轨道发送实时 CC 控制变更（正在录制该轨时同步写入录制缓冲）。
+    pub fn audition_midi_cc(
+        &mut self,
+        track_id: &TrackId,
+        controller: u8,
+        value: f32,
+    ) -> Result<(), RuntimeError> {
+        self.ensure_midi_track_for_audition(track_id)?;
+        let ctrl = controller & 0x7F;
+        let clean = if value.is_finite() {
+            value.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        self.with_engine_control(|control| control.audition_midi_cc(track_id, ctrl, clean))?;
+        self.capture_audition_midi_message_if_recording(
+            track_id,
+            MidiMessage::ControlChange {
+                channel: 0,
+                controller: ctrl,
+                value: clean,
+            },
+        );
+        Ok(())
+    }
+
+    /// 桌面实时交互：向指定 MIDI 轨道发送实时弯音轮事件（正在录制该轨时同步写入录制缓冲）。
+    pub fn audition_pitch_bend(
+        &mut self,
+        track_id: &TrackId,
+        value: f32,
+    ) -> Result<(), RuntimeError> {
+        self.ensure_midi_track_for_audition(track_id)?;
+        let clean = if value.is_finite() {
+            value.clamp(-1.0, 1.0)
+        } else {
+            0.0
+        };
+        self.with_engine_control(|control| control.audition_pitch_bend(track_id, clean))?;
+        self.capture_audition_midi_message_if_recording(
+            track_id,
+            MidiMessage::PitchBend {
+                channel: 0,
+                value: clean,
+            },
+        );
+        Ok(())
+    }
+
+    fn ensure_midi_track_for_audition(&self, track_id: &TrackId) -> Result<(), RuntimeError> {
+        let project = self.require_project()?;
+        let Some(track) = project.find_track(track_id) else {
+            return Err(RuntimeError::NotFound(format!("轨道 `{track_id}` 不存在")));
+        };
+        if track.kind != TrackKind::Midi {
+            return Err(RuntimeError::InvalidArgs(format!(
+                "轨道 `{track_id}` 不是 MIDI 轨道，不支持 MIDI 实时试听"
+            )));
+        }
         Ok(())
     }
 

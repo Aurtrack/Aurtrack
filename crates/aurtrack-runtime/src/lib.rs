@@ -29,6 +29,8 @@ mod recording_commit;
 mod recording_io;
 pub mod session;
 mod stems;
+mod templates;
+mod transients;
 
 #[cfg(test)]
 mod dsp_backend_tests;
@@ -36,6 +38,8 @@ mod dsp_backend_tests;
 mod m6_tests;
 #[cfg(test)]
 mod m7_tests;
+#[cfg(test)]
+mod m8_tests;
 #[cfg(test)]
 mod midi_freeze_tests;
 #[cfg(test)]
@@ -63,3 +67,4 @@ pub use plugin::{ClapPluginFactory, capture_clap_state};
 pub use presets::{default_preset_directory, list_user_presets, list_user_presets_in};
 pub use recording::{RecordingPhase, RecordingStatus};
 pub use session::RuntimeSession;
+pub use templates::{TemplateSummary, list_project_templates};

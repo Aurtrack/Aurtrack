@@ -245,6 +245,23 @@ impl RuntimeSession {
         velocity: Velocity,
         on: bool,
     ) {
+        let msg = if on {
+            MidiMessage::NoteOn {
+                channel: 0,
+                pitch,
+                velocity,
+            }
+        } else {
+            MidiMessage::NoteOff { channel: 0, pitch }
+        };
+        self.capture_audition_midi_message_if_recording(track_id, msg);
+    }
+
+    pub(crate) fn capture_audition_midi_message_if_recording(
+        &self,
+        track_id: &TrackId,
+        msg: MidiMessage,
+    ) {
         if self.recording.phase != RecordingPhase::Recording
             || self.recording.target_track_id.as_ref() != Some(track_id)
         {
@@ -255,15 +272,6 @@ impl RuntimeSession {
             && capture.active
             && capture.armed_track_id.as_ref() == Some(track_id)
         {
-            let msg = if on {
-                MidiMessage::NoteOn {
-                    channel: 0,
-                    pitch,
-                    velocity,
-                }
-            } else {
-                MidiMessage::NoteOff { channel: 0, pitch }
-            };
             record_midi_message(&mut capture, frame, msg);
         }
     }
@@ -288,6 +296,14 @@ pub(crate) fn handle_external_midi_message(
                 },
                 MidiMessage::NoteOff { pitch, .. } => {
                     let _ = control.audition_note(track_id, pitch, Velocity::new(0.0), false);
+                },
+                MidiMessage::ControlChange {
+                    controller, value, ..
+                } => {
+                    let _ = control.audition_midi_cc(track_id, controller, value);
+                },
+                MidiMessage::PitchBend { value, .. } => {
+                    let _ = control.audition_pitch_bend(track_id, value);
                 },
                 _ => {},
             }

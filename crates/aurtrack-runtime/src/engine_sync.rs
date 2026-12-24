@@ -1,13 +1,15 @@
-use aurtrack_command::{CommandError, cmd_ids};
+use std::path::PathBuf;
+
+use aurtrack_command::{CommandError, DocumentSession, cmd_ids};
 use aurtrack_core::{Frame, SampleRate, Tempo, TempoMap, TempoPoint, TimeSigPoint, TimeSignature};
-use aurtrack_doc::Project;
+use aurtrack_doc::{Project, validate_project};
 use aurtrack_engine::{
     EngineError, LoadedMediaBank, PluginFactory, PreparedSession, TelemetryFrame,
 };
 use aurtrack_io::{AudioOutputHandle, OutputConfig};
 
 use crate::media;
-use crate::{RuntimeError, RuntimeSession};
+use crate::{RuntimeError, RuntimeEvent, RuntimeSession};
 
 impl RuntimeSession {
     /// 文档发生变更后同步内存媒体仓库与波形缓存（新建清空、打开重载、采样率变化重采样）。
@@ -246,7 +248,60 @@ impl RuntimeSession {
         }
     }
 
-    fn reset_transport_to_origin(&mut self) {
+    /// 将经过校验的新工程或恢复工程安装为当前会话文档，清空撤销历史、同步媒体与实时引擎并广播变更事件。
+    pub(crate) fn install_fresh_project(
+        &mut self,
+        project: Project,
+        origin_dir: Option<PathBuf>,
+        reason: &str,
+    ) -> Result<Vec<String>, RuntimeError> {
+        validate_project(&project)?;
+        let sample_rate = project.sample_rate;
+        let has_assets = !project.assets.is_empty();
+        let reload_dir = origin_dir.clone().filter(|dir| has_assets && dir.is_dir());
+
+        self.revision_offset = self.revision();
+        let mut next_doc =
+            DocumentSession::with_project(project).with_max_history(self.config.max_history);
+        next_doc.set_project_dir(origin_dir);
+        self.doc = next_doc;
+
+        if let (Some(proj), Some(dir)) = (self.doc.project(), reload_dir.as_deref()) {
+            if let Ok((bank, peaks)) = media::reload_project_media(proj, dir) {
+                self.media_bank = bank;
+                self.waveform_cache = peaks;
+            } else {
+                self.media_bank = LoadedMediaBank::new(sample_rate);
+                self.waveform_cache.clear();
+            }
+        } else {
+            self.media_bank = LoadedMediaBank::new(sample_rate);
+            self.waveform_cache.clear();
+        }
+        self.pending_media_bytes.clear();
+        self.reset_transport_to_origin();
+
+        let warnings = self
+            .sync_engine_session_soft()
+            .map_err(|err| RuntimeError::InvalidState(err.to_string()))?;
+        let revision = self.revision();
+        self.events.emit(&RuntimeEvent::ProjectChanged {
+            revision,
+            reason: reason.to_owned(),
+        });
+        Ok(warnings)
+    }
+
+    /// 加载崩溃自动保存恢复快照中的工程文档与关联目录（供桌面端恢复流程调用）。
+    pub fn load_recovered_project(
+        &mut self,
+        project: Project,
+        origin_dir: Option<PathBuf>,
+    ) -> Result<Vec<String>, RuntimeError> {
+        self.install_fresh_project(project, origin_dir, "project.recover_autosave")
+    }
+
+    pub(crate) fn reset_transport_to_origin(&mut self) {
         self.gui_registry.close_all();
         self.param_feedback.clear();
         self.cancel_recording_and_disarm();

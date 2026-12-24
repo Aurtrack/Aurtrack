@@ -204,7 +204,7 @@ fn midi_export_import_round_trip_and_single_undo() {
         let d = t.devices.first();
         assert!(matches!(d, Some(DeviceSlot::NodeGroup { group_id, .. }) if group_id == &piano));
     }
-    let ClipContent::Midi { notes } = &p.tracks[0].clips[0].content else {
+    let ClipContent::Midi { notes, .. } = &p.tracks[0].clips[0].content else {
         panic!("expected midi");
     };
     let got: Vec<_> = notes
@@ -240,7 +240,7 @@ fn midi_import_merge_and_rejections() {
     assert!((proj(&dst).tempo.as_f64() - 120.0).abs() < 1e-6);
     let trk = some(proj(&dst).find_track(&tid), "trk");
     assert_eq!(trk.clips[1].start, Tick(960));
-    assert!(matches!(&trk.clips[1].content, ClipContent::Midi { notes } if notes.len() == 4));
+    assert!(matches!(&trk.clips[1].content, ClipContent::Midi { notes, .. } if notes.len() == 4));
 
     let ep = pstr(&tmp.0.join("empty.mid"));
     let raw = ok(

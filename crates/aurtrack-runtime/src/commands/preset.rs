@@ -120,9 +120,10 @@ impl RuntimeSession {
             })
             .transpose()?;
 
-        let (revision, undo_token) = self
+        let (_, undo_token) = self
             .doc
             .commit_external_mutation(format!("导入预设「{}」", report.name), next_project)?;
+        let revision = self.revision();
         self.apply_staged_preset_media(staged_media, report.imported_media);
 
         let mut warnings = report.warnings;

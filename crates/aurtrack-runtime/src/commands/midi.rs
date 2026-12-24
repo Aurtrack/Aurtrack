@@ -47,16 +47,18 @@ impl RuntimeSession {
             ));
         }
         let total_notes: usize = imported.tracks.iter().map(|mt| mt.notes.len()).sum();
+        let total_cc_events: usize = imported.tracks.iter().map(|mt| mt.cc_events.len()).sum();
 
         if request.dry_run {
             let data = json!({
                 "dry_run": true,
                 "track_count": imported.tracks.len(),
                 "total_notes": total_notes,
+                "total_cc_events": total_cc_events,
                 "tempo_bpm": imported.tempo_bpm,
                 "source_ppq": imported.source_ppq,
             });
-            return Ok(CommandResponse::ok(data, self.doc.revision(), true));
+            return Ok(CommandResponse::ok(data, self.revision(), true));
         }
 
         let mut next_project = project.clone();
@@ -79,7 +81,8 @@ impl RuntimeSession {
         expand_project_bars(&mut next_project, max_end);
 
         let label = format!("导入 MIDI（{} 轨）", created_clip_ids.len());
-        let (revision, undo_token) = self.doc.commit_external_mutation(label, next_project)?;
+        let (_, undo_token) = self.doc.commit_external_mutation(label, next_project)?;
+        let revision = self.revision();
         let warnings = self.sync_engine_session_soft()?;
         self.events.emit(&RuntimeEvent::ProjectChanged {
             revision,
@@ -90,6 +93,7 @@ impl RuntimeSession {
             "imported_tracks": imported_tracks,
             "created_clip_ids": created_clip_ids,
             "total_notes": total_notes,
+            "total_cc_events": total_cc_events,
             "tempo_bpm": imported.tempo_bpm,
             "applied_tempo": applied_tempo,
         });
@@ -120,15 +124,17 @@ impl RuntimeSession {
             ));
         }
         let total_notes: usize = tracks.iter().map(|mt| mt.notes.len()).sum();
+        let total_cc_events: usize = tracks.iter().map(|mt| mt.cc_events.len()).sum();
 
         if request.dry_run {
             let data = json!({
                 "dry_run": true,
                 "track_count": tracks.len(),
                 "total_notes": total_notes,
+                "total_cc_events": total_cc_events,
                 "output_path": args.output_path,
             });
-            return Ok(CommandResponse::ok(data, self.doc.revision(), true));
+            return Ok(CommandResponse::ok(data, self.revision(), true));
         }
 
         let bytes = export_midi_bytes(&tracks, project.tempo, project.time_signature)
@@ -139,9 +145,10 @@ impl RuntimeSession {
             "output_path": args.output_path,
             "track_count": tracks.len(),
             "total_notes": total_notes,
+            "total_cc_events": total_cc_events,
             "bytes_written": bytes.len(),
         });
-        Ok(CommandResponse::ok(data, self.doc.revision(), false))
+        Ok(CommandResponse::ok(data, self.revision(), false))
     }
 }
 

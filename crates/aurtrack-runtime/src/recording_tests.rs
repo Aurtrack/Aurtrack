@@ -180,7 +180,7 @@ fn midi_recording_end_to_end_and_single_undo() {
     let clip = &track.clips[0];
     assert_eq!(clip.start, Tick(960));
     match &clip.content {
-        ClipContent::Midi { notes } => {
+        ClipContent::Midi { notes, .. } => {
             assert_eq!(notes.len(), 3);
             assert_eq!(notes[0].pitch, MidiPitch::C4);
             assert_eq!(notes[1].pitch, e4);

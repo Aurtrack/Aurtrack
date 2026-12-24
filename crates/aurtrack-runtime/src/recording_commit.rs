@@ -4,9 +4,12 @@ use std::path::Path;
 
 use aurtrack_command::cmd_ids;
 use aurtrack_core::{
-    AssetId, ClipId, Frame, MidiPitch, NoteId, SampleRate, TempoMap, Tick, TrackId, Velocity,
+    AssetId, ClipId, Frame, MidiExpressionId, MidiPitch, NoteId, SampleRate, TempoMap, Tick,
+    TrackId, Velocity,
 };
-use aurtrack_doc::{Clip, ClipContent, Note, Project, TrackKind};
+use aurtrack_doc::{
+    Clip, ClipContent, MidiExpressionKind, MidiExpressionPoint, Note, Project, TrackKind,
+};
 use aurtrack_engine::LoadedMediaBank;
 use aurtrack_io::MidiMessage;
 use aurtrack_media::{
@@ -32,6 +35,14 @@ pub(crate) struct CapturedMidiNote {
     pub(crate) velocity: Velocity,
 }
 
+/// 录制期间捕获的单个 MIDI CC / 弯音表情事件记录。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct CapturedMidiExpression {
+    pub(crate) frame: i64,
+    pub(crate) kind: MidiExpressionKind,
+    pub(crate) value: f32,
+}
+
 /// 跨控制线程与外部 MIDI 回调线程共享的实时 MIDI 录制缓冲状态。
 #[derive(Debug, Default)]
 pub(crate) struct MidiCaptureState {
@@ -40,15 +51,17 @@ pub(crate) struct MidiCaptureState {
     pub(crate) start_frame: i64,
     pub(crate) open_notes: BTreeMap<u8, (i64, Velocity)>,
     pub(crate) completed_notes: Vec<CapturedMidiNote>,
+    pub(crate) cc_events: Vec<CapturedMidiExpression>,
 }
 
 impl MidiCaptureState {
-    /// 清空历史音符缓冲并重置为待录状态（不改变 `armed_track_id`）。
+    /// 清空历史音符与表情缓冲并重置为待录状态（不改变 `armed_track_id`）。
     pub(crate) fn reset(&mut self) {
         self.active = false;
         self.start_frame = 0;
         self.open_notes.clear();
         self.completed_notes.clear();
+        self.cc_events.clear();
     }
 }
 
@@ -83,14 +96,42 @@ pub(crate) fn record_midi_message(state: &mut MidiCaptureState, frame: i64, msg:
         MidiMessage::AllNotesOff { .. } => {
             close_all_open_notes(state, frame);
         },
+        MidiMessage::ControlChange {
+            controller, value, ..
+        } => {
+            let clean = if value.is_finite() {
+                value.clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            state.cc_events.push(CapturedMidiExpression {
+                frame,
+                kind: MidiExpressionKind::Cc {
+                    controller: controller & 0x7F,
+                },
+                value: clean,
+            });
+        },
+        MidiMessage::PitchBend { value, .. } => {
+            let clean = if value.is_finite() {
+                value.clamp(-1.0, 1.0)
+            } else {
+                0.0
+            };
+            state.cc_events.push(CapturedMidiExpression {
+                frame,
+                kind: MidiExpressionKind::PitchBend,
+                value: clean,
+            });
+        },
         _ => {},
     }
 }
 
-/// 结束 MIDI 录制并将缓冲转换为可提交的 `Clip`；若未捕获任何音符则返回 `None`。
+/// 结束 MIDI 录制并将缓冲转换为可提交的 `Clip`；若既无音符又无表情事件则返回 `None`。
 ///
 /// 停止时仍未释放的音符会自动在 `stop_frame.max(on_frame + 1)` 处收尾，
-/// 所有音符起始刻均换算为相对片段起点的非负 `Tick`，且最小时值钳位至 `>= 60` ticks。
+/// 所有音符与 CC/弯音时间刻均换算为相对片段起点的非负 `Tick`，且音符最小时值钳位至 `>= 60` ticks。
 pub(crate) fn finalize_midi_capture(
     state: &mut MidiCaptureState,
     stop_frame: i64,
@@ -99,7 +140,8 @@ pub(crate) fn finalize_midi_capture(
     state.active = false;
     close_all_open_notes(state, stop_frame);
     let captured = mem::take(&mut state.completed_notes);
-    if captured.is_empty() {
+    let captured_cc = mem::take(&mut state.cc_events);
+    if captured.is_empty() && captured_cc.is_empty() {
         return None;
     }
 
@@ -129,29 +171,33 @@ pub(crate) fn finalize_midi_capture(
                 .with_velocity(Velocity::new(item.velocity.as_f32()))
         })
         .collect();
-
     notes.sort_by_key(|note| (note.start, note.pitch, note.duration));
 
-    let max_note_end = notes
+    let cc_events = convert_captured_cc(captured_cc, clip_start_tick, tempo_map);
+
+    let max_note_end = notes.iter().map(Note::end).max().unwrap_or(Tick::ZERO);
+    let max_cc_end = cc_events
         .iter()
-        .map(Note::end)
+        .map(|ev| ev.tick.as_i64().saturating_add(1))
         .max()
-        .unwrap_or(Tick(MIN_RECORDED_NOTE_TICKS));
+        .unwrap_or(0);
     let stop_tick = tempo_map.frame_to_tick(Frame(stop_frame.max(clip_start_frame)));
     let span_ticks = stop_tick.as_i64().saturating_sub(clip_start_tick.as_i64());
     let clip_duration = Tick(
         max_note_end
             .as_i64()
+            .max(max_cc_end)
             .max(span_ticks)
             .max(MIN_RECORDED_CLIP_TICKS),
     );
 
-    Some(Clip::new_midi(
+    let content = ClipContent::midi(notes).with_cc_events(cc_events);
+    Some(Clip::new(
         ClipId::generate(),
         "MIDI 录制",
         clip_start_tick,
         clip_duration,
-        notes,
+        content,
     ))
 }
 
@@ -298,9 +344,10 @@ impl RuntimeSession {
             return Ok(empty_outcome(Some(track_id), dropped_frames));
         };
 
-        let (revision, undo_token) = self
+        let (_, undo_token) = self
             .doc
             .commit_external_mutation("录制音频片段", next_project)?;
+        let revision = self.revision();
         let warnings = self.sync_engine_session_soft()?;
         self.events.emit(&RuntimeEvent::ProjectChanged {
             revision,
@@ -342,18 +389,19 @@ impl RuntimeSession {
         };
 
         let clip_id = clip.id.clone();
-        let note_count = match &clip.content {
-            ClipContent::Midi { notes } => notes.len() as u64,
-            _ => 0,
+        let (note_count, cc_event_count) = match &clip.content {
+            ClipContent::Midi { notes, cc_events } => (notes.len() as u64, cc_events.len() as u64),
+            _ => (0, 0),
         };
         let Some(target_track) = next_project.find_track_mut(track_id) else {
             return Err(RuntimeError::NotFound(format!("轨道 `{track_id}` 不存在")));
         };
         target_track.clips.push(clip);
 
-        let (revision, undo_token) = self
+        let (_, undo_token) = self
             .doc
             .commit_external_mutation("录制 MIDI 片段", next_project)?;
+        let revision = self.revision();
         let warnings = self.sync_engine_session_soft()?;
         self.events.emit(&RuntimeEvent::ProjectChanged {
             revision,
@@ -366,6 +414,7 @@ impl RuntimeSession {
                 "clip_id": clip_id,
                 "asset_id": Value::Null,
                 "note_count": note_count,
+                "cc_event_count": cc_event_count,
                 "frames": stop_frame.saturating_sub(start_frame).max(0) as u64,
                 "dropped_frames": 0_u64,
             }),
@@ -408,4 +457,44 @@ fn push_completed_note(
         end_frame: off_frame.max(on_frame.saturating_add(1)),
         velocity,
     });
+}
+
+fn convert_captured_cc(
+    captured_cc: Vec<CapturedMidiExpression>,
+    clip_start_tick: Tick,
+    tempo_map: &TempoMap,
+) -> Vec<MidiExpressionPoint> {
+    let mut events: Vec<MidiExpressionPoint> = captured_cc
+        .into_iter()
+        .filter_map(|item| {
+            let abs_tick = tempo_map.frame_to_tick(Frame(item.frame.max(0)));
+            let rel_tick = Tick(
+                abs_tick
+                    .as_i64()
+                    .saturating_sub(clip_start_tick.as_i64())
+                    .max(0),
+            );
+            match item.kind {
+                MidiExpressionKind::Cc { controller } => Some(MidiExpressionPoint::cc(
+                    MidiExpressionId::generate(),
+                    rel_tick,
+                    controller & 0x7F,
+                    item.value,
+                )),
+                MidiExpressionKind::PitchBend => Some(MidiExpressionPoint::pitch_bend(
+                    MidiExpressionId::generate(),
+                    rel_tick,
+                    item.value,
+                )),
+                _ => None,
+            }
+        })
+        .collect();
+    events.sort_by(|a, b| {
+        a.tick
+            .cmp(&b.tick)
+            .then_with(|| a.kind.cmp(&b.kind))
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    events
 }

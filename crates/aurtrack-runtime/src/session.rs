@@ -38,6 +38,7 @@ use crate::recording_io::RecordingController;
 pub struct RuntimeSession {
     pub(crate) config: RuntimeConfig,
     pub(crate) doc: DocumentSession,
+    pub(crate) revision_offset: u64,
     pub(crate) media_bank: LoadedMediaBank,
     pub(crate) waveform_cache: BTreeMap<AssetId, WaveformPeaks>,
     pub(crate) pending_media_bytes: BTreeMap<String, Vec<u8>>,
@@ -66,7 +67,7 @@ impl fmt::Debug for RuntimeSession {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("RuntimeSession")
-            .field("revision", &self.doc.revision())
+            .field("revision", &self.revision())
             .field("has_project", &self.doc.project().is_some())
             .field("project_dir", &self.doc.project_dir())
             .field("audio_output_active", &self.is_audio_output_active())
@@ -141,6 +142,7 @@ impl RuntimeSession {
         Ok(Self {
             config,
             doc,
+            revision_offset: 0,
             media_bank,
             waveform_cache: BTreeMap::new(),
             pending_media_bytes: BTreeMap::new(),
@@ -175,7 +177,7 @@ impl RuntimeSession {
     }
 
     pub fn revision(&self) -> u64 {
-        self.doc.revision()
+        self.revision_offset.saturating_add(self.doc.revision())
     }
 
     pub fn is_audio_output_active(&self) -> bool {
@@ -273,20 +275,24 @@ impl RuntimeSession {
         Ok(())
     }
 
-    /// 执行任意统一命令请求（同时覆盖文档路由与 21 条运行时路由命令）。
+    /// 执行任意统一命令请求（同时覆盖文档路由与全部运行时路由命令）。
     pub fn execute(&mut self, request: CommandRequest) -> Result<CommandResponse, CommandError> {
         let Some(spec) = find_command(&request.cmd) else {
             return Err(CommandError::UnknownCommand(request.cmd));
         };
 
-        match spec.route {
-            CommandRoute::Runtime => self.execute_runtime_command(spec.id, request),
-            CommandRoute::Document => self.execute_document_command(spec.id, request),
-            _ => Err(CommandError::InternalError(format!(
-                "遇到尚未支持的命令路由：{:?}",
-                spec.route
-            ))),
-        }
+        let mut response = match spec.route {
+            CommandRoute::Runtime => self.execute_runtime_command(spec.id, request)?,
+            CommandRoute::Document => self.execute_document_command(spec.id, request)?,
+            _ => {
+                return Err(CommandError::InternalError(format!(
+                    "遇到尚未支持的命令路由：{:?}",
+                    spec.route
+                )));
+            },
+        };
+        response.revision = self.revision();
+        Ok(response)
     }
 
     /// 执行命令并返回统一成功/失败 JSON 信封（供 CLI、IPC 与 MCP 桥接层直接转发）。
@@ -343,6 +349,11 @@ impl RuntimeSession {
             cmd_ids::PRESET_IMPORT => self.execute_preset_import(request),
             cmd_ids::EXTENSION_LIST => self.execute_extension_list(request),
             cmd_ids::EXTENSION_RUN => self.execute_extension_run(request),
+            cmd_ids::CLIP_SLICE_TRANSIENTS => self.execute_clip_slice_transients(request),
+            cmd_ids::PROJECT_TEMPLATES => self.execute_project_templates(request),
+            cmd_ids::PROJECT_CREATE_FROM_TEMPLATE => {
+                self.execute_project_create_from_template(request)
+            },
             other => Err(CommandError::UnknownCommand(other.to_owned())),
         }
     }
@@ -361,10 +372,10 @@ impl RuntimeSession {
             }
         }
 
-        let prev_revision = self.doc.revision();
+        let prev_revision = self.revision();
         let raw_args = request.args.clone();
         let mut response = self.doc.execute(request)?;
-        let new_revision = self.doc.revision();
+        let new_revision = self.revision();
         if new_revision == prev_revision {
             return Ok(response);
         }

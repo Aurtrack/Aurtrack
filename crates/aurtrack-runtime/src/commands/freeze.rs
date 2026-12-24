@@ -68,7 +68,7 @@ impl RuntimeSession {
             .map_err(internal_err)?;
 
         let label = format!("冻结轨道「{}」", plan.track_name);
-        let (revision, undo_token) = self
+        let (_, undo_token) = self
             .doc
             .commit_external_mutation(label, staged.next_project)?;
         self.media_bank = next_bank;
@@ -82,6 +82,7 @@ impl RuntimeSession {
         self.close_track_clap_guis(&args.track_id);
 
         let warnings = self.sync_engine_session_soft()?;
+        let revision = self.revision();
         self.events.emit(&RuntimeEvent::ProjectChanged {
             revision,
             reason: cmd_ids::TRACK_FREEZE.to_owned(),

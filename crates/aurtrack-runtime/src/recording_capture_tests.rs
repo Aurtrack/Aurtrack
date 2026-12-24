@@ -234,7 +234,7 @@ fn midi_capture_edge_cases_duplicate_all_notes_off_and_held_notes() {
     assert!(state.open_notes.is_empty());
 
     match clip.content {
-        ClipContent::Midi { notes } => {
+        ClipContent::Midi { notes, .. } => {
             assert_eq!(notes.len(), 4);
             assert_eq!(notes[0].pitch, MidiPitch::C4);
             assert_eq!(notes[0].duration, Tick(480));

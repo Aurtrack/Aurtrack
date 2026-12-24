@@ -167,9 +167,10 @@ impl RuntimeSession {
             return Ok(CommandResponse::ok(data, self.doc.revision(), false));
         }
 
-        let (revision, undo_token) = self
+        let (_, undo_token) = self
             .doc
             .commit_external_mutation("media.import", staged.next_project)?;
+        let revision = self.revision();
         let warnings = self.sync_engine_session_soft()?;
         self.events.emit(&RuntimeEvent::ProjectChanged {
             revision,
