@@ -4,6 +4,8 @@ mod edges;
 mod m4_edges;
 #[path = "parity/m4_validate.rs"]
 mod m4_validate;
+#[path = "parity/m8_midi.rs"]
+mod m8_midi;
 
 use std::collections::BTreeMap;
 use std::f32::consts::TAU;
@@ -22,17 +24,18 @@ use aurtrack_dsp_jit::{
     compile_with_env_policy, is_jit_supported,
 };
 use aurtrack_graph::{
-    NodeGroup, PRESET_DRUM_KICK, PRESET_FX_CHORUS, PRESET_FX_COMPRESSOR, PRESET_FX_DELAY,
-    PRESET_FX_EQ3, PRESET_FX_GAIN, PRESET_FX_LOWPASS, PRESET_FX_REVERB, PRESET_FX_SATURATOR,
-    PRESET_FX_SIDECHAIN_COMPRESSOR, PRESET_PIANO_TRANSPARENT, PRESET_SAMPLER_BASIC,
-    PRESET_SYNTH_BASIC, PRESET_SYNTH_FM, PRESET_SYNTH_LEAD, PRESET_SYNTH_PAD, builtin_groups,
+    NodeGroup, PRESET_DRUM_KICK, PRESET_DRUM_KIT, PRESET_FX_CHORUS, PRESET_FX_COMPRESSOR,
+    PRESET_FX_DELAY, PRESET_FX_EQ3, PRESET_FX_GAIN, PRESET_FX_LOWPASS, PRESET_FX_REVERB,
+    PRESET_FX_SATURATOR, PRESET_FX_SIDECHAIN_COMPRESSOR, PRESET_PIANO_TRANSPARENT,
+    PRESET_SAMPLER_BASIC, PRESET_SYNTH_BASIC, PRESET_SYNTH_FM, PRESET_SYNTH_LEAD, PRESET_SYNTH_PAD,
+    builtin_groups,
 };
 
 pub(crate) type BoxError = Box<dyn std::error::Error>;
 type TestResult = Result<(), BoxError>;
 
 const MAX_PARITY_DIFF: f32 = 1.0e-5;
-const BLOCK_SIZES: &[usize] = &[37, 64, 100, 64, 19, 128, 63, 65];
+pub(crate) const BLOCK_SIZES: &[usize] = &[37, 64, 100, 64, 19, 128, 63, 65];
 const ALL_PRESETS: &[&str] = &[
     PRESET_PIANO_TRANSPARENT,
     PRESET_SYNTH_BASIC,
@@ -40,6 +43,7 @@ const ALL_PRESETS: &[&str] = &[
     PRESET_SYNTH_LEAD,
     PRESET_SYNTH_PAD,
     PRESET_DRUM_KICK,
+    PRESET_DRUM_KIT,
     PRESET_SAMPLER_BASIC,
     PRESET_FX_LOWPASS,
     PRESET_FX_DELAY,
@@ -61,6 +65,7 @@ const UNOPT_PRESETS: &[&str] = &[
     PRESET_FX_SATURATOR,
     PRESET_SYNTH_LEAD,
     PRESET_DRUM_KICK,
+    PRESET_DRUM_KIT,
 ];
 
 fn group_by_id(groups: &BTreeMap<GroupId, NodeGroup>, raw_id: &str) -> Result<NodeGroup, BoxError> {
@@ -247,9 +252,9 @@ fn run_preset_parity(
 }
 
 #[test]
-fn all_sixteen_builtin_presets_match_interpreter() -> TestResult {
+fn all_seventeen_builtin_presets_match_interpreter() -> TestResult {
     let groups = builtin_groups();
-    assert_eq!(groups.len(), 16, "内置预设总数应为 16");
+    assert_eq!(groups.len(), 17, "内置预设总数应为 17");
     assert_eq!(groups.len(), ALL_PRESETS.len(), "内置预设总数与列表不一致");
     let bank = sample_bank_with_default()?;
     let mut global_max = 0.0_f32;
@@ -268,8 +273,14 @@ fn all_sixteen_builtin_presets_match_interpreter() -> TestResult {
         global_max = global_max.max(diff);
     }
     println!("[parity] global_max_diff={global_max:.3e}");
-    assert_eq!(global_max, 0.0, "全 16 预设 JIT 偏差必须为 0.000e0");
+    assert_eq!(global_max, 0.0, "全 17 预设 JIT 偏差必须为 0.000e0");
     Ok(())
+}
+
+#[test]
+fn drum_kit_four_zones_and_midi_io_match_interpreter() -> TestResult {
+    let groups = builtin_groups();
+    m8_midi::run_drum_kit_and_midi_io_parity(&groups)
 }
 
 #[test]
@@ -536,6 +547,7 @@ fn env_policy_and_invalid_graph_validation() -> TestResult {
             ));
         }
         m4_validate::verify_m4_invalid_graphs(&groups)?;
+        m8_midi::verify_m8_invalid_graphs()?;
     }
     Ok(())
 }

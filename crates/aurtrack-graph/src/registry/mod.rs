@@ -13,6 +13,8 @@ pub mod node_types {
     pub const NOTE_SEPARATE: &str = "note.separate";
     pub const AUDIO_INPUT: &str = "audio.input";
     pub const IO_SIDECHAIN_IN: &str = "io.sidechain_in";
+    pub const IO_PITCH_BEND: &str = "io.pitch_bend";
+    pub const IO_MIDI_CC: &str = "io.midi_cc";
     pub const AUDIO_OUTPUT: &str = "audio.output";
     pub const GROUP_INPUT: &str = "group.input";
     pub const GROUP_OUTPUT: &str = "group.output";
@@ -98,6 +100,20 @@ const NODE_REGISTRY: &[NodeTypeSpec] = &[
         Cat::Input,
         p::EMPTY,
         p::STEREO_OUT,
+    ),
+    spec(
+        nt::IO_PITCH_BEND,
+        "弯音轮输入",
+        Cat::Input,
+        p::EMPTY,
+        p::PITCH_BEND_OUT,
+    ),
+    spec(
+        nt::IO_MIDI_CC,
+        "MIDI CC 输入",
+        Cat::Input,
+        p::MIDI_CC_IN,
+        p::MIDI_CC_OUT,
     ),
     spec(
         nt::AUDIO_OUTPUT,

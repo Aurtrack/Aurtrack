@@ -64,6 +64,33 @@ pub(super) const MONO: &[PortSpecRef] = &[PortSpecRef::basic(
 )];
 pub(super) const CTRL_OUT: &[PortSpecRef] =
     &[PortSpecRef::basic("out", "输出", SocketType::Control)];
+pub(super) const PITCH_BEND_OUT: &[PortSpecRef] = &[PortSpecRef::ranged(
+    "out",
+    "输出",
+    SocketType::Control,
+    0.0,
+    -1.0,
+    1.0,
+    ParameterUnit::Generic,
+)];
+pub(super) const MIDI_CC_IN: &[PortSpecRef] = &[PortSpecRef::ranged(
+    "cc",
+    "CC 编号",
+    SocketType::Int,
+    1.0,
+    0.0,
+    127.0,
+    ParameterUnit::Integer,
+)];
+pub(super) const MIDI_CC_OUT: &[PortSpecRef] = &[PortSpecRef::ranged(
+    "out",
+    "输出",
+    SocketType::Control,
+    0.0,
+    0.0,
+    1.0,
+    ParameterUnit::Generic,
+)];
 pub(super) const MONO_OUT: &[PortSpecRef] =
     &[PortSpecRef::basic("out", "输出", SocketType::AudioMono)];
 pub(super) const STEREO_OUT: &[PortSpecRef] =

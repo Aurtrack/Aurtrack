@@ -1,7 +1,8 @@
-use aurtrack_core::{Frame, MidiPitch, SampleRate, Velocity};
+use aurtrack_core::{DEFAULT_BLOCK_SIZE, Frame, MidiPitch, SampleRate, Velocity};
 
 use super::InstanceState;
 use crate::ir::StateLayout;
+use crate::math::sanitize_f32;
 
 /// 默认复音上限。
 pub const DEFAULT_POLYPHONY: u16 = 64;
@@ -22,6 +23,7 @@ const STEAL_PEAK_EPSILON: f32 = 1.0e-4;
 pub(crate) struct VoiceState {
     pub(crate) active: bool,
     pub(crate) gate: bool,
+    pub(crate) sustained_release: bool,
     pub(crate) note_id: u32,
     pub(crate) pitch: MidiPitch,
     pub(crate) pitch_hz: f32,
@@ -47,6 +49,7 @@ impl VoiceState {
         Self {
             active: false,
             gate: false,
+            sustained_release: false,
             note_id: 0,
             pitch: MidiPitch::C4,
             pitch_hz: MidiPitch::C4.to_hz() as f32,
@@ -71,6 +74,7 @@ impl VoiceState {
     fn reset(&mut self) {
         self.active = false;
         self.gate = false;
+        self.sustained_release = false;
         self.note_id = 0;
         self.elapsed_frames = Frame::ZERO;
         self.trigger_seq = 0;
@@ -87,6 +91,81 @@ impl VoiceState {
         self.silent_blocks = 0;
         self.state.reset();
     }
+
+    /// 将当前声部子块渲染结果叠加至目标立体声输出缓冲，并推进淡出、抢占淡入与自然回收判定。
+    pub(crate) fn mix_subblock(
+        &mut self,
+        src: (&[f32; DEFAULT_BLOCK_SIZE], &[f32; DEFAULT_BLOCK_SIZE]),
+        dst: (&mut [f32], &mut [f32]),
+        src_scalar: bool,
+        has_adsr: bool,
+        has_delay: bool,
+    ) {
+        let (src_l, src_r) = src;
+        let (out_left, out_right) = dst;
+        let frames = out_left.len();
+        let mask = if src_scalar { 0 } else { usize::MAX };
+        let mut peak = 0.0_f32;
+        let mut last_l = 0.0_f32;
+        let mut last_r = 0.0_f32;
+
+        for i in 0..frames {
+            let idx = i & mask;
+            let mut l = sanitize_f32(src_l[idx]);
+            let mut r = sanitize_f32(src_r[idx]);
+
+            if !has_adsr && !self.gate {
+                if self.tail_fade_remaining > 0 && self.tail_fade_total > 0 {
+                    let scale = self.tail_fade_remaining as f32 / self.tail_fade_total as f32;
+                    l *= scale;
+                    r *= scale;
+                    self.tail_fade_remaining -= 1;
+                } else {
+                    l = 0.0;
+                    r = 0.0;
+                }
+            }
+
+            if self.steal_fade_remaining > 0 && self.steal_fade_total > 0 {
+                let fade = self.steal_fade_remaining as f32 / self.steal_fade_total as f32;
+                l += self.steal_fade_left * fade;
+                r += self.steal_fade_right * fade;
+                self.steal_fade_remaining -= 1;
+            }
+
+            out_left[i] += l;
+            out_right[i] += r;
+            peak = peak.max(l.abs()).max(r.abs());
+            last_l = l;
+            last_r = r;
+        }
+
+        self.elapsed_frames = self.elapsed_frames.saturating_add(Frame(frames as i64));
+        self.last_peak = peak;
+        self.last_left = last_l;
+        self.last_right = last_r;
+
+        if !self.gate && self.steal_fade_remaining == 0 {
+            if has_adsr {
+                if self.state.all_adsrs_finished() {
+                    if has_delay {
+                        if peak < 1.0e-5 {
+                            self.silent_blocks = self.silent_blocks.saturating_add(1);
+                            if self.silent_blocks >= 16 {
+                                self.active = false;
+                            }
+                        } else {
+                            self.silent_blocks = 0;
+                        }
+                    } else {
+                        self.active = false;
+                    }
+                }
+            } else if self.tail_fade_remaining == 0 {
+                self.active = false;
+            }
+        }
+    }
 }
 
 /// 确定性复音声部分配器。
@@ -99,6 +178,7 @@ pub(crate) struct VoiceAllocator {
     next_seq: u64,
     steal_fade_frames: u32,
     no_adsr_fade_frames: u32,
+    sustain_down: bool,
 }
 
 impl VoiceAllocator {
@@ -112,6 +192,7 @@ impl VoiceAllocator {
             steal_fade_frames: ((STEAL_FADE_SECONDS * sample_rate.as_f64()).round() as u32).max(1),
             no_adsr_fade_frames: ((NO_ADSR_RELEASE_SECONDS * sample_rate.as_f64()).round() as u32)
                 .max(1),
+            sustain_down: false,
         }
     }
 
@@ -120,6 +201,7 @@ impl VoiceAllocator {
             voice.reset();
         }
         self.next_seq = 1;
+        self.sustain_down = false;
     }
 
     pub(crate) fn polyphony(&self) -> usize {
@@ -151,6 +233,7 @@ impl VoiceAllocator {
         voice.state.reset();
         voice.active = true;
         voice.gate = true;
+        voice.sustained_release = false;
         voice.note_id = note_id;
         voice.pitch = pitch;
         voice.pitch_hz = pitch.to_hz() as f32;
@@ -183,8 +266,13 @@ impl VoiceAllocator {
         if note_id != 0 {
             for idx in 0..self.voices.len() {
                 let voice = &self.voices[idx];
-                if voice.active && voice.gate && voice.note_id == note_id && voice.pitch == pitch {
-                    self.release_voice(idx, has_adsr);
+                if voice.active
+                    && voice.gate
+                    && !voice.sustained_release
+                    && voice.note_id == note_id
+                    && voice.pitch == pitch
+                {
+                    self.release_or_sustain_voice(idx, has_adsr);
                     matched = true;
                 }
             }
@@ -197,19 +285,49 @@ impl VoiceAllocator {
             .voices
             .iter()
             .enumerate()
-            .filter(|(_, voice)| voice.active && voice.gate && voice.pitch == pitch)
+            .filter(|(_, voice)| {
+                voice.active && voice.gate && !voice.sustained_release && voice.pitch == pitch
+            })
             .min_by_key(|(_, voice)| voice.trigger_seq)
             .map(|(idx, _)| idx);
         if let Some(idx) = earliest {
-            self.release_voice(idx, has_adsr);
+            self.release_or_sustain_voice(idx, has_adsr);
+        }
+    }
+
+    /// 处理延音踏板（CC 64）状态变更：踩下时延后释放，抬起时立即释放全部延音保持中的声部。
+    pub(crate) fn set_sustain(&mut self, down: bool, has_adsr: bool) {
+        if down {
+            self.sustain_down = true;
+        } else if self.sustain_down {
+            self.sustain_down = false;
+            for idx in 0..self.voices.len() {
+                if self.voices[idx].active
+                    && self.voices[idx].gate
+                    && self.voices[idx].sustained_release
+                {
+                    self.release_voice(idx, has_adsr);
+                }
+            }
         }
     }
 
     pub(crate) fn all_notes_off(&mut self, has_adsr: bool) {
+        self.sustain_down = false;
         for idx in 0..self.voices.len() {
             if self.voices[idx].active && self.voices[idx].gate {
                 self.release_voice(idx, has_adsr);
+            } else {
+                self.voices[idx].sustained_release = false;
             }
+        }
+    }
+
+    fn release_or_sustain_voice(&mut self, idx: usize, has_adsr: bool) {
+        if self.sustain_down {
+            self.voices[idx].sustained_release = true;
+        } else {
+            self.release_voice(idx, has_adsr);
         }
     }
 
@@ -219,6 +337,7 @@ impl VoiceAllocator {
         let fade_frames = self.no_adsr_fade_frames;
         let voice = &mut self.voices[idx];
         voice.gate = false;
+        voice.sustained_release = false;
         voice.release_seq = Some(seq);
         if !has_adsr {
             voice.tail_fade_total = fade_frames;

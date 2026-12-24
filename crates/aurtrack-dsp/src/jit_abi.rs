@@ -67,6 +67,8 @@ impl fmt::Debug for JitEvalHost<'_> {
 ///    至少 `frames` 个可读 `f32`；同理仅当 `has_sidechain_in != 0` 时，`sidechain_in_left`
 ///    与 `sidechain_in_right` 才保证非空且各包含至少 `frames` 个可读 `f32`。
 /// 5. 仅当 `has_note != 0` 时，`note_*` 字段对应当前活跃复音声部的音符快照；否则均为 `0`。
+/// 6. `midi_cc` 始终非空且指向 128 个连续可读的归一化 `f32`（索引 `0..=127`）；`pitch_bend` 为
+///    当前子块的归一化弯音轮状态（`-1.0..=1.0`）。
 #[non_exhaustive]
 #[repr(C)]
 #[derive(Debug)]
@@ -87,14 +89,18 @@ pub struct JitCallFrame {
     pub sidechain_in_left: *const f32,
     /// 只读右声道侧链输入切片首地址（`has_sidechain_in == 0` 时为空指针）。
     pub sidechain_in_right: *const f32,
+    /// 只读 128 路 MIDI CC 归一化数组首地址（始终非空，长度固定为 128）。
+    pub midi_cc: *const f32,
     /// 当前声部自触发起已流逝的采样帧数（`has_note == 0` 时为 `0`）。
     pub note_elapsed_frames: i64,
-    /// 当前声部基频（Hz）。
+    /// 当前声部基频（Hz，已应用 ±2 半音弯音偏置）。
     pub note_pitch_hz: f32,
     /// 当前声部力度（`0.0..=1.0`）。
     pub note_velocity: f32,
     /// 当前声部门控（`1.0` 开启，`0.0` 释放）。
     pub note_gate: f32,
+    /// 当前子块归一化弯音轮值（`-1.0..=1.0`）。
+    pub pitch_bend: f32,
     /// 当前采样率（Hz）。
     pub sample_rate: f32,
     /// 当前子块有效帧数（已钳制至 `0..=64`）。
@@ -216,10 +222,12 @@ pub(crate) fn invoke_backend(
         audio_in_right,
         sidechain_in_left,
         sidechain_in_right,
+        midi_cc: ctx.midi_cc.as_ptr(),
         note_elapsed_frames,
         note_pitch_hz,
         note_velocity,
         note_gate,
+        pitch_bend: ctx.pitch_bend,
         sample_rate: ctx.sample_rate.as_f32(),
         frames: frames as u32,
         note_index,

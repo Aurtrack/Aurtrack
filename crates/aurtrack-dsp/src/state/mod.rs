@@ -4,8 +4,8 @@ use aurtrack_core::{DEFAULT_BLOCK_SIZE, ParameterDescriptor, SampleRate, safe_cl
 
 use crate::ir::{StateLayout, ValId};
 
+pub(crate) use self::voices::VoiceAllocator;
 pub use self::voices::{DEFAULT_POLYPHONY, MAX_POLYPHONY, MIN_POLYPHONY};
-pub(crate) use self::voices::{VoiceAllocator, VoiceState};
 
 /// 最大立体声延迟缓冲时长（秒），对应 `delay.stereo` 端口上限 2000 ms。
 const MAX_DELAY_SECONDS: usize = 2;

@@ -9,7 +9,7 @@ use self::ops::{
     eval_dynamics_op, eval_filter_delay_sample_op, eval_math_op, eval_osc_env_op, eval_routing_op,
 };
 use crate::ir::{CompiledGraph, EvalRate, IrInstr, IrOp, NoteField, ValId, ValType};
-use crate::math::sanitize_f32;
+use crate::math::{midi_cc_index, sanitize_f32};
 use crate::state::{EvalBuffers, InstanceState, ParamBlockBuffers};
 
 /// 单通道只读块视图（含标量复用标志）。
@@ -64,6 +64,8 @@ pub(crate) struct EvalContext<'a> {
     pub(crate) input_right: &'a [f32],
     pub(crate) sidechain_left: &'a [f32],
     pub(crate) sidechain_right: &'a [f32],
+    pub(crate) pitch_bend: f32,
+    pub(crate) midi_cc: &'a [f32; 128],
     pub(crate) params: &'a ParamBlockBuffers,
     pub(crate) voice: Option<VoiceContext>,
 }
@@ -165,6 +167,8 @@ fn eval_instruction(
         | IrOp::ZeroStereo
         | IrOp::AudioInput
         | IrOp::SidechainInput
+        | IrOp::PitchBendInput
+        | IrOp::MidiCcInput { .. }
         | IrOp::LoadParam(_)
         | IrOp::NoteField(_)
         | IrOp::Copy(_) => eval_source_op(compiled, instr, ctx, frames, run_scalar, &mut slices),
@@ -236,6 +240,30 @@ fn eval_source_op(
         },
         IrOp::SidechainInput => {
             eval_stereo_external_input(ctx.sidechain_left, ctx.sidechain_right, frames, slices)
+        },
+        IrOp::PitchBendInput => {
+            let val = sanitize_f32(ctx.pitch_bend);
+            if run_scalar {
+                slices.after[0][0] = val;
+                true
+            } else {
+                slices.after[0][..frames].fill(val);
+                false
+            }
+        },
+        IrOp::MidiCcInput { cc } => {
+            let cc_in = mono_in(compiled, slices.before, slices.flags, cc);
+            if run_scalar {
+                let idx = midi_cc_index(cc_in.buf[0]);
+                slices.after[0][0] = sanitize_f32(ctx.midi_cc[idx]);
+                true
+            } else {
+                for (i, dst) in slices.after[0].iter_mut().enumerate().take(frames) {
+                    let idx = midi_cc_index(cc_in.sample(i));
+                    *dst = sanitize_f32(ctx.midi_cc[idx]);
+                }
+                false
+            }
         },
         IrOp::LoadParam(param_id) => {
             let (curve, curve_scalar) = ctx.params.curve(param_id);

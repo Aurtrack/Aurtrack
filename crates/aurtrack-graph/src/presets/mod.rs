@@ -1,3 +1,4 @@
+mod drum_kit;
 mod effects;
 mod effects_mixing;
 mod instruments;
@@ -14,6 +15,7 @@ use crate::graph::{
 };
 use crate::types::{RepeatZoneSpec, SocketType};
 
+use self::drum_kit::build_drum_kit;
 use self::effects::{
     build_fx_chorus, build_fx_delay, build_fx_gain, build_fx_lowpass, build_fx_reverb,
 };
@@ -30,6 +32,7 @@ pub const PRESET_SYNTH_FM: &str = "preset.synth.fm";
 pub const PRESET_SYNTH_LEAD: &str = "preset.synth.lead";
 pub const PRESET_SYNTH_PAD: &str = "preset.synth.pad";
 pub const PRESET_DRUM_KICK: &str = "preset.drum.kick";
+pub const PRESET_DRUM_KIT: &str = "preset.drum.kit";
 pub const PRESET_PIANO_TRANSPARENT: &str = "preset.piano.transparent";
 pub const PRESET_SAMPLER_BASIC: &str = "preset.sampler.basic";
 pub const PRESET_FX_LOWPASS: &str = "preset.fx.lowpass";
@@ -141,12 +144,13 @@ impl GraphBuilder {
 
 /// 返回 Aurtrack v1 内置的全部透明乐器与效果器节点组（完全由公开原语拼装，无黑箱）。
 pub fn builtin_groups() -> BTreeMap<GroupId, NodeGroup> {
-    let builders: [fn() -> Result<NodeGroup, GraphError>; 16] = [
+    let builders: [fn() -> Result<NodeGroup, GraphError>; 17] = [
         build_synth_basic,
         build_synth_fm,
         build_synth_lead,
         build_synth_pad,
         build_drum_kick,
+        build_drum_kit,
         build_piano_transparent,
         build_sampler_basic,
         build_fx_lowpass,

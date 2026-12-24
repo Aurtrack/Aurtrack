@@ -75,6 +75,10 @@ pub enum IrOp {
     ZeroStereo,
     AudioInput,
     SidechainInput,
+    PitchBendInput,
+    MidiCcInput {
+        cc: ValId,
+    },
     LoadParam(u32),
     NoteField(NoteField),
     /// 仅在优化展开前存在的临时复制指令，会在拷贝传播与 DCE 阶段消去。
@@ -213,9 +217,11 @@ impl IrOp {
             | Self::ZeroStereo
             | Self::AudioInput
             | Self::SidechainInput
+            | Self::PitchBendInput
             | Self::LoadParam(_)
             | Self::NoteField(_) => {},
             Self::Copy(v)
+            | Self::MidiCcInput { cc: v }
             | Self::Unary { x: v, .. }
             | Self::OscNoise { seed: v, .. }
             | Self::StereoFromMono { audio: v }
@@ -331,9 +337,11 @@ impl IrOp {
             | Self::ZeroStereo
             | Self::AudioInput
             | Self::SidechainInput
+            | Self::PitchBendInput
             | Self::LoadParam(_)
             | Self::NoteField(_) => {},
             Self::Copy(v)
+            | Self::MidiCcInput { cc: v }
             | Self::Unary { x: v, .. }
             | Self::OscNoise { seed: v, .. }
             | Self::StereoFromMono { audio: v }

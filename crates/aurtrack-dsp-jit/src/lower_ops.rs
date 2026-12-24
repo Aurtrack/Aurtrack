@@ -8,7 +8,7 @@ use cranelift_frontend::FunctionBuilder;
 
 use crate::lower::LowerCtx;
 use crate::lower_io::{MEM_FLAGS, ScalarHint, emit_counted_loop, hint_for_rate};
-use crate::lower_math::{lower_math_op, sanitize_f32};
+use crate::lower_math::{emit_clamp_range, lower_math_op, sanitize_f32};
 use crate::lower_routing::{
     lower_stereo_from_mono, lower_stereo_gain, lower_stereo_mix, lower_stereo_split,
     lower_stereo_width,
@@ -40,6 +40,8 @@ pub(crate) fn lower_instr(
             ctx.sidechain_in_left,
             ctx.sidechain_in_right,
         ),
+        IrOp::PitchBendInput => lower_pitch_bend(ctx, builder, instr),
+        IrOp::MidiCcInput { cc } => lower_midi_cc(ctx, builder, instr, *cc),
         IrOp::LoadParam(param_id) => lower_load_param(ctx, builder, instr, *param_id),
         IrOp::NoteField(field) => lower_note_field(ctx, builder, instr_index, instr, *field),
         IrOp::Copy(src) => lower_copy(ctx, builder, instr_index, instr, *src),
@@ -105,6 +107,57 @@ fn lower_zero_stereo(
     let dst_off = ctx.dst_offset(instr.result);
     ctx.emit_rate_loop(builder, instr.result, instr.rate, |c, fb, i| {
         c.write_stereo(fb, dst_off, i, zero, zero);
+    });
+    hint_for_rate(instr.rate)
+}
+
+fn lower_pitch_bend(
+    ctx: &LowerCtx<'_>,
+    builder: &mut FunctionBuilder<'_>,
+    instr: &IrInstr,
+) -> ScalarHint {
+    let raw = builder
+        .ins()
+        .load(types::F32, MEM_FLAGS, ctx.frame_ptr, ctx.offsets.pitch_bend);
+    let val = sanitize_f32(builder, raw);
+    let dst_off = ctx.dst_offset(instr.result);
+    ctx.emit_rate_loop(builder, instr.result, instr.rate, |c, fb, i| {
+        c.write_mono(fb, dst_off, i, val);
+    });
+    hint_for_rate(instr.rate)
+}
+
+fn lower_midi_cc(
+    ctx: &LowerCtx<'_>,
+    builder: &mut FunctionBuilder<'_>,
+    instr: &IrInstr,
+    cc: ValId,
+) -> ScalarHint {
+    let dst = instr.result;
+    let dst_off = ctx.dst_offset(dst);
+    let scalar_dst = instr.rate == EvalRate::Scalar;
+    let cc_in = ctx.prepare_mono(builder, cc, scalar_dst);
+    let ptr_ty = ctx.ptr_ty;
+    let midi_cc_ptr = ctx.midi_cc_ptr;
+    ctx.emit_rate_loop(builder, dst, instr.rate, |c, fb, i| {
+        let raw_cc = c.read_mono(fb, cc_in, i);
+        let clamped = emit_clamp_range(fb, raw_cc, 0.0, 127.0);
+        let half = fb.ins().f32const(0.5);
+        let plus_half = fb.ins().fadd(clamped, half);
+        let floored = fb.ins().floor(plus_half);
+        let idx_i32 = fb.ins().fcvt_to_uint_sat(types::I32, floored);
+        let max_idx = fb.ins().iconst(types::I32, 127);
+        let bounded = fb.ins().umin(idx_i32, max_idx);
+        let idx_ptr = if ptr_ty == types::I32 {
+            bounded
+        } else {
+            fb.ins().uextend(ptr_ty, bounded)
+        };
+        let byte_off = fb.ins().ishl_imm(idx_ptr, 2);
+        let addr = fb.ins().iadd(midi_cc_ptr, byte_off);
+        let raw_val = fb.ins().load(types::F32, MEM_FLAGS, addr, 0);
+        let clean_val = sanitize_f32(fb, raw_val);
+        c.write_mono(fb, dst_off, i, clean_val);
     });
     hint_for_rate(instr.rate)
 }

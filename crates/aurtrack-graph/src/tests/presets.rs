@@ -2,11 +2,11 @@ use aurtrack_core::ParameterUnit;
 
 use super::{TestResult, gid};
 use crate::{
-    Node, NodeGroup, PRESET_DRUM_KICK, PRESET_FX_CHORUS, PRESET_FX_COMPRESSOR, PRESET_FX_DELAY,
-    PRESET_FX_EQ3, PRESET_FX_GAIN, PRESET_FX_LOWPASS, PRESET_FX_REVERB, PRESET_FX_SATURATOR,
-    PRESET_FX_SIDECHAIN_COMPRESSOR, PRESET_PIANO_TRANSPARENT, PRESET_SAMPLER_BASIC,
-    PRESET_SYNTH_BASIC, PRESET_SYNTH_FM, PRESET_SYNTH_LEAD, PRESET_SYNTH_PAD, SocketType,
-    builtin_groups, find_node_type, node_types, validate_group, validate_group_library,
+    Node, NodeGroup, PRESET_DRUM_KICK, PRESET_DRUM_KIT, PRESET_FX_CHORUS, PRESET_FX_COMPRESSOR,
+    PRESET_FX_DELAY, PRESET_FX_EQ3, PRESET_FX_GAIN, PRESET_FX_LOWPASS, PRESET_FX_REVERB,
+    PRESET_FX_SATURATOR, PRESET_FX_SIDECHAIN_COMPRESSOR, PRESET_PIANO_TRANSPARENT,
+    PRESET_SAMPLER_BASIC, PRESET_SYNTH_BASIC, PRESET_SYNTH_FM, PRESET_SYNTH_LEAD, PRESET_SYNTH_PAD,
+    SocketType, builtin_groups, find_node_type, node_types, validate_group, validate_group_library,
 };
 
 fn assert_control_socket(
@@ -36,6 +36,7 @@ fn all_builtin_groups_validate_and_json_round_trip() -> TestResult {
         PRESET_SYNTH_LEAD,
         PRESET_SYNTH_PAD,
         PRESET_DRUM_KICK,
+        PRESET_DRUM_KIT,
         PRESET_PIANO_TRANSPARENT,
         PRESET_SAMPLER_BASIC,
         PRESET_FX_LOWPASS,
@@ -48,7 +49,7 @@ fn all_builtin_groups_validate_and_json_round_trip() -> TestResult {
         PRESET_FX_SIDECHAIN_COMPRESSOR,
         PRESET_FX_SATURATOR,
     ];
-    assert_eq!(groups.len(), 16);
+    assert_eq!(groups.len(), 17);
     assert_eq!(groups.len(), expected_ids.len());
 
     validate_group_library(&groups)?;
@@ -486,5 +487,52 @@ fn m7_sidechain_compressor_preset_validates_and_uses_sidechain_in() -> TestResul
             && c.to.port == "sidechain"
     }));
     validate_group(sc, &groups)?;
+    Ok(())
+}
+
+#[test]
+fn m8_drum_kit_preset_validates_with_expected_controls_and_transparent_nodes() -> TestResult {
+    let groups = builtin_groups();
+    let Some(kit) = groups.get(&gid(PRESET_DRUM_KIT)?) else {
+        panic!("缺少透明合成鼓组预设");
+    };
+    assert!(kit.is_instrument);
+    assert_eq!(kit.name, "透明合成鼓组");
+    assert_eq!(kit.interface.inputs.len(), 6);
+    assert_eq!(kit.interface.inputs[0].id, "note");
+    assert_eq!(kit.interface.inputs[0].socket_type, SocketType::Note);
+    assert_eq!(kit.interface.outputs.len(), 1);
+    assert_control_socket(kit, "level", 0.85, 0.0, 2.0, ParameterUnit::Generic);
+    assert_control_socket(kit, "kick_punch", 0.65, 0.0, 1.0, ParameterUnit::Generic);
+    assert_control_socket(kit, "snare_tone", 0.5, 0.0, 1.0, ParameterUnit::Generic);
+    assert_control_socket(kit, "hat_decay", 0.28, 0.05, 0.8, ParameterUnit::Seconds);
+    assert_control_socket(kit, "drive", 1.3, 1.0, 4.0, ParameterUnit::Generic);
+
+    // 确认四分区鼓组全部由公开原语构成（无黑箱节点）。
+    assert!(
+        kit.graph
+            .nodes
+            .values()
+            .any(|n| n.type_id == node_types::MATH_SELECT)
+    );
+    assert!(
+        kit.graph
+            .nodes
+            .values()
+            .any(|n| n.type_id == node_types::MATH_TANH)
+    );
+    assert!(
+        kit.graph
+            .nodes
+            .values()
+            .any(|n| n.type_id == node_types::FILTER_BIQUAD_BANDPASS)
+    );
+    assert!(
+        kit.graph
+            .nodes
+            .values()
+            .any(|n| n.type_id == node_types::FILTER_BIQUAD_HIGHPASS)
+    );
+    validate_group(kit, &groups)?;
     Ok(())
 }

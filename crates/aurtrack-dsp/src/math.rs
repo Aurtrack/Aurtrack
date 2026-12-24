@@ -113,3 +113,22 @@ pub(crate) fn eval_select(condition: f32, when_true: f32, when_false: f32) -> f3
         sanitize_f32(when_false)
     }
 }
+
+/// 将标量 CC 编号安全规整为 `0..=127` 索引（非有限数与负数归零，超界钳制至 127）。
+///
+/// 采用 `floor(clamp(raw, 0.0, 127.0) + 0.5)`，确保解释器与 Cranelift JIT 按位一致。
+#[inline]
+pub(crate) fn midi_cc_index(raw: f32) -> usize {
+    if !raw.is_finite() || raw <= 0.0 {
+        return 0;
+    }
+    if raw >= 127.0 {
+        return 127;
+    }
+    let shifted = (raw + 0.5).floor();
+    if shifted >= 127.0 {
+        127
+    } else {
+        shifted as usize
+    }
+}

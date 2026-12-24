@@ -215,6 +215,7 @@ fn compute_eval_rate(op: &IrOp, rates: &[EvalRate], stats: &mut OptimizationStat
     match op {
         IrOp::Const(_)
         | IrOp::ZeroStereo
+        | IrOp::PitchBendInput
         | IrOp::NoteField(
             NoteField::PitchHz | NoteField::Velocity | NoteField::Gate | NoteField::NoteIndex,
         ) => EvalRate::Scalar,

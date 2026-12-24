@@ -12,7 +12,7 @@ use aurtrack_dsp::{
 };
 use aurtrack_dsp_jit::{compile_processor_with_jit, is_jit_supported};
 use aurtrack_graph::{
-    NodeGroup, PRESET_FX_COMPRESSOR, PRESET_FX_EQ3, PRESET_FX_REVERB,
+    NodeGroup, PRESET_DRUM_KIT, PRESET_FX_COMPRESSOR, PRESET_FX_EQ3, PRESET_FX_REVERB,
     PRESET_FX_SIDECHAIN_COMPRESSOR, PRESET_PIANO_TRANSPARENT, PRESET_SYNTH_PAD, builtin_groups,
 };
 
@@ -413,6 +413,88 @@ fn verify_sidechain_compressor_zero_alloc(
     Ok(())
 }
 
+fn verify_drum_kit_and_midi_zero_alloc(
+    groups: &BTreeMap<GroupId, NodeGroup>,
+) -> Result<(), BoxError> {
+    let (_, mut kit_jit) = compile_pair_for_zero_alloc(groups, PRESET_DRUM_KIT, DEFAULT_POLYPHONY)?;
+    let hat_decay_id = kit_jit
+        .param_id("hat_decay")
+        .ok_or("preset.drum.kit 缺少 hat_decay 参数")?;
+    let empty = StereoBlock::with_capacity(0);
+    let mut out = StereoBlock::with_capacity(DEFAULT_BLOCK_SIZE);
+    let mut ev = EventBuffer::with_capacity(16, 4);
+    let drum_notes = [36_u8, 38, 42, 46].map(|m| MidiPitch::new(m).ok().unwrap_or(MidiPitch::C4));
+
+    ALLOC_COUNT.store(0, Ordering::SeqCst);
+    DEALLOC_COUNT.store(0, Ordering::SeqCst);
+    COUNTING_ENABLED.store(true, Ordering::SeqCst);
+
+    let (mut max_peak, mut all_ok) = (0.0_f32, true);
+    for b in 0..200_usize {
+        ev.clear();
+        let slot = (b / 24) % drum_notes.len();
+        let pitch = drum_notes[slot];
+        if b % 24 == 0 {
+            ev.push_note(NoteEvent::ControlChange {
+                sample_offset: 0,
+                controller: 64,
+                value: if b % 48 == 0 { 1.0 } else { 0.0 },
+            });
+            ev.push_note(NoteEvent::ControlChange {
+                sample_offset: 4,
+                controller: 1,
+                value: ((b % 100) as f32) * 0.01,
+            });
+            ev.push_note(NoteEvent::PitchBend {
+                sample_offset: 8,
+                value: if b % 48 == 0 { 0.5 } else { -0.5 },
+            });
+            ev.push_note(NoteEvent::NoteOn {
+                sample_offset: 12,
+                note_id: (slot + 1) as u32,
+                pitch,
+                velocity: Velocity::new(0.9),
+            });
+        } else if b % 24 == 10 {
+            ev.push_note(NoteEvent::NoteOff {
+                sample_offset: 6,
+                note_id: (slot + 1) as u32,
+                pitch,
+            });
+        } else if b == 80 {
+            ev.push_param(ParamEvent::new(16, hat_decay_id, 0.4));
+        }
+
+        let ok = kit_jit
+            .process(&make_ctx(b), empty.as_slice(), out.as_slice_mut(), &ev)
+            .is_ok();
+        let (pl, pr) = out.peak();
+        if !ok || !pl.is_finite() || !pr.is_finite() {
+            all_ok = false;
+            break;
+        }
+        max_peak = max_peak.max(pl).max(pr);
+    }
+    COUNTING_ENABLED.store(false, Ordering::SeqCst);
+    let (allocs, deallocs) = (
+        ALLOC_COUNT.load(Ordering::SeqCst),
+        DEALLOC_COUNT.load(Ordering::SeqCst),
+    );
+    assert!(
+        all_ok && max_peak > 0.1,
+        "preset.drum.kit 处理失败或峰值过低：{max_peak}"
+    );
+    assert_eq!(
+        (allocs, deallocs),
+        (0, 0),
+        "preset.drum.kit + CC/PitchBend/Sustain 200 块处理期间发生堆操作：alloc={allocs}, dealloc={deallocs}"
+    );
+    println!(
+        "[zero_alloc] preset.drum.kit + CC/PitchBend/Sustain (200 blocks): allocs={allocs}, deallocs={deallocs}, peak={max_peak:.4}"
+    );
+    Ok(())
+}
+
 // 多个零分配链路检查共享单一 `#[test]` 入口串行运行，避免 `libtest` 并发工作线程在
 // `COUNTING_ENABLED == true` 期间向进程全局 `CountingAlloc` 注入无关堆分配。
 #[test]
@@ -423,5 +505,6 @@ fn jit_zero_alloc_piano_plus_reverb_200_blocks() -> Result<(), BoxError> {
     verify_piano_reverb_zero_alloc(&groups, chord)?;
     verify_pad_eq3_compressor_zero_alloc(&groups, chord)?;
     verify_sidechain_compressor_zero_alloc(&groups)?;
+    verify_drum_kit_and_midi_zero_alloc(&groups)?;
     Ok(())
 }

@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use aurtrack_core::{
-    BlockProcessor, CoreError, DEFAULT_BLOCK_SIZE, EventBuffer, Frame, GroupId, Latency, NoteEvent,
+    BlockProcessor, CoreError, DEFAULT_BLOCK_SIZE, EventBuffer, GroupId, Latency, NoteEvent,
     ParameterDescriptor, ProcessContext, SampleRate, StereoSlice, StereoSliceMut,
 };
 use aurtrack_graph::{NodeGraph, NodeGroup};
@@ -15,7 +15,6 @@ use crate::jit_abi::{SubblockBackend, invoke_backend};
 use crate::math::sanitize_f32;
 use crate::state::{
     EvalBuffers, InstanceState, MAX_POLYPHONY, MIN_POLYPHONY, ParamBlockBuffers, VoiceAllocator,
-    VoiceState,
 };
 use crate::{DspError, SampleBank};
 
@@ -34,6 +33,8 @@ pub struct CompiledGroupProcessor {
     runtime: RuntimeState,
     buffers: EvalBuffers,
     params: ParamBlockBuffers,
+    midi_cc: [f32; 128],
+    pitch_bend: f32,
     sample_rate: SampleRate,
     polyphony: u16,
 }
@@ -116,6 +117,8 @@ impl CompiledGroupProcessor {
             runtime,
             buffers,
             params,
+            midi_cc: [0.0; 128],
+            pitch_bend: 0.0,
             sample_rate,
             polyphony,
         })
@@ -228,25 +231,54 @@ impl CompiledGroupProcessor {
                 self.params.set_target_rt(param_ev.param_id, param_ev.value);
             }
         }
-        let RuntimeState::Instrument(allocator) = &mut self.runtime else {
-            return;
-        };
         let has_adsr = self.compiled.state_layout.adsrs > 0;
         for note_ev in events.notes() {
             if note_ev.sample_offset() != target_offset {
                 continue;
             }
             match *note_ev {
+                NoteEvent::ControlChange {
+                    controller, value, ..
+                } => {
+                    let val = if value.is_finite() {
+                        value.clamp(0.0, 1.0)
+                    } else {
+                        0.0
+                    };
+                    self.midi_cc[(controller & 0x7F) as usize] = val;
+                    if controller == 64
+                        && let RuntimeState::Instrument(allocator) = &mut self.runtime
+                    {
+                        allocator.set_sustain(val >= 0.5, has_adsr);
+                    }
+                },
+                NoteEvent::PitchBend { value, .. } => {
+                    self.pitch_bend = if value.is_finite() {
+                        value.clamp(-1.0, 1.0)
+                    } else {
+                        0.0
+                    };
+                },
                 NoteEvent::NoteOn {
                     note_id,
                     pitch,
                     velocity,
                     ..
-                } => allocator.note_on(note_id, pitch, velocity),
-                NoteEvent::NoteOff { note_id, pitch, .. } => {
-                    allocator.note_off(note_id, pitch, has_adsr);
+                } => {
+                    if let RuntimeState::Instrument(allocator) = &mut self.runtime {
+                        allocator.note_on(note_id, pitch, velocity);
+                    }
                 },
-                NoteEvent::AllNotesOff { .. } => allocator.all_notes_off(has_adsr),
+                NoteEvent::NoteOff { note_id, pitch, .. } => {
+                    if let RuntimeState::Instrument(allocator) = &mut self.runtime {
+                        allocator.note_off(note_id, pitch, has_adsr);
+                    }
+                },
+                NoteEvent::AllNotesOff { .. } => {
+                    if let RuntimeState::Instrument(allocator) = &mut self.runtime {
+                        allocator.all_notes_off(has_adsr);
+                    }
+                },
                 _ => {},
             }
         }
@@ -286,6 +318,8 @@ impl CompiledGroupProcessor {
                     input_right: in_right,
                     sidechain_left: sc_left,
                     sidechain_right: sc_right,
+                    pitch_bend: self.pitch_bend,
+                    midi_cc: &self.midi_cc,
                     params: &self.params,
                     voice: None,
                 };
@@ -307,11 +341,20 @@ impl CompiledGroupProcessor {
                 out_right.fill(0.0);
                 let has_adsr = self.compiled.state_layout.adsrs > 0;
                 let has_delay = self.compiled.state_layout.delays > 0;
+                let bend_ratio = if self.pitch_bend == 0.0 {
+                    None
+                } else {
+                    Some(2.0_f64.powf(f64::from(self.pitch_bend) * (2.0 / 12.0)))
+                };
 
                 for voice in allocator.voices_mut() {
                     if !voice.active {
                         continue;
                     }
+                    let pitch_hz = match bend_ratio {
+                        Some(ratio) => sanitize_f32((f64::from(voice.pitch_hz) * ratio) as f32),
+                        None => voice.pitch_hz,
+                    };
                     let eval_ctx = EvalContext {
                         frames,
                         sample_rate: self.sample_rate,
@@ -319,9 +362,11 @@ impl CompiledGroupProcessor {
                         input_right: in_right,
                         sidechain_left: sc_left,
                         sidechain_right: sc_right,
+                        pitch_bend: self.pitch_bend,
+                        midi_cc: &self.midi_cc,
                         params: &self.params,
                         voice: Some(VoiceContext {
-                            pitch_hz: voice.pitch_hz,
+                            pitch_hz,
                             velocity: voice.velocity,
                             gate: voice.gate,
                             elapsed_frames: voice.elapsed_frames,
@@ -335,23 +380,17 @@ impl CompiledGroupProcessor {
                         evaluate_subblock(&self.compiled, &eval_ctx, st, &mut self.buffers)
                     };
                     let (src_l, src_r) = self.buffers.stereo_slot(out_off);
-                    let mix_cfg = VoiceMixConfig {
-                        src_scalar: out_scalar,
+                    voice.mix_subblock(
+                        (src_l, src_r),
+                        (out_left, out_right),
+                        out_scalar,
                         has_adsr,
                         has_delay,
-                    };
-                    mix_voice_subblock(voice, (src_l, src_r), (out_left, out_right), mix_cfg);
+                    );
                 }
             },
         }
     }
-}
-
-#[derive(Clone, Copy)]
-struct VoiceMixConfig {
-    src_scalar: bool,
-    has_adsr: bool,
-    has_delay: bool,
 }
 
 fn allocate_runtime(
@@ -387,78 +426,6 @@ fn next_event_boundary(cursor: usize, limit: usize, events: &EventBuffer) -> usi
     next
 }
 
-fn mix_voice_subblock(
-    voice: &mut VoiceState,
-    src: (&[f32; DEFAULT_BLOCK_SIZE], &[f32; DEFAULT_BLOCK_SIZE]),
-    dst: (&mut [f32], &mut [f32]),
-    cfg: VoiceMixConfig,
-) {
-    let (src_l, src_r) = src;
-    let (out_left, out_right) = dst;
-    let frames = out_left.len();
-    let mask = if cfg.src_scalar { 0 } else { usize::MAX };
-    let mut peak = 0.0_f32;
-    let mut last_l = 0.0_f32;
-    let mut last_r = 0.0_f32;
-
-    for i in 0..frames {
-        let idx = i & mask;
-        let mut l = sanitize_f32(src_l[idx]);
-        let mut r = sanitize_f32(src_r[idx]);
-
-        if !cfg.has_adsr && !voice.gate {
-            if voice.tail_fade_remaining > 0 && voice.tail_fade_total > 0 {
-                let scale = voice.tail_fade_remaining as f32 / voice.tail_fade_total as f32;
-                l *= scale;
-                r *= scale;
-                voice.tail_fade_remaining -= 1;
-            } else {
-                l = 0.0;
-                r = 0.0;
-            }
-        }
-
-        if voice.steal_fade_remaining > 0 && voice.steal_fade_total > 0 {
-            let fade = voice.steal_fade_remaining as f32 / voice.steal_fade_total as f32;
-            l += voice.steal_fade_left * fade;
-            r += voice.steal_fade_right * fade;
-            voice.steal_fade_remaining -= 1;
-        }
-
-        out_left[i] += l;
-        out_right[i] += r;
-        peak = peak.max(l.abs()).max(r.abs());
-        last_l = l;
-        last_r = r;
-    }
-
-    voice.elapsed_frames = voice.elapsed_frames.saturating_add(Frame(frames as i64));
-    voice.last_peak = peak;
-    voice.last_left = last_l;
-    voice.last_right = last_r;
-
-    if !voice.gate && voice.steal_fade_remaining == 0 {
-        if cfg.has_adsr {
-            if voice.state.all_adsrs_finished() {
-                if cfg.has_delay {
-                    if peak < 1.0e-5 {
-                        voice.silent_blocks = voice.silent_blocks.saturating_add(1);
-                        if voice.silent_blocks >= 16 {
-                            voice.active = false;
-                        }
-                    } else {
-                        voice.silent_blocks = 0;
-                    }
-                } else {
-                    voice.active = false;
-                }
-            }
-        } else if voice.tail_fade_remaining == 0 {
-            voice.active = false;
-        }
-    }
-}
-
 impl BlockProcessor for CompiledGroupProcessor {
     fn prepare(
         &mut self,
@@ -471,6 +438,8 @@ impl BlockProcessor for CompiledGroupProcessor {
             self.sample_rate = sample_rate;
             self.runtime = allocate_runtime(&self.compiled, self.polyphony, sample_rate);
             self.params.set_sample_rate(sample_rate);
+            self.midi_cc.fill(0.0);
+            self.pitch_bend = 0.0;
         }
         self.buffers.clear();
         self.params.snap_all_to_target();
@@ -482,6 +451,8 @@ impl BlockProcessor for CompiledGroupProcessor {
             RuntimeState::Instrument(allocator) => allocator.reset(),
             RuntimeState::Effect(instance) => instance.reset(),
         }
+        self.midi_cc.fill(0.0);
+        self.pitch_bend = 0.0;
         self.buffers.clear();
         self.params.snap_all_to_target();
     }

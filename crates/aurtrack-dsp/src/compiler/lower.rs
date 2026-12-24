@@ -158,6 +158,21 @@ pub(super) fn lower_primitive_node(
             ctx.set_stereo(node, "out", id);
             Ok(())
         },
+        node_types::IO_PITCH_BEND => {
+            let id = ctx
+                .builder
+                .emit(ctx.out, ValType::Scalar, IrOp::PitchBendInput);
+            ctx.set_scalar(node, "out", id);
+            Ok(())
+        },
+        node_types::IO_MIDI_CC => {
+            let cc = ctx.read_scalar(node, "cc", 1.0)?;
+            let id = ctx
+                .builder
+                .emit(ctx.out, ValType::Scalar, IrOp::MidiCcInput { cc });
+            ctx.set_scalar(node, "out", id);
+            Ok(())
+        },
         node_types::VALUE_FLOAT => {
             let val = ctx.read_scalar(node, "value", 0.0)?;
             ctx.set_scalar(node, "value", val);

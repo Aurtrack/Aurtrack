@@ -51,6 +51,8 @@ impl SubblockBackend for TrampolineBackend {
         assert!(frame.frames as usize <= DEFAULT_BLOCK_SIZE);
         assert!(!frame.slots_ptr.is_null());
         assert!(!frame.is_scalar_ptr.is_null());
+        assert!(!frame.midi_cc.is_null());
+        assert!(frame.pitch_bend.is_finite());
         if frame.any_smoothing != 0 {
             self.saw_smoothing.store(true, Ordering::Relaxed);
         }
@@ -113,10 +115,12 @@ fn jit_call_frame_offsets_and_compiled_graph_accessors() -> TestResult {
         offset_of!(JitCallFrame, audio_in_right),
         offset_of!(JitCallFrame, sidechain_in_left),
         offset_of!(JitCallFrame, sidechain_in_right),
+        offset_of!(JitCallFrame, midi_cc),
         offset_of!(JitCallFrame, note_elapsed_frames),
         offset_of!(JitCallFrame, note_pitch_hz),
         offset_of!(JitCallFrame, note_velocity),
         offset_of!(JitCallFrame, note_gate),
+        offset_of!(JitCallFrame, pitch_bend),
         offset_of!(JitCallFrame, sample_rate),
         offset_of!(JitCallFrame, frames),
         offset_of!(JitCallFrame, note_index),

@@ -169,6 +169,7 @@ fn validate_instr_operands(
     };
     match &instr.op {
         IrOp::Copy(src) => check_type(*src, instr.val_type)?,
+        IrOp::MidiCcInput { cc } => check_type(*cc, ValType::Scalar)?,
         IrOp::CompressorStereo {
             audio, sidechain, ..
         } => {
@@ -246,6 +247,15 @@ fn validate_instr_side_indices(
         | IrOp::StereoWidth { .. }
         | IrOp::StereoFromMono { .. }
         | IrOp::StereoMix { .. } => check_stereo(),
+        IrOp::PitchBendInput | IrOp::MidiCcInput { .. } => {
+            if instr.val_type != ValType::Scalar {
+                return Err(JitError::InvalidGraph(format!(
+                    "指令 {idx} 期望标量结果类型，实际为 {:?}",
+                    instr.val_type
+                )));
+            }
+            Ok(())
+        },
         _ => Ok(()),
     }
 }

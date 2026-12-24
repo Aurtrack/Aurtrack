@@ -6,11 +6,11 @@ use aurtrack_core::{GroupId, NodeId, ParameterUnit};
 use schemars::schema_for;
 
 use crate::{
-    Connection, GraphError, GroupSocket, MAX_REPEAT_ITERATIONS, Node, NodeCategory, NodeGraph,
-    NodeGroup, NodeGroupInterface, NodeTypeInfo, PRESET_FX_GAIN, PortRef, RepeatCarrySlot,
-    RepeatZoneSpec, SocketType, all_node_type_infos, all_node_types, builtin_groups,
-    find_node_type, is_socket_compatible, node_types, validate_graph, validate_group,
-    validate_group_library,
+    Connection, GraphError, GroupSocket, IO_MIDI_CC, IO_PITCH_BEND, MAX_REPEAT_ITERATIONS, Node,
+    NodeCategory, NodeGraph, NodeGroup, NodeGroupInterface, NodeTypeInfo, PRESET_FX_GAIN, PortRef,
+    RepeatCarrySlot, RepeatZoneSpec, SocketType, all_node_type_infos, all_node_types,
+    builtin_groups, find_node_type, is_socket_compatible, node_types, validate_graph,
+    validate_group, validate_group_library,
 };
 
 pub(super) type BoxError = Box<dyn std::error::Error>;
@@ -39,7 +39,7 @@ pub(super) fn conn(
 #[test]
 fn registry_catalog_is_unique_and_schema_exportable() -> TestResult {
     let specs = all_node_types();
-    assert_eq!(specs.len(), 49);
+    assert_eq!(specs.len(), 51);
 
     let mut seen = BTreeSet::new();
     for spec in specs {
@@ -548,4 +548,40 @@ fn m7_sidechain_in_and_compressor_optional_socket_are_registered() {
         panic!("dynamics.compressor 缺少可选 sidechain 端口");
     };
     assert_eq!(sc_port.socket_type, SocketType::AudioStereo);
+}
+
+#[test]
+fn m8_pitch_bend_and_midi_cc_primitives_are_registered() {
+    assert_eq!(IO_PITCH_BEND, node_types::IO_PITCH_BEND);
+    assert_eq!(IO_MIDI_CC, node_types::IO_MIDI_CC);
+
+    let Some(pb) = find_node_type(IO_PITCH_BEND) else {
+        panic!("缺少 io.pitch_bend 原语");
+    };
+    assert_eq!(pb.category, NodeCategory::Input);
+    assert_eq!(pb.name, "弯音轮输入");
+    assert_eq!(pb.inputs.len(), 0);
+    assert_eq!(pb.outputs.len(), 1);
+    assert_eq!(pb.outputs[0].id, "out");
+    assert_eq!(pb.outputs[0].socket_type, SocketType::Control);
+    assert_eq!(pb.outputs[0].default_value, Some(0.0));
+    assert_eq!(pb.outputs[0].min, Some(-1.0));
+    assert_eq!(pb.outputs[0].max, Some(1.0));
+
+    let Some(cc) = find_node_type(IO_MIDI_CC) else {
+        panic!("缺少 io.midi_cc 原语");
+    };
+    assert_eq!(cc.category, NodeCategory::Input);
+    assert_eq!(cc.name, "MIDI CC 输入");
+    assert_eq!(cc.inputs.len(), 1);
+    assert_eq!(cc.inputs[0].id, "cc");
+    assert_eq!(cc.inputs[0].socket_type, SocketType::Int);
+    assert_eq!(cc.inputs[0].default_value, Some(1.0));
+    assert_eq!(cc.inputs[0].min, Some(0.0));
+    assert_eq!(cc.inputs[0].max, Some(127.0));
+    assert_eq!(cc.outputs.len(), 1);
+    assert_eq!(cc.outputs[0].id, "out");
+    assert_eq!(cc.outputs[0].socket_type, SocketType::Control);
+    assert_eq!(cc.outputs[0].min, Some(0.0));
+    assert_eq!(cc.outputs[0].max, Some(1.0));
 }
