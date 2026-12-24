@@ -1,12 +1,14 @@
 //! 桌面端全局状态管理：持有 `RuntimeSession`、本机鉴权 IPC 服务、后台线程与启停生命周期。
 
 use std::fmt;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::JoinHandle;
 
 use aurtrack_command::{CommandError, CommandRequest, cmd_ids};
 use aurtrack_core::SampleRate;
+use aurtrack_doc::{clear_recovery_snapshot, default_recovery_path};
 use aurtrack_graph::PRESET_PIANO_TRANSPARENT;
 use aurtrack_host::ScannerConfig;
 use aurtrack_ipc::{ServerHandle, start_server};
@@ -15,8 +17,14 @@ use aurtrack_runtime::{
 };
 use serde_json::{Value, json};
 
-use crate::dto::DesktopBootstrapDto;
+use crate::dto::{DesktopBootstrapDto, RecoverySummaryDto};
 use crate::plugin_gui::PluginGuiManager;
+#[cfg(test)]
+use crate::recovery::try_write_autosave_once;
+use crate::recovery::{
+    discard_autosave_blocking, has_pending_recovery, inspect_pending_recovery,
+    recover_autosave_blocking, snapshot_pending_recovery, sync_recovery_after_command,
+};
 use crate::snapshot::{built_in_preset_summaries, history_to_dto, project_to_dto_with_gui_state};
 
 /// 桌面宿主持有的默认工程稳定标识（工程改名时保持稳定，避免前端不必要地重建视口状态）。
@@ -32,6 +40,10 @@ pub struct DesktopState {
     plugin_gui: PluginGuiManager,
     active_sample_rate_hz: Arc<AtomicU32>,
     last_revision: Arc<AtomicU64>,
+    recovery_path: Option<PathBuf>,
+    last_saved_revision: Arc<AtomicU64>,
+    last_autosaved_revision: Arc<AtomicU64>,
+    pending_recovery: Arc<Mutex<Option<RecoverySummaryDto>>>,
     shutdown: Arc<AtomicBool>,
     background_threads: Mutex<Vec<JoinHandle<()>>>,
 }
@@ -87,6 +99,8 @@ impl DesktopState {
 
         let shared_session = Arc::new(Mutex::new(session));
         let (ipc_handle, ipc_session_file) = start_local_ipc(&shared_session);
+        let recovery_path = default_recovery_path();
+        let initial_pending = inspect_pending_recovery(recovery_path.as_deref());
 
         let state = Self {
             session: shared_session,
@@ -97,14 +111,27 @@ impl DesktopState {
             plugin_gui,
             active_sample_rate_hz: Arc::new(AtomicU32::new(active_sr.as_u32())),
             last_revision: Arc::new(AtomicU64::new(initial_revision)),
+            recovery_path,
+            last_saved_revision: Arc::new(AtomicU64::new(initial_revision)),
+            last_autosaved_revision: Arc::new(AtomicU64::new(initial_revision)),
+            pending_recovery: Arc::new(Mutex::new(initial_pending)),
             shutdown: Arc::new(AtomicBool::new(false)),
             background_threads: Mutex::new(Vec::new()),
         };
         Ok((state, event_rx))
     }
 
-    /// 创建无头测试态：不打开硬件音频输出，也不占用全局本机 IPC 会话文件，但装载相同开箱钢琴工程。
+    /// 创建无头测试态：不打开硬件音频输出，不触碰真实用户恢复目录，也不占用全局本机 IPC 会话文件。
     pub fn new_headless() -> Result<Self, String> {
+        Self::build_headless(None)
+    }
+
+    /// 创建挂载自定义临时恢复路径的无头状态（用于确定性测试崩溃恢复生命周期）。
+    pub fn new_headless_with_recovery_path(path: PathBuf) -> Result<Self, String> {
+        Self::build_headless(Some(path))
+    }
+
+    fn build_headless(recovery_path: Option<PathBuf>) -> Result<Self, String> {
         let config = RuntimeConfig::headless();
         let scanner_config = config.scanner_config.clone();
         let mut session =
@@ -114,6 +141,7 @@ impl DesktopState {
         let active_sr = detect_active_sample_rate(&session);
         let initial_revision = session.revision();
         let gui_registry = session.clap_gui_registry();
+        let initial_pending = inspect_pending_recovery(recovery_path.as_deref());
         Ok(Self {
             session: Arc::new(Mutex::new(session)),
             ipc_server: Mutex::new(None),
@@ -123,6 +151,10 @@ impl DesktopState {
             plugin_gui: PluginGuiManager::default(),
             active_sample_rate_hz: Arc::new(AtomicU32::new(active_sr.as_u32())),
             last_revision: Arc::new(AtomicU64::new(initial_revision)),
+            recovery_path,
+            last_saved_revision: Arc::new(AtomicU64::new(initial_revision)),
+            last_autosaved_revision: Arc::new(AtomicU64::new(initial_revision)),
+            pending_recovery: Arc::new(Mutex::new(initial_pending)),
             shutdown: Arc::new(AtomicBool::new(false)),
             background_threads: Mutex::new(Vec::new()),
         })
@@ -158,6 +190,7 @@ impl DesktopState {
                 last_audio_error: session.last_audio_error().map(ToOwned::to_owned),
                 ipc_session_file: self.ipc_session_file.clone(),
                 built_in_presets: built_in_preset_summaries(),
+                recovery_snapshot: snapshot_pending_recovery(&self.pending_recovery),
             })
         })
     }
@@ -176,19 +209,66 @@ impl DesktopState {
             serde_json::from_str(args_json)
                 .map_err(|err| format!("命令参数 JSON 解析失败：{err}"))?
         };
-
-        let mut request = CommandRequest::new(cmd, args).with_dry_run(dry_run.unwrap_or(false));
+        let is_dry_run = dry_run.unwrap_or(false);
+        let cmd_name = cmd.clone();
+        let mut request = CommandRequest::new(cmd, args).with_dry_run(is_dry_run);
         if let Some(gesture) = gesture_id {
             request = request.with_gesture_id(gesture);
         }
 
-        let envelope = self.with_session(|session| {
+        let (envelope, rev) = self.with_session(|session| {
             let response = session.dispatch_to_json(request);
             self.refresh_active_sample_rate(session);
-            Ok(response)
+            let rev = session.revision();
+            self.last_revision.store(rev, Ordering::Release);
+            Ok((response, rev))
         })?;
+        sync_recovery_after_command(
+            &cmd_name,
+            is_dry_run,
+            &envelope,
+            rev,
+            self.recovery_path.as_deref(),
+            &self.last_saved_revision,
+            &self.last_autosaved_revision,
+            &self.pending_recovery,
+        );
 
         serde_json::to_string(&envelope).map_err(|err| format!("序列化命令响应失败：{err}"))
+    }
+
+    /// 恢复磁盘上的崩溃自动保存快照，返回更新后的完整引导快照。
+    pub fn recover_autosave(&self) -> Result<DesktopBootstrapDto, String> {
+        recover_autosave_blocking(
+            &self.session,
+            self.recovery_path.as_deref(),
+            &self.pending_recovery,
+            &self.active_sample_rate_hz,
+            &self.last_revision,
+            &self.last_saved_revision,
+            &self.last_autosaved_revision,
+            self.ipc_session_file.clone(),
+        )
+    }
+
+    /// 放弃并清理磁盘上的崩溃自动保存快照。
+    pub fn discard_autosave(&self) -> Result<(), String> {
+        discard_autosave_blocking(self.recovery_path.as_deref(), &self.pending_recovery)
+    }
+
+    /// 立即尝试执行一次条件自动保存（用于测试与显式检查点）。
+    #[cfg(test)]
+    pub(crate) fn flush_autosave_now(&self) -> Result<bool, String> {
+        let Some(path) = self.recovery_path.as_deref() else {
+            return Ok(false);
+        };
+        try_write_autosave_once(
+            &self.session,
+            path,
+            &self.last_saved_revision,
+            &self.last_autosaved_revision,
+            &self.pending_recovery,
+        )
     }
 
     /// 在持锁区间内访问 `RuntimeSession`，统一转换互斥锁毒化错误为中文消息。
@@ -250,13 +330,29 @@ impl DesktopState {
         self.ipc_session_file.clone()
     }
 
+    pub(crate) fn recovery_path_owned(&self) -> Option<PathBuf> {
+        self.recovery_path.clone()
+    }
+
+    pub(crate) fn last_saved_revision_atomic(&self) -> Arc<AtomicU64> {
+        Arc::clone(&self.last_saved_revision)
+    }
+
+    pub(crate) fn last_autosaved_revision_atomic(&self) -> Arc<AtomicU64> {
+        Arc::clone(&self.last_autosaved_revision)
+    }
+
+    pub(crate) fn pending_recovery_arc(&self) -> Arc<Mutex<Option<RecoverySummaryDto>>> {
+        Arc::clone(&self.pending_recovery)
+    }
+
     pub(crate) fn register_background_thread(&self, handle: JoinHandle<()>) {
         if let Ok(mut threads) = self.background_threads.lock() {
             threads.push(handle);
         }
     }
 
-    /// 幂等优雅停机：通知退出、回收后台遥测与事件转发线程，并关闭本机 IPC 服务端（清理 `session.json`）。
+    /// 幂等优雅停机：通知退出、回收后台线程、在无未决恢复提示时清理自动保存文件，并关闭本机 IPC 服务端。
     pub fn shutdown(&self) {
         self.shutdown.store(true, Ordering::Release);
 
@@ -264,6 +360,12 @@ impl DesktopState {
             for handle in threads.drain(..) {
                 let _ = handle.join();
             }
+        }
+
+        if !has_pending_recovery(&self.pending_recovery)
+            && let Some(path) = self.recovery_path.as_deref()
+        {
+            let _ = clear_recovery_snapshot(path);
         }
 
         if let Ok(mut server) = self.ipc_server.lock()

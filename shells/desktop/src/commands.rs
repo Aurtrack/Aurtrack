@@ -18,6 +18,10 @@ use crate::dto::{
     AudioDeviceDto, DesktopBootstrapDto, DeviceParamDto, PluginScanResultDto, PluginSummaryDto,
     WaveformTileDto,
 };
+use crate::recovery::{
+    discard_autosave_blocking, recover_autosave_blocking, snapshot_pending_recovery,
+    sync_recovery_after_command,
+};
 use crate::snapshot::{
     audio_device_to_dto, built_in_preset_summaries, device_params_to_dto, history_to_dto,
     plugin_kind_to_str, project_to_dto_with_gui_state, waveform_tile_to_dto,
@@ -51,6 +55,7 @@ pub(crate) fn lock_session<T>(
 pub async fn get_bootstrap(state: State<'_, DesktopState>) -> Result<DesktopBootstrapDto, String> {
     let session = state.session_arc();
     let ipc_session_file = state.ipc_session_file_owned();
+    let pending_recovery = state.pending_recovery_arc();
     run_blocking(move || {
         lock_session(&session, |rt| {
             let project = rt
@@ -73,6 +78,7 @@ pub async fn get_bootstrap(state: State<'_, DesktopState>) -> Result<DesktopBoot
                 last_audio_error: rt.last_audio_error().map(ToOwned::to_owned),
                 ipc_session_file,
                 built_in_presets: built_in_preset_summaries(),
+                recovery_snapshot: snapshot_pending_recovery(&pending_recovery),
             })
         })
     })
@@ -92,6 +98,11 @@ pub async fn execute_command(
 ) -> Result<String, String> {
     let session = state.session_arc();
     let sample_rate_atomic = state.active_sample_rate_atomic();
+    let last_revision = state.last_revision_atomic();
+    let recovery_path = state.recovery_path_owned();
+    let last_saved_revision = state.last_saved_revision_atomic();
+    let last_autosaved_revision = state.last_autosaved_revision_atomic();
+    let pending_recovery = state.pending_recovery_arc();
     run_blocking(move || {
         let args: Value = if args_json.trim().is_empty() {
             json!({})
@@ -99,18 +110,73 @@ pub async fn execute_command(
             serde_json::from_str(&args_json)
                 .map_err(|err| format!("命令参数 JSON 解析失败：{err}"))?
         };
-        let mut request = CommandRequest::new(cmd, args).with_dry_run(dry_run.unwrap_or(false));
+        let is_dry_run = dry_run.unwrap_or(false);
+        let cmd_name = cmd.clone();
+        let mut request = CommandRequest::new(cmd, args).with_dry_run(is_dry_run);
         if let Some(gesture) = gesture_id {
             request = request.with_gesture_id(gesture);
         }
-        let envelope = lock_session(&session, |rt| {
+        let (envelope, rev) = lock_session(&session, |rt| {
             let response = rt.dispatch_to_json(request);
             sample_rate_atomic.store(rt.active_sample_rate().as_u32(), Ordering::Release);
-            Ok(response)
+            let rev = rt.revision();
+            last_revision.store(rev, Ordering::Release);
+            Ok((response, rev))
         })?;
+        sync_recovery_after_command(
+            &cmd_name,
+            is_dry_run,
+            &envelope,
+            rev,
+            recovery_path.as_deref(),
+            &last_saved_revision,
+            &last_autosaved_revision,
+            &pending_recovery,
+        );
         serde_json::to_string(&envelope).map_err(|err| format!("序列化命令响应失败：{err}"))
     })
     .await
+}
+
+/// 恢复启动时探测到的崩溃自动保存快照，装入运行时会话并返回最新桌面引导快照。
+#[allow(clippy::needless_pass_by_value)]
+#[tauri::command]
+#[specta::specta]
+pub async fn recover_autosave(
+    state: State<'_, DesktopState>,
+) -> Result<DesktopBootstrapDto, String> {
+    let session = state.session_arc();
+    let recovery_path = state.recovery_path_owned();
+    let pending_recovery = state.pending_recovery_arc();
+    let active_sr = state.active_sample_rate_atomic();
+    let last_revision = state.last_revision_atomic();
+    let last_saved = state.last_saved_revision_atomic();
+    let last_autosaved = state.last_autosaved_revision_atomic();
+    let ipc_session_file = state.ipc_session_file_owned();
+    run_blocking(move || {
+        recover_autosave_blocking(
+            &session,
+            recovery_path.as_deref(),
+            &pending_recovery,
+            &active_sr,
+            &last_revision,
+            &last_saved,
+            &last_autosaved,
+            ipc_session_file,
+        )
+    })
+    .await
+}
+
+/// 放弃并删除启动时探测到的崩溃自动保存快照。
+#[allow(clippy::needless_pass_by_value)]
+#[tauri::command]
+#[specta::specta]
+pub async fn discard_autosave(state: State<'_, DesktopState>) -> Result<(), String> {
+    let recovery_path = state.recovery_path_owned();
+    let pending_recovery = state.pending_recovery_arc();
+    run_blocking(move || discard_autosave_blocking(recovery_path.as_deref(), &pending_recovery))
+        .await
 }
 
 /// 轨道混音推子/声像/静音/独奏实时预览（直接写入无锁实时队列，不写入撤销栈）。

@@ -10,6 +10,10 @@ export const commands = {
 	getBootstrap: (options?: InvokeOptions) => typedError<DesktopBootstrapDto, string>(__TAURI_INVOKE("get_bootstrap", undefined, options)),
 	/**  经由统一命令总线执行文档或运行时命令，返回序列化后的标准 JSON 信封字符串。 */
 	executeCommand: (cmd: string, argsJson: string, dryRun: boolean | null, gestureId: string | null, options?: InvokeOptions) => typedError<string, string>(__TAURI_INVOKE("execute_command", { cmd, argsJson, dryRun, gestureId }, options)),
+	/**  恢复启动时探测到的崩溃自动保存快照，装入运行时会话并返回最新桌面引导快照。 */
+	recoverAutosave: (options?: InvokeOptions) => typedError<DesktopBootstrapDto, string>(__TAURI_INVOKE("recover_autosave", undefined, options)),
+	/**  放弃并删除启动时探测到的崩溃自动保存快照。 */
+	discardAutosave: (options?: InvokeOptions) => typedError<null, string>(__TAURI_INVOKE("discard_autosave", undefined, options)),
 	/**  轨道混音推子/声像/静音/独奏实时预览（直接写入无锁实时队列，不写入撤销栈）。 */
 	previewTrackMixer: (trackId: string, gain: number, pan: number, muted: boolean, solo: boolean, options?: InvokeOptions) => typedError<null, string>(__TAURI_INVOKE("preview_track_mixer", { trackId, gain, pan, muted, solo }, options)),
 	/**  总线混音实时预览（支持 `"bus-master"` 与自定义总线，不写入撤销栈）。 */
@@ -170,6 +174,7 @@ export type ClipDto = {
 	start_tick: number,
 	duration_tick: number,
 	notes: NoteDto[],
+	cc_events: MidiExpressionDto[],
 	asset_id: string | null,
 	source_offset_frames: number | null,
 	gain: number | null,
@@ -194,6 +199,7 @@ export type DesktopBootstrapDto = {
 	last_audio_error: string | null,
 	ipc_session_file: string | null,
 	built_in_presets: PresetSummaryDto[],
+	recovery_snapshot: RecoverySummaryDto | null,
 };
 
 /**  设备槽单个参数的元数据与当前有效值。 */
@@ -303,6 +309,16 @@ export type MarkerDto = {
 	name: string,
 	tick: number,
 	color: string | null,
+};
+
+/**  MIDI 片段中的单个 CC / 弯音表情事件快照（时间单位为 960 PPQ 相对刻）。 */
+export type MidiExpressionDto = {
+	id: string,
+	tick: number,
+	/**  `"cc"` 或 `"pitch_bend"`。 */
+	kind: string,
+	controller: number | null,
+	value: number,
 };
 
 /**  本机可用外部 MIDI 输入端口摘要。 */
@@ -448,6 +464,14 @@ export type RecordingStatusDto = {
 	armed_track_id: string | null,
 	input_peak_left: number,
 	input_peak_right: number,
+};
+
+/**  启动时探测到的崩溃恢复自动保存快照摘要。 */
+export type RecoverySummaryDto = {
+	saved_at_unix_ms: number,
+	project_name: string,
+	origin_dir: string | null,
+	revision: number,
 };
 
 /**  重复区跨迭代携带槽快照。 */

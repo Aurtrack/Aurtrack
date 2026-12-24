@@ -76,6 +76,18 @@ pub struct NoteDto {
     pub velocity: f32,
 }
 
+/// MIDI 片段中的单个 CC / 弯音表情事件快照（时间单位为 960 PPQ 相对刻）。
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+pub struct MidiExpressionDto {
+    pub id: String,
+    pub tick: f64,
+    /// `"cc"` 或 `"pitch_bend"`。
+    pub kind: String,
+    pub controller: Option<u8>,
+    pub value: f32,
+}
+
 /// 时间线上的单个 MIDI 或音频片段快照。
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
@@ -87,6 +99,7 @@ pub struct ClipDto {
     pub start_tick: f64,
     pub duration_tick: f64,
     pub notes: Vec<NoteDto>,
+    pub cc_events: Vec<MidiExpressionDto>,
     pub asset_id: Option<String>,
     pub source_offset_frames: Option<f64>,
     pub gain: Option<f32>,
@@ -279,6 +292,16 @@ pub struct PresetSummaryDto {
     pub node_count: u32,
 }
 
+/// 启动时探测到的崩溃恢复自动保存快照摘要。
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+pub struct RecoverySummaryDto {
+    pub saved_at_unix_ms: f64,
+    pub project_name: String,
+    pub origin_dir: Option<String>,
+    pub revision: f64,
+}
+
 /// 桌面前端初始化与增量重同步引导快照。
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
@@ -292,6 +315,7 @@ pub struct DesktopBootstrapDto {
     pub last_audio_error: Option<String>,
     pub ipc_session_file: Option<String>,
     pub built_in_presets: Vec<PresetSummaryDto>,
+    pub recovery_snapshot: Option<RecoverySummaryDto>,
 }
 
 /// 设备槽单个参数的元数据与当前有效值。

@@ -5,8 +5,8 @@ use std::collections::BTreeSet;
 use aurtrack_command::HistoryStatus;
 use aurtrack_core::{NodeId, ParameterDescriptor, ParameterUnit, TempoCurve};
 use aurtrack_doc::{
-    Bus, BusSend, Clip, ClipContent, DeviceSlot, MASTER_BUS_ID, MediaAsset, MixerChannel, Note,
-    Project, Track, TrackKind,
+    Bus, BusSend, Clip, ClipContent, DeviceSlot, MASTER_BUS_ID, MediaAsset, MidiExpressionKind,
+    MidiExpressionPoint, MixerChannel, Note, Project, RecoverySummary, Track, TrackKind,
 };
 use aurtrack_graph::{NodeGroup, SocketType};
 use aurtrack_host::PluginKind;
@@ -15,8 +15,9 @@ use aurtrack_runtime::WaveformTile;
 
 use crate::dto::{
     AssetDto, AudioDeviceDto, BusDto, BusSendDto, ClipDto, DeviceParamDto, DeviceParamOverrideDto,
-    DeviceSlotDto, GroupSummaryDto, HistoryStatusDto, MarkerDto, MixerDto, NoteDto,
-    ProjectSnapshotDto, TempoEventDto, TimeSignatureEventDto, TrackDto, WaveformTileDto,
+    DeviceSlotDto, GroupSummaryDto, HistoryStatusDto, MarkerDto, MidiExpressionDto, MixerDto,
+    NoteDto, ProjectSnapshotDto, RecoverySummaryDto, TempoEventDto, TimeSignatureEventDto,
+    TrackDto, WaveformTileDto,
 };
 use crate::snapshot_automation::automation_lanes_to_dto;
 pub use crate::snapshot_presets::built_in_preset_summaries;
@@ -105,6 +106,16 @@ pub fn project_to_dto_with_gui_state(
         markers,
         tempo_events,
         time_sig_events,
+    }
+}
+
+/// 将文档层崩溃恢复快照摘要映射为前端 DTO。
+pub fn recovery_summary_to_dto(summary: &RecoverySummary) -> RecoverySummaryDto {
+    RecoverySummaryDto {
+        saved_at_unix_ms: summary.saved_at_unix_ms as f64,
+        project_name: summary.project_name.clone(),
+        origin_dir: summary.origin_dir.clone(),
+        revision: summary.revision as f64,
     }
 }
 
@@ -383,6 +394,7 @@ fn clip_to_dto(clip: &Clip) -> ClipDto {
         start_tick: clip.start.as_i64() as f64,
         duration_tick: clip.duration.as_i64() as f64,
         notes: Vec::new(),
+        cc_events: Vec::new(),
         asset_id: None,
         source_offset_frames: None,
         gain: None,
@@ -396,7 +408,10 @@ fn clip_to_dto(clip: &Clip) -> ClipDto {
         preserve_pitch: false,
     };
     match &clip.content {
-        ClipContent::Midi { notes } => dto.notes = notes.iter().map(note_to_dto).collect(),
+        ClipContent::Midi { notes, cc_events } => {
+            dto.notes = notes.iter().map(note_to_dto).collect();
+            dto.cc_events = cc_events.iter().map(midi_expression_to_dto).collect();
+        },
         ClipContent::Audio {
             asset_id,
             source_offset_frames,
@@ -435,6 +450,21 @@ fn note_to_dto(note: &Note) -> NoteDto {
         start_tick: note.start.as_i64() as f64,
         duration_tick: note.duration.as_i64() as f64,
         velocity: note.velocity.as_f32(),
+    }
+}
+
+fn midi_expression_to_dto(point: &MidiExpressionPoint) -> MidiExpressionDto {
+    let (kind, controller) = match point.kind {
+        MidiExpressionKind::Cc { controller } => ("cc", Some(controller)),
+        MidiExpressionKind::PitchBend => ("pitch_bend", None),
+        _ => ("cc", None),
+    };
+    MidiExpressionDto {
+        id: point.id.as_str().to_owned(),
+        tick: point.tick.as_i64() as f64,
+        kind: kind.to_owned(),
+        controller,
+        value: point.value,
     }
 }
 

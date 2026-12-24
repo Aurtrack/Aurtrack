@@ -5,11 +5,11 @@ use std::collections::BTreeSet;
 use aurtrack_core::GroupId;
 use aurtrack_doc::{Project, SidechainSource};
 use aurtrack_graph::{
-    NodeGroup, PRESET_DRUM_KICK, PRESET_FX_CHORUS, PRESET_FX_COMPRESSOR, PRESET_FX_DELAY,
-    PRESET_FX_EQ3, PRESET_FX_GAIN, PRESET_FX_LOWPASS, PRESET_FX_REVERB, PRESET_FX_SATURATOR,
-    PRESET_FX_SIDECHAIN_COMPRESSOR, PRESET_PIANO_TRANSPARENT, PRESET_SAMPLER_BASIC,
-    PRESET_SYNTH_BASIC, PRESET_SYNTH_FM, PRESET_SYNTH_LEAD, PRESET_SYNTH_PAD, builtin_groups,
-    node_types,
+    NodeGroup, PRESET_DRUM_KICK, PRESET_DRUM_KIT, PRESET_FX_CHORUS, PRESET_FX_COMPRESSOR,
+    PRESET_FX_DELAY, PRESET_FX_EQ3, PRESET_FX_GAIN, PRESET_FX_LOWPASS, PRESET_FX_REVERB,
+    PRESET_FX_SATURATOR, PRESET_FX_SIDECHAIN_COMPRESSOR, PRESET_PIANO_TRANSPARENT,
+    PRESET_SAMPLER_BASIC, PRESET_SYNTH_BASIC, PRESET_SYNTH_FM, PRESET_SYNTH_LEAD, PRESET_SYNTH_PAD,
+    builtin_groups, node_types,
 };
 
 use crate::dto::{PresetSummaryDto, SidechainSourceDto};
@@ -24,6 +24,7 @@ pub fn built_in_preset_summaries() -> Vec<PresetSummaryDto> {
         PRESET_SYNTH_LEAD,
         PRESET_SYNTH_PAD,
         PRESET_DRUM_KICK,
+        PRESET_DRUM_KIT,
         PRESET_SAMPLER_BASIC,
         PRESET_FX_EQ3,
         PRESET_FX_COMPRESSOR,
@@ -65,6 +66,7 @@ pub(crate) fn is_builtin_preset_id(id: &str) -> bool {
             | PRESET_SYNTH_LEAD
             | PRESET_SYNTH_PAD
             | PRESET_DRUM_KICK
+            | PRESET_DRUM_KIT
             | PRESET_SAMPLER_BASIC
             | PRESET_FX_EQ3
             | PRESET_FX_COMPRESSOR
@@ -92,6 +94,9 @@ pub(crate) fn describe_group(group: &NodeGroup) -> String {
         },
         PRESET_DRUM_KICK => {
             "指数音高扫描正弦主体叠加带通噪声敲击瞬态与软削波驱动的透明合成底鼓".to_owned()
+        },
+        PRESET_DRUM_KIT => {
+            "按 GM 音高分区的透明合成鼓组（底鼓、军鼓、闭镲与开镲），全由公开原语拼装".to_owned()
         },
         PRESET_SAMPLER_BASIC => "立体声音频采样回放乐器，支持根频映射与包络调制".to_owned(),
         PRESET_FX_EQ3 => "双声道独立三段 RBJ 参数均衡器（低架、中频峰值、高架）".to_owned(),

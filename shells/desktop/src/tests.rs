@@ -43,21 +43,19 @@ fn assert_contains_all(content: &str, items: &[&str], label: &str) {
     }
 }
 
+fn must_ok<T, E: std::fmt::Display>(result: Result<T, E>, ctx: &str) -> T {
+    result.unwrap_or_else(|err| panic!("{ctx}：{err}"))
+}
+
 #[test]
 fn headless_startup_seeds_playable_piano_starter_project() {
-    let state = match DesktopState::new_headless() {
-        Ok(state) => state,
-        Err(err) => panic!("初始化无头桌面状态失败：{err}"),
-    };
-
-    let bootstrap = match state.bootstrap_dto() {
-        Ok(dto) => dto,
-        Err(err) => panic!("获取引导快照失败：{err}"),
-    };
+    let state = must_ok(DesktopState::new_headless(), "初始化无头桌面状态失败");
+    let bootstrap = must_ok(state.bootstrap_dto(), "获取引导快照失败");
 
     assert_eq!(bootstrap.project.name, "未命名工程");
     assert_eq!(bootstrap.project.tracks.len(), 1);
-    assert_eq!(bootstrap.built_in_presets.len(), 16);
+    assert_eq!(bootstrap.built_in_presets.len(), 17);
+    assert!(bootstrap.recovery_snapshot.is_none());
     assert!(!bootstrap.audio_output_active);
     assert!(bootstrap.ipc_session_file.is_none());
 
@@ -77,25 +75,18 @@ fn headless_startup_seeds_playable_piano_starter_project() {
     assert!(!device.gui_open);
 
     // 验证开箱即可拉取透明钢琴参数目录并即时触发/释放试听音符。
-    let node_id = match NodeId::new(&device.id) {
-        Ok(id) => id,
-        Err(err) => panic!("节点 ID 非法：{err}"),
-    };
-    let track_id = match TrackId::new(&track.id) {
-        Ok(id) => id,
-        Err(err) => panic!("轨道 ID 非法：{err}"),
-    };
-
-    let params = match state.with_session(|session| {
-        let descriptors = session
-            .device_parameters(&node_id)
-            .map_err(|err| err.to_string())?;
-        let project = session.project().ok_or_else(|| "缺少当前工程".to_owned())?;
-        Ok(device_params_to_dto(project, &node_id, &descriptors))
-    }) {
-        Ok(list) => list,
-        Err(err) => panic!("读取钢琴参数目录失败：{err}"),
-    };
+    let node_id = must_ok(NodeId::new(&device.id), "节点 ID 非法");
+    let track_id = must_ok(TrackId::new(&track.id), "轨道 ID 非法");
+    let params = must_ok(
+        state.with_session(|session| {
+            let descriptors = session
+                .device_parameters(&node_id)
+                .map_err(|err| err.to_string())?;
+            let project = session.project().ok_or_else(|| "缺少当前工程".to_owned())?;
+            Ok(device_params_to_dto(project, &node_id, &descriptors))
+        }),
+        "读取钢琴参数目录失败",
+    );
     assert_ne!(params.len(), 0);
     assert!(params.iter().any(|param| param.key == "inharmonicity"));
 
@@ -112,18 +103,10 @@ fn headless_startup_seeds_playable_piano_starter_project() {
 
 #[test]
 fn execute_command_roundtrip_updates_snapshot_and_history() {
-    let state = match DesktopState::new_headless() {
-        Ok(state) => state,
-        Err(err) => panic!("初始化无头桌面状态失败：{err}"),
-    };
-
-    let before = match state.bootstrap_dto() {
-        Ok(dto) => dto,
-        Err(err) => panic!("读取初始快照失败：{err}"),
-    };
+    let state = must_ok(DesktopState::new_headless(), "初始化无头桌面状态失败");
+    let before = must_ok(state.bootstrap_dto(), "读取初始快照失败");
     let starter_track_id = before.project.tracks[0].id.clone();
 
-    // 新增片段与音符并检验快照与撤销历史同步推进。
     let clip_args = json!({
         "track_id": starter_track_id,
         "name": "主旋律",
@@ -131,44 +114,31 @@ fn execute_command_roundtrip_updates_snapshot_and_history() {
         "duration": 3840
     })
     .to_string();
-    let clip_raw =
-        match state.execute_command_json("clip.create".to_owned(), &clip_args, Some(false), None) {
-            Ok(raw) => raw,
-            Err(err) => panic!("执行 clip.create 失败：{err}"),
-        };
-
-    let clip_env: Value = match serde_json::from_str(&clip_raw) {
-        Ok(val) => val,
-        Err(err) => panic!("解析 clip.create 响应失败：{err}"),
-    };
+    let clip_raw = must_ok(
+        state.execute_command_json("clip.create".to_owned(), &clip_args, Some(false), None),
+        "执行 clip.create 失败",
+    );
+    let clip_env: Value = must_ok(serde_json::from_str(&clip_raw), "解析 clip.create 响应失败");
     assert_eq!(clip_env["ok"], json!(true));
-    let clip_id = match clip_env["data"]["clip_id"].as_str() {
-        Some(id) => id.to_owned(),
-        None => panic!("clip.create 未返回 clip_id：{clip_env}"),
-    };
+    let clip_id = clip_env["data"]["clip_id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("clip.create 未返回 clip_id：{clip_env}"))
+        .to_owned();
 
     let note_args = json!({
         "track_id": starter_track_id,
         "clip_id": clip_id,
-        "notes": [
-            { "pitch": 60, "start": 0, "duration": 960, "velocity": 0.9 }
-        ]
+        "notes": [{ "pitch": 60, "start": 0, "duration": 960, "velocity": 0.9 }]
     })
     .to_string();
-    let note_raw = match state.execute_command_json("note.add".to_owned(), &note_args, None, None) {
-        Ok(raw) => raw,
-        Err(err) => panic!("执行 note.add 失败：{err}"),
-    };
-    let note_env: Value = match serde_json::from_str(&note_raw) {
-        Ok(val) => val,
-        Err(err) => panic!("解析 note.add 响应失败：{err}"),
-    };
+    let note_raw = must_ok(
+        state.execute_command_json("note.add".to_owned(), &note_args, None, None),
+        "执行 note.add 失败",
+    );
+    let note_env: Value = must_ok(serde_json::from_str(&note_raw), "解析 note.add 响应失败");
     assert_eq!(note_env["ok"], json!(true));
 
-    let after = match state.bootstrap_dto() {
-        Ok(dto) => dto,
-        Err(err) => panic!("读取变更后快照失败：{err}"),
-    };
+    let after = must_ok(state.bootstrap_dto(), "读取变更后快照失败");
     assert!(after.revision > before.revision);
     assert!(after.history.can_undo);
     assert_eq!(after.project.tracks[0].clips.len(), 1);
@@ -177,21 +147,17 @@ fn execute_command_roundtrip_updates_snapshot_and_history() {
     assert!(after.project.tracks[0].clips[0].fade_in_frames.is_none());
     assert!(after.project.tracks[0].clips[0].fade_out_curve.is_none());
 
-    // 撤销后音符应消失，重做后应准确恢复。
-    let undo_raw = match state.execute_command_json("history.undo".to_owned(), "{}", None, None) {
-        Ok(raw) => raw,
-        Err(err) => panic!("执行 history.undo 失败：{err}"),
-    };
-    let undo_env: Value = match serde_json::from_str(&undo_raw) {
-        Ok(val) => val,
-        Err(err) => panic!("解析 history.undo 响应失败：{err}"),
-    };
+    let undo_raw = must_ok(
+        state.execute_command_json("history.undo".to_owned(), "{}", None, None),
+        "执行 history.undo 失败",
+    );
+    let undo_env: Value = must_ok(
+        serde_json::from_str(&undo_raw),
+        "解析 history.undo 响应失败",
+    );
     assert_eq!(undo_env["ok"], json!(true));
 
-    let after_undo = match state.bootstrap_dto() {
-        Ok(dto) => dto,
-        Err(err) => panic!("读取撤销后快照失败：{err}"),
-    };
+    let after_undo = must_ok(state.bootstrap_dto(), "读取撤销后快照失败");
     assert_eq!(after_undo.project.tracks[0].clips[0].notes.len(), 0);
     assert!(after_undo.history.can_redo);
 }
@@ -358,6 +324,8 @@ fn recording_status_to_dto_maps_all_fields_without_bigint() {
 const EXPECTED_BINDING_COMMANDS: &[&str] = &[
     "getBootstrap",
     "executeCommand",
+    "recoverAutosave",
+    "discardAutosave",
     "previewTrackMixer",
     "previewBusMixer",
     "previewMasterMixer",
@@ -401,6 +369,8 @@ const EXPECTED_BINDING_DTOS: &[&str] = &[
     "TrackDto",
     "ClipDto",
     "NoteDto",
+    "MidiExpressionDto",
+    "RecoverySummaryDto",
     "DeviceSlotDto",
     "SidechainSourceDto",
     "TempoEventDto",
@@ -450,6 +420,8 @@ const EXPECTED_BINDING_FIELDS: &[&str] = &[
     "current_bpm: number",
     "current_time_sig_num: number",
     "current_time_sig_den: number",
+    "cc_events: MidiExpressionDto[]",
+    "recovery_snapshot: RecoverySummaryDto | null",
 ];
 
 #[test]

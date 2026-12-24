@@ -22,6 +22,7 @@ pub mod dto_recording;
 mod events;
 pub mod plugin_gui;
 mod plugin_gui_helpers;
+mod recovery;
 pub mod snapshot;
 pub mod snapshot_automation;
 pub mod snapshot_nodes;
@@ -35,6 +36,8 @@ mod tests_automation;
 #[cfg(test)]
 mod tests_m7;
 #[cfg(test)]
+mod tests_m8;
+#[cfg(test)]
 mod tests_nodes;
 #[cfg(test)]
 mod tests_plugin_gui;
@@ -47,9 +50,10 @@ use tauri::Manager;
 use tauri_specta::{Builder, ErrorHandlingMode, collect_commands, collect_events};
 
 use crate::commands::{
-    audition_note, execute_command, get_bootstrap, get_device_parameters, get_waveform_tile,
-    list_audio_devices, preview_bus_mixer, preview_device_param, preview_master_mixer,
-    preview_track_mixer, reset_loudness_meter, scan_plugins, select_audio_device,
+    audition_note, discard_autosave, execute_command, get_bootstrap, get_device_parameters,
+    get_waveform_tile, list_audio_devices, preview_bus_mixer, preview_device_param,
+    preview_master_mixer, preview_track_mixer, recover_autosave, reset_loudness_meter,
+    scan_plugins, select_audio_device,
 };
 use crate::commands_nodes::{
     get_group_graph, get_node_catalog, get_preset_directory, list_user_presets, load_ui_layout,
@@ -67,6 +71,7 @@ use crate::dialogs::{
 use crate::dto::{ProjectChangedEvent, TelemetryEvent, TransportChangedEvent};
 use crate::events::{spawn_event_forwarder, spawn_telemetry_loop};
 use crate::plugin_gui::TauriMainThreadDispatcher;
+use crate::recovery::spawn_autosave_loop;
 use crate::state::DesktopState;
 
 /// 构造注册了全部桌面命令与推送事件的 `tauri-specta` 构建器（前后端契约单一真相源）。
@@ -79,6 +84,8 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
         .commands(collect_commands![
             get_bootstrap,
             execute_command,
+            recover_autosave,
+            discard_autosave,
             preview_track_mixer,
             preview_bus_mixer,
             preview_master_mixer,
@@ -181,6 +188,19 @@ pub fn run() -> Result<(), String> {
             )
             .map_err(std::io::Error::other)?;
             state.register_background_thread(telemetry);
+
+            if let Some(recovery_path) = state.recovery_path_owned() {
+                let autosave = spawn_autosave_loop(
+                    state.session_arc(),
+                    recovery_path,
+                    state.last_saved_revision_atomic(),
+                    state.last_autosaved_revision_atomic(),
+                    state.pending_recovery_arc(),
+                    state.shutdown_flag(),
+                )
+                .map_err(std::io::Error::other)?;
+                state.register_background_thread(autosave);
+            }
 
             Ok(())
         })
