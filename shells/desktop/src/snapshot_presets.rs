@@ -5,10 +5,11 @@ use std::collections::BTreeSet;
 use aurtrack_core::GroupId;
 use aurtrack_doc::{Project, SidechainSource};
 use aurtrack_graph::{
-    NodeGroup, PRESET_DRUM_KICK, PRESET_DRUM_KIT, PRESET_FX_CHORUS, PRESET_FX_COMPRESSOR,
-    PRESET_FX_DELAY, PRESET_FX_EQ3, PRESET_FX_GAIN, PRESET_FX_LOWPASS, PRESET_FX_REVERB,
-    PRESET_FX_SATURATOR, PRESET_FX_SIDECHAIN_COMPRESSOR, PRESET_PIANO_TRANSPARENT,
-    PRESET_SAMPLER_BASIC, PRESET_SYNTH_BASIC, PRESET_SYNTH_FM, PRESET_SYNTH_LEAD, PRESET_SYNTH_PAD,
+    NodeGroup, PRESET_DRUM_KICK, PRESET_DRUM_KIT, PRESET_FX_BITCRUSHER, PRESET_FX_CHORUS,
+    PRESET_FX_COMPRESSOR, PRESET_FX_DELAY, PRESET_FX_EQ3, PRESET_FX_GAIN, PRESET_FX_GATE,
+    PRESET_FX_LIMITER, PRESET_FX_LOWPASS, PRESET_FX_PHASER, PRESET_FX_REVERB, PRESET_FX_SATURATOR,
+    PRESET_FX_SIDECHAIN_COMPRESSOR, PRESET_PIANO_TRANSPARENT, PRESET_SAMPLER_BASIC,
+    PRESET_SYNTH_BASIC, PRESET_SYNTH_FM, PRESET_SYNTH_LEAD, PRESET_SYNTH_PAD, PRESET_SYNTH_PLUCK,
     builtin_groups, node_types,
 };
 
@@ -25,15 +26,20 @@ pub fn built_in_preset_summaries() -> Vec<PresetSummaryDto> {
         PRESET_SYNTH_PAD,
         PRESET_DRUM_KICK,
         PRESET_DRUM_KIT,
+        PRESET_SYNTH_PLUCK,
         PRESET_SAMPLER_BASIC,
         PRESET_FX_EQ3,
         PRESET_FX_COMPRESSOR,
         PRESET_FX_SIDECHAIN_COMPRESSOR,
+        PRESET_FX_LIMITER,
+        PRESET_FX_GATE,
         PRESET_FX_SATURATOR,
+        PRESET_FX_BITCRUSHER,
         PRESET_FX_LOWPASS,
         PRESET_FX_DELAY,
         PRESET_FX_REVERB,
         PRESET_FX_CHORUS,
+        PRESET_FX_PHASER,
         PRESET_FX_GAIN,
     ];
 
@@ -67,15 +73,20 @@ pub(crate) fn is_builtin_preset_id(id: &str) -> bool {
             | PRESET_SYNTH_PAD
             | PRESET_DRUM_KICK
             | PRESET_DRUM_KIT
+            | PRESET_SYNTH_PLUCK
             | PRESET_SAMPLER_BASIC
             | PRESET_FX_EQ3
             | PRESET_FX_COMPRESSOR
             | PRESET_FX_SIDECHAIN_COMPRESSOR
+            | PRESET_FX_LIMITER
+            | PRESET_FX_GATE
             | PRESET_FX_SATURATOR
+            | PRESET_FX_BITCRUSHER
             | PRESET_FX_LOWPASS
             | PRESET_FX_DELAY
             | PRESET_FX_REVERB
             | PRESET_FX_CHORUS
+            | PRESET_FX_PHASER
             | PRESET_FX_GAIN
     )
 }
@@ -98,20 +109,35 @@ pub(crate) fn describe_group(group: &NodeGroup) -> String {
         PRESET_DRUM_KIT => {
             "按 GM 音高分区的透明合成鼓组（底鼓、军鼓、闭镲与开镲），全由公开原语拼装".to_owned()
         },
+        PRESET_SYNTH_PLUCK => {
+            "5 阶谐波正弦重复区叠加拨片瞬态噪声，配明亮度低通滤波的透明拨弦合成器".to_owned()
+        },
         PRESET_SAMPLER_BASIC => "立体声音频采样回放乐器，支持根频映射与包络调制".to_owned(),
         PRESET_FX_EQ3 => "双声道独立三段 RBJ 参数均衡器（低架、中频峰值、高架）".to_owned(),
         PRESET_FX_COMPRESSOR => "立体声联动软拐点前馈压缩器，支持干湿平行混合与补偿增益".to_owned(),
         PRESET_FX_SIDECHAIN_COMPRESSOR => {
             "支持外部轨道或总线侧链触发的立体声压缩器，适用于底鼓闪避与动态避让".to_owned()
         },
+        PRESET_FX_LIMITER => {
+            "立体声峰值母带限制器，支持输入驱动、输出上限、释放时间与干湿比".to_owned()
+        },
+        PRESET_FX_GATE => {
+            "支持外部侧链触发的立体声噪声门，配备保持时间、衰减深度与干湿比".to_owned()
+        },
         PRESET_FX_SATURATOR => {
             "前级增益驱动双声道双曲正切软削波，配高频音色低通滤波与干湿比".to_owned()
+        },
+        PRESET_FX_BITCRUSHER => {
+            "位深量化与降采样破碎效果器，串联双声道音色低通滤波与干湿混合".to_owned()
         },
         PRESET_FX_LOWPASS => "双声道独立二阶低通滤波器，可调截止频率与共振 Q 值".to_owned(),
         PRESET_FX_DELAY => "立体声反馈延迟效果器，支持延迟时间、反馈量与干湿比".to_owned(),
         PRESET_FX_REVERB => "6 阶重复区错峰反馈梳状延迟混响，内置高频低通阻尼与干湿比".to_owned(),
         PRESET_FX_CHORUS => {
             "反相双正弦 LFO 调制双路短延迟合唱效果器，支持速率深度与干湿比".to_owned()
+        },
+        PRESET_FX_PHASER => {
+            "4 阶全通滤波重复区级联反相立体声 LFO 扫频移相器，支持中心频率与共振 Q 值".to_owned()
         },
         PRESET_FX_GAIN => "透明立体声线性增益级，零染色调整轨道与总线电平".to_owned(),
         _ => {

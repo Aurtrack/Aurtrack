@@ -86,7 +86,7 @@ fn snapshot_maps_midi_cc_events_and_bootstrap_exposes_drum_kit() {
 
     let state = must_ok(DesktopState::new_headless(), "无头桌面状态");
     let boot = must_ok(state.bootstrap_dto(), "引导快照");
-    assert_eq!(boot.built_in_presets.len(), 17);
+    assert_eq!(boot.built_in_presets.len(), 22);
     let drum_kit = boot
         .built_in_presets
         .iter()

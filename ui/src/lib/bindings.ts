@@ -151,6 +151,7 @@ export type AutomationTargetDto = {
 export type BusDto = {
 	id: string,
 	name: string,
+	color: string | null,
 	mixer: MixerDto,
 	/**  输出目标总线 ID（默认为主总线 `"bus-master"`，或指向其他自定义子混音总线）。 */
 	output_bus_id: string,
@@ -173,6 +174,9 @@ export type ClipDto = {
 	kind: string,
 	start_tick: number,
 	duration_tick: number,
+	muted: boolean,
+	loop_enabled: boolean,
+	loop_length_tick: number | null,
 	notes: NoteDto[],
 	cc_events: MidiExpressionDto[],
 	asset_id: string | null,
@@ -438,6 +442,7 @@ export type ProjectSnapshotDto = {
 	loop_enabled: boolean,
 	loop_start_tick: number,
 	loop_end_tick: number,
+	auto_crossfade: boolean,
 	master: MixerDto,
 	master_devices: DeviceSlotDto[],
 	buses: BusDto[],
@@ -552,6 +557,7 @@ export type TrackDto = {
 	name: string,
 	/**  `"midi"` 或 `"audio"`。 */
 	kind: string,
+	color: string | null,
 	mixer: MixerDto,
 	/**  `None` 表示默认直连主总线 `"bus-master"`；`Some` 表示路由到自定义辅助/子混音总线。 */
 	output_bus_id: string | null,

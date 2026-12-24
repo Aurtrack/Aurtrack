@@ -54,7 +54,7 @@ fn headless_startup_seeds_playable_piano_starter_project() {
 
     assert_eq!(bootstrap.project.name, "未命名工程");
     assert_eq!(bootstrap.project.tracks.len(), 1);
-    assert_eq!(bootstrap.built_in_presets.len(), 17);
+    assert_eq!(bootstrap.built_in_presets.len(), 22);
     assert!(bootstrap.recovery_snapshot.is_none());
     assert!(!bootstrap.audio_output_active);
     assert!(bootstrap.ipc_session_file.is_none());
@@ -422,6 +422,10 @@ const EXPECTED_BINDING_FIELDS: &[&str] = &[
     "current_time_sig_den: number",
     "cc_events: MidiExpressionDto[]",
     "recovery_snapshot: RecoverySummaryDto | null",
+    "loop_enabled: boolean",
+    "loop_length_tick: number | null",
+    "auto_crossfade: boolean",
+    "color: string | null",
 ];
 
 #[test]

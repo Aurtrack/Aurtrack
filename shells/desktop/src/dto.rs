@@ -89,6 +89,7 @@ pub struct MidiExpressionDto {
 }
 
 /// 时间线上的单个 MIDI 或音频片段快照。
+#[allow(clippy::struct_excessive_bools)]
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 pub struct ClipDto {
@@ -98,6 +99,9 @@ pub struct ClipDto {
     pub kind: String,
     pub start_tick: f64,
     pub duration_tick: f64,
+    pub muted: bool,
+    pub loop_enabled: bool,
+    pub loop_length_tick: Option<f64>,
     pub notes: Vec<NoteDto>,
     pub cc_events: Vec<MidiExpressionDto>,
     pub asset_id: Option<String>,
@@ -121,6 +125,7 @@ pub struct TrackDto {
     pub name: String,
     /// `"midi"` 或 `"audio"`。
     pub kind: String,
+    pub color: Option<String>,
     pub mixer: MixerDto,
     /// `None` 表示默认直连主总线 `"bus-master"`；`Some` 表示路由到自定义辅助/子混音总线。
     pub output_bus_id: Option<String>,
@@ -137,6 +142,7 @@ pub struct TrackDto {
 pub struct BusDto {
     pub id: String,
     pub name: String,
+    pub color: Option<String>,
     pub mixer: MixerDto,
     /// 输出目标总线 ID（默认为主总线 `"bus-master"`，或指向其他自定义子混音总线）。
     pub output_bus_id: String,
@@ -256,6 +262,7 @@ pub struct ProjectSnapshotDto {
     pub loop_enabled: bool,
     pub loop_start_tick: f64,
     pub loop_end_tick: f64,
+    pub auto_crossfade: bool,
     pub master: MixerDto,
     pub master_devices: Vec<DeviceSlotDto>,
     pub buses: Vec<BusDto>,

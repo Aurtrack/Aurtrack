@@ -38,6 +38,8 @@ mod tests_m7;
 #[cfg(test)]
 mod tests_m8;
 #[cfg(test)]
+mod tests_m9;
+#[cfg(test)]
 mod tests_nodes;
 #[cfg(test)]
 mod tests_plugin_gui;
