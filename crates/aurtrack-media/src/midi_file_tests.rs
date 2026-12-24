@@ -5,7 +5,8 @@ use midly::{
 };
 
 use super::{
-    MAX_MIDI_FILE_BYTES, MidiFileNote, MidiFileTrack, export_midi_bytes, import_midi_bytes,
+    MAX_MIDI_FILE_BYTES, MidiFileExpression, MidiFileExpressionKind, MidiFileNote, MidiFileTrack,
+    export_midi_bytes, import_midi_bytes,
 };
 use crate::MediaError;
 
@@ -332,5 +333,105 @@ fn rejects_malformed_smpte_type2_zero_ppq_oversized_and_negative_tick() -> Resul
     assert!(
         export_midi_bytes(&[negative_track], Tempo::DEFAULT, TimeSignature::default()).is_err()
     );
+
+    let negative_cc_track = MidiFileTrack::new("Bad CC", Vec::new())
+        .with_cc_events(vec![MidiFileExpression::cc(Tick(-5), 64, 1.0)]);
+    assert!(
+        export_midi_bytes(
+            &[negative_cc_track],
+            Tempo::DEFAULT,
+            TimeSignature::default()
+        )
+        .is_err()
+    );
+    Ok(())
+}
+
+#[test]
+fn round_trip_cc_and_pitch_bend_preserves_values_and_same_tick_order() -> Result<(), MediaError> {
+    let cc_events = vec![
+        MidiFileExpression::cc(Tick(0), 64, 1.0),
+        MidiFileExpression::pitch_bend(Tick(0), -1.0),
+        MidiFileExpression::cc(Tick(480), 1, 0.5),
+        MidiFileExpression::pitch_bend(Tick(960), 0.0),
+        MidiFileExpression::cc(Tick(960), 64, 0.0),
+        MidiFileExpression::pitch_bend(Tick(1_440), 1.0),
+    ];
+    let track = MidiFileTrack::new(
+        "Expressive Lead",
+        vec![
+            MidiFileNote::new(MidiPitch::C4, Tick(0), Tick(960), Velocity::new(0.85)),
+            MidiFileNote::new(MidiPitch::C4, Tick(960), Tick(960), Velocity::new(0.75)),
+        ],
+    )
+    .with_cc_events(cc_events.clone());
+
+    let bytes = export_midi_bytes(
+        std::slice::from_ref(&track),
+        Tempo::DEFAULT,
+        TimeSignature::default(),
+    )?;
+
+    // 验证同一刻事件顺序：NoteOff -> CC/PitchBend -> NoteOn。
+    let smf = Smf::parse(&bytes).map_err(|err| MediaError::Midi(err.to_string()))?;
+    let mut abs_tick = 0_u64;
+    let mut order_at_960 = Vec::new();
+    for event in &smf.tracks[1] {
+        abs_tick += u64::from(event.delta.as_int());
+        if abs_tick == 960
+            && let TrackEventKind::Midi { message, .. } = event.kind
+        {
+            let tag = match message {
+                MidiMessage::NoteOff { .. } => "off",
+                MidiMessage::Controller { .. } => "cc",
+                MidiMessage::PitchBend { .. } => "pb",
+                MidiMessage::NoteOn { .. } => "on",
+                _ => "other",
+            };
+            order_at_960.push(tag);
+        }
+    }
+    assert_eq!(order_at_960, vec!["off", "pb", "cc", "on"]);
+
+    let imported = import_midi_bytes(&bytes)?;
+    assert_eq!(imported.tracks.len(), 1);
+    let actual_cc = &imported.tracks[0].cc_events;
+    assert_eq!(actual_cc.len(), cc_events.len());
+    for (expected, actual) in cc_events.iter().zip(actual_cc) {
+        assert_eq!(actual.tick, expected.tick);
+        assert_eq!(actual.kind, expected.kind);
+        let tol = match expected.kind {
+            MidiFileExpressionKind::Cc { .. } => 1.0 / 127.0 + 1e-6,
+            MidiFileExpressionKind::PitchBend => 1e-4,
+        };
+        let diff = (actual.value - expected.value).abs();
+        assert!(diff <= tol, "表情值误差超出阈值 {tol}: {diff}");
+    }
+    // 精确验证弯音轮端点 -1.0 / 0.0 / +1.0 与延音踏板 1.0 / 0.0 无偏置。
+    assert_eq!(actual_cc[0].value, 1.0);
+    assert_eq!(actual_cc[1].value, -1.0);
+    assert_eq!(actual_cc[3].value, 0.0);
+    assert_eq!(actual_cc[4].value, 0.0);
+    assert_eq!(actual_cc[5].value, 1.0);
+    Ok(())
+}
+
+#[test]
+fn preserves_cc_only_track_on_round_trip() -> Result<(), MediaError> {
+    let cc_only = MidiFileTrack::new("Mod Automation", Vec::new()).with_cc_events(vec![
+        MidiFileExpression::cc(Tick(0), 1, 0.0),
+        MidiFileExpression::cc(Tick(960), 1, 1.0),
+    ]);
+    let bytes = export_midi_bytes(&[cc_only], Tempo::DEFAULT, TimeSignature::default())?;
+    let imported = import_midi_bytes(&bytes)?;
+    assert_eq!(imported.tracks.len(), 1);
+    assert_eq!(imported.tracks[0].name, "Mod Automation");
+    assert_eq!(imported.tracks[0].notes.len(), 0);
+    assert_eq!(imported.tracks[0].cc_events.len(), 2);
+    assert_eq!(
+        imported.tracks[0].cc_events[1].kind,
+        MidiFileExpressionKind::Cc { controller: 1 }
+    );
+    assert_eq!(imported.tracks[0].cc_events[1].value, 1.0);
     Ok(())
 }

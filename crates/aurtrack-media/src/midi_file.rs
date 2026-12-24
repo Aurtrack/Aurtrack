@@ -1,10 +1,12 @@
 use std::collections::BTreeMap;
 
 use aurtrack_core::{MidiPitch, TICKS_PER_QUARTER, Tempo, Tick, TimeSignature, Velocity};
-use midly::num::{u4, u7, u15, u24, u28};
+use midly::num::{u4, u7, u14, u15, u24, u28};
 use midly::{
-    Format, Header, MetaMessage, MidiMessage, Smf, Timing, Track, TrackEvent, TrackEventKind,
+    Format, Header, MetaMessage, MidiMessage, PitchBend, Smf, Timing, Track, TrackEvent,
+    TrackEventKind,
 };
+use serde::{Deserialize, Serialize};
 
 use crate::MediaError;
 
@@ -42,12 +44,67 @@ impl MidiFileNote {
     }
 }
 
+/// 标准 MIDI 文件中的表情事件类型（CC 控制器或弯音轮）。
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MidiFileExpressionKind {
+    /// 连续控制器（CC 0..=127）。
+    Cc { controller: u8 },
+    /// 14-bit 弯音轮（Pitch Bend）。
+    PitchBend,
+}
+
+/// 标准 MIDI 文件中的单条表情事件（时间已归一化为 960 PPQ `Tick`）。
+///
+/// - `Cc` 的 `value` 归一化到 `0.0..=1.0`
+/// - `PitchBend` 的 `value` 归一化到 `-1.0..=1.0`
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct MidiFileExpression {
+    pub tick: Tick,
+    pub kind: MidiFileExpressionKind,
+    pub value: f32,
+}
+
+impl MidiFileExpression {
+    /// 构造一条 MIDI CC 表情事件，控制器号掩码至 7-bit，值钳制在 `0.0..=1.0`。
+    pub fn cc(tick: Tick, controller: u8, value: f32) -> Self {
+        let clean = if value.is_finite() {
+            value.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        Self {
+            tick,
+            kind: MidiFileExpressionKind::Cc {
+                controller: controller & 0x7F,
+            },
+            value: clean,
+        }
+    }
+
+    /// 构造一条 MIDI 弯音轮表情事件，值钳制在 `-1.0..=1.0`。
+    pub fn pitch_bend(tick: Tick, value: f32) -> Self {
+        let clean = if value.is_finite() {
+            value.clamp(-1.0, 1.0)
+        } else {
+            0.0
+        };
+        Self {
+            tick,
+            kind: MidiFileExpressionKind::PitchBend,
+            value: clean,
+        }
+    }
+}
+
 /// 标准 MIDI 文件中的单个音符轨道。
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq)]
 pub struct MidiFileTrack {
     pub name: String,
     pub notes: Vec<MidiFileNote>,
+    pub cc_events: Vec<MidiFileExpression>,
 }
 
 impl MidiFileTrack {
@@ -56,7 +113,15 @@ impl MidiFileTrack {
         Self {
             name: name.into(),
             notes,
+            cc_events: Vec::new(),
         }
+    }
+
+    /// 为当前轨道附带 CC 与弯音轮表情事件列表。
+    #[must_use]
+    pub fn with_cc_events(mut self, cc_events: Vec<MidiFileExpression>) -> Self {
+        self.cc_events = cc_events;
+        self
     }
 }
 
@@ -160,6 +225,7 @@ fn parse_track(
     let mut track_name: Option<String> = None;
     let mut active: BTreeMap<(u8, u8), (u64, Velocity)> = BTreeMap::new();
     let mut notes = Vec::new();
+    let mut cc_events = Vec::new();
     let mut finish =
         |key: u8, start_src: u64, end_src: u64, vel: Velocity| -> Result<(), MediaError> {
             let start = rescale_tick(start_src, ppq)?;
@@ -192,6 +258,16 @@ fn parse_track(
                             finish(k, prev_start, src_tick, prev_vel)?;
                         }
                     },
+                    MidiMessage::Controller { controller, value } => {
+                        let tick = rescale_tick(src_tick, ppq)?;
+                        let norm = f32::from(value.as_int()) / 127.0;
+                        cc_events.push(MidiFileExpression::cc(tick, controller.as_int(), norm));
+                    },
+                    MidiMessage::PitchBend { bend } => {
+                        let tick = rescale_tick(src_tick, ppq)?;
+                        let norm = decode_pitch_bend(bend);
+                        cc_events.push(MidiFileExpression::pitch_bend(tick, norm));
+                    },
                     _ => {},
                 }
             },
@@ -203,12 +279,38 @@ fn parse_track(
     for ((_, key), (start_src, vel)) in active {
         finish(key, start_src, src_tick, vel)?;
     }
-    if notes.is_empty() {
+    if notes.is_empty() && cc_events.is_empty() {
         return Ok(None);
     }
     notes.sort_by_key(|note| (note.start_tick, note.pitch.as_u8()));
+    cc_events.sort_by_key(|ev| ev.tick);
     let name = track_name.unwrap_or_else(|| format!("MIDI 轨道 {fallback_index}"));
-    Ok(Some(MidiFileTrack::new(name, notes)))
+    Ok(Some(
+        MidiFileTrack::new(name, notes).with_cc_events(cc_events),
+    ))
+}
+
+fn decode_pitch_bend(bend: PitchBend) -> f32 {
+    let raw = bend.0.as_int();
+    if raw < 8_192 {
+        (f32::from(raw) - 8_192.0) / 8_192.0
+    } else {
+        (f32::from(raw) - 8_192.0) / 8_191.0
+    }
+}
+
+fn encode_pitch_bend(value: f32) -> PitchBend {
+    let clean = if value.is_finite() {
+        value.clamp(-1.0, 1.0)
+    } else {
+        0.0
+    };
+    let raw = if clean < 0.0 {
+        (8_192.0 + clean * 8_192.0).round().clamp(0.0, 8_192.0) as u16
+    } else {
+        (8_192.0 + clean * 8_191.0).round().clamp(8_192.0, 16_383.0) as u16
+    };
+    PitchBend(u14::new(raw))
 }
 
 fn apply_meta(msg: MetaMessage<'_>, meta: &mut GlobalMeta, track_name: &mut Option<String>) {
@@ -260,8 +362,57 @@ fn build_meta_track(tempo: Tempo, time_sig: TimeSignature) -> Result<Track<'stat
     ])
 }
 
+enum ScheduledMidiEvent {
+    NoteOff { key: u7 },
+    Controller { controller: u7, value: u7 },
+    PitchBend { bend: PitchBend },
+    NoteOn { key: u7, vel: u7 },
+}
+
+impl ScheduledMidiEvent {
+    const fn order(&self) -> u8 {
+        match self {
+            Self::NoteOff { .. } => 0,
+            Self::Controller { .. } | Self::PitchBend { .. } => 1,
+            Self::NoteOn { .. } => 2,
+        }
+    }
+
+    fn into_message(self) -> MidiMessage {
+        match self {
+            Self::NoteOff { key } => MidiMessage::NoteOff {
+                key,
+                vel: u7::new(0),
+            },
+            Self::Controller { controller, value } => MidiMessage::Controller { controller, value },
+            Self::PitchBend { bend } => MidiMessage::PitchBend { bend },
+            Self::NoteOn { key, vel } => MidiMessage::NoteOn { key, vel },
+        }
+    }
+}
+
+fn encode_expression(expr: &MidiFileExpression) -> ScheduledMidiEvent {
+    match expr.kind {
+        MidiFileExpressionKind::Cc { controller } => {
+            let clean = if expr.value.is_finite() {
+                expr.value.clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            ScheduledMidiEvent::Controller {
+                controller: u7::new(controller & 0x7F),
+                value: u7::new((clean * 127.0).round() as u8),
+            }
+        },
+        MidiFileExpressionKind::PitchBend => ScheduledMidiEvent::PitchBend {
+            bend: encode_pitch_bend(expr.value),
+        },
+    }
+}
+
 fn build_note_track(track: &MidiFileTrack) -> Result<Track<'_>, MediaError> {
-    let mut scheduled: Vec<(u64, bool, u7, u7)> = Vec::with_capacity(track.notes.len() * 2);
+    let mut scheduled: Vec<(u64, ScheduledMidiEvent)> =
+        Vec::with_capacity(track.notes.len() * 2 + track.cc_events.len());
     for note in &track.notes {
         let key = u7::new(MidiPitch::new(note.pitch.as_u8())?.as_u8());
         let start = u64::try_from(note.start_tick.as_i64())
@@ -271,32 +422,35 @@ fn build_note_track(track: &MidiFileTrack) -> Result<Track<'_>, MediaError> {
             .checked_add(dur)
             .ok_or_else(|| midi_err("MIDI 音符结束刻溢出"))?;
         let vel = u7::new(((note.velocity.as_f32() * 127.0).round() as i32).clamp(1, 127) as u8);
-        scheduled.push((start, true, key, vel));
-        scheduled.push((end, false, key, u7::new(0)));
+        scheduled.push((start, ScheduledMidiEvent::NoteOn { key, vel }));
+        scheduled.push((end, ScheduledMidiEvent::NoteOff { key }));
+    }
+    for expr in &track.cc_events {
+        let tick = u64::try_from(expr.tick.as_i64())
+            .map_err(|_| midi_err("MIDI 表情事件时间刻不能为负数"))?;
+        scheduled.push((tick, encode_expression(expr)));
     }
 
-    // 同一刻优先发出 NoteOff（false < true），确保相邻同音高音符平滑衔接。
-    scheduled.sort_by_key(|ev| (ev.0, ev.1));
+    // 同一刻按 NoteOff (0) -> CC/PitchBend (1) -> NoteOn (2) 排序，确保踏板与弯音在起音前生效。
+    scheduled.sort_by_key(|(tick, ev)| (*tick, ev.order()));
 
     let channel = u4::new(0);
     let max_delta = u64::from(u28::max_value().as_int());
     let mut events = Vec::with_capacity(scheduled.len() + 2);
     events.push(meta_event(MetaMessage::TrackName(track.name.as_bytes())));
     let mut prev_tick = 0_u64;
-    for (tick, on, key, vel) in scheduled {
+    for (tick, ev) in scheduled {
         let diff = tick - prev_tick;
         if diff > max_delta {
             return Err(midi_err("相邻 MIDI 事件的时间间隔超过 SMF 28 位上限"));
         }
         prev_tick = tick;
-        let message = if on {
-            MidiMessage::NoteOn { key, vel }
-        } else {
-            MidiMessage::NoteOff { key, vel }
-        };
         events.push(TrackEvent {
             delta: u28::new(diff as u32),
-            kind: TrackEventKind::Midi { channel, message },
+            kind: TrackEventKind::Midi {
+                channel,
+                message: ev.into_message(),
+            },
         });
     }
     events.push(meta_event(MetaMessage::EndOfTrack));
