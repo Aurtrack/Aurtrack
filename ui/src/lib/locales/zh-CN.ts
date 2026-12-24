@@ -3,6 +3,7 @@
 import { ZH_CN_M6 } from './zh-CN-m6';
 import { ZH_CN_M7 } from './zh-CN-m7';
 import { ZH_CN_M8 } from './zh-CN-m8';
+import { ZH_CN_M9 } from './zh-CN-m9';
 
 export const zhCN = {
   // 应用与导航
@@ -523,6 +524,7 @@ export const zhCN = {
   ...ZH_CN_M6,
   ...ZH_CN_M7,
   ...ZH_CN_M8,
+  ...ZH_CN_M9,
 } as const;
 
 export type I18nDictionary = Record<keyof typeof zhCN, string>;

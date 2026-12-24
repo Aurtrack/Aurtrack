@@ -152,10 +152,14 @@ function handleDemoClipUpdate(
   args: Record<string, unknown>,
   dryRun: boolean,
 ): Record<string, unknown> {
+  if (args.clear_loop_length === true && args.loop_length !== undefined && args.loop_length !== null) {
+    throw new Error('请勿同时传入 loop_length 与 clear_loop_length: true');
+  }
   const trackId = String(args.track_id ?? '');
   const clipId = String(args.clip_id ?? '');
   const track = state.project.tracks.find((t) => t.id === trackId);
   if (!track) throw new Error(`轨道 ${trackId} 不存在`);
+  if (track.frozen) throw new Error(`轨道「${track.name}」已冻结，请先解冻后再编辑`);
   const clip = track.clips.find((c) => c.id === clipId);
   if (!clip) throw new Error(`片段 ${clipId} 不存在`);
 
@@ -184,15 +188,31 @@ function handleDemoClipUpdate(
       throw new Error('pitch_semitones 超出合法范围 [-24.0, 24.0]');
     }
   }
+  if (args.loop_length !== undefined && args.loop_length !== null) {
+    if (typeof args.loop_length !== 'number' || !Number.isFinite(args.loop_length) || args.loop_length < 1) {
+      throw new Error('loop_length 必须为大于等于 1 的有限正整数');
+    }
+  }
 
   const nextName = typeof args.name === 'string' && args.name.trim() ? args.name.trim() : clip.name;
   const nextStart = typeof args.start === 'number' && Number.isFinite(args.start) ? Math.max(0, Math.round(args.start)) : clip.start_tick;
   const nextDuration = typeof args.duration === 'number' && Number.isFinite(args.duration) ? Math.max(1, Math.round(args.duration)) : clip.duration_tick;
+  const nextMuted = typeof args.muted === 'boolean' ? args.muted : clip.muted;
+  const nextLoopEnabled = typeof args.loop_enabled === 'boolean' ? args.loop_enabled : clip.loop_enabled;
+  const nextLoopLength =
+    args.clear_loop_length === true
+      ? null
+      : typeof args.loop_length === 'number'
+        ? Math.max(1, Math.round(args.loop_length))
+        : clip.loop_length_tick;
 
   if (!dryRun) {
     clip.name = nextName;
     clip.start_tick = nextStart;
     clip.duration_tick = nextDuration;
+    clip.muted = nextMuted;
+    clip.loop_enabled = nextLoopEnabled;
+    clip.loop_length_tick = nextLoopLength;
     if (typeof args.source_offset_frames === 'number') clip.source_offset_frames = Math.max(0, Math.round(args.source_offset_frames));
     if (typeof args.gain === 'number') clip.gain = Math.max(0, Math.min(4, args.gain));
     if (typeof args.fade_in_frames === 'number') clip.fade_in_frames = Math.max(0, Math.round(args.fade_in_frames));
@@ -206,7 +226,16 @@ function handleDemoClipUpdate(
     state.revision += 1;
   }
 
-  return { track_id: trackId, clip_id: clipId, name: nextName, start: nextStart, duration: nextDuration };
+  return {
+    track_id: trackId,
+    clip_id: clipId,
+    name: nextName,
+    start: nextStart,
+    duration: nextDuration,
+    muted: nextMuted,
+    loop_enabled: nextLoopEnabled,
+    loop_length: nextLoopLength,
+  };
 }
 
 function assertValidBpm(bpm: unknown): number {

@@ -15,6 +15,7 @@
   import { updateAudioClipEdit } from '../lib/stores/dawM7';
   import { sliceAudioTransients } from '../lib/stores/dawM8';
   import { telemetry } from '../lib/stores/telemetry.svelte';
+  import ClipM9Controls from './ClipM9Controls.svelte';
   import NumberField from './NumberField.svelte';
 
   const RATE_PRESETS = [0.5, 1, 2] as const;
@@ -269,6 +270,8 @@
               </div>
             {/if}
           </div>
+
+          <ClipM9Controls {track} {clip} isFrozen={track.frozen} />
 
           {#if !isMidiClip(clip)}
             {#key clip.id}

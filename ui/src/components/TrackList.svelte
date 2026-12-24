@@ -4,13 +4,21 @@
   import type { TrackDto } from '../lib/bindings';
   import { daw } from '../lib/stores/daw.svelte';
   import { isMidiTrack } from '../lib/stores/dawHelpers';
+  import {
+    duplicateTrack,
+    reorderTrack,
+    resolveTrackColorHex,
+    setTrackColor,
+  } from '../lib/stores/dawM9';
   import { toggleTrackFreeze } from '../lib/stores/dawMidiFreeze';
   import { recording } from '../lib/stores/recording.svelte';
   import { meterPercent, telemetry } from '../lib/stores/telemetry.svelte';
+  import ColorSwatchMenu from './ColorSwatchMenu.svelte';
 
   let editingTrackId = $state<string | null>(null);
   let nameDraft = $state('');
   let freezingTrackId = $state<string | null>(null);
+  let trackOpBusy = $state(false);
 
   const tracks = $derived(daw.project?.tracks ?? []);
 
@@ -38,6 +46,27 @@
       await toggleTrackFreeze(track.id, track.frozen);
     } finally {
       if (freezingTrackId === track.id) freezingTrackId = null;
+    }
+  }
+
+  async function handleReorderTrack(trackId: string, toIndex: number): Promise<void> {
+    if (trackOpBusy) return;
+    trackOpBusy = true;
+    try {
+      await reorderTrack(trackId, toIndex);
+    } finally {
+      trackOpBusy = false;
+    }
+  }
+
+  async function handleDuplicateTrack(trackId: string): Promise<void> {
+    if (trackOpBusy) return;
+    trackOpBusy = true;
+    try {
+      const res = await duplicateTrack(trackId, true);
+      if (res?.track_id) daw.selectTrack(res.track_id);
+    } finally {
+      trackOpBusy = false;
     }
   }
 </script>
@@ -73,6 +102,7 @@
       {@const inputPeak = armed ? Math.max(telemetry.inputPeakLeft, telemetry.inputPeakRight) : 0}
       {@const midi = isMidiTrack(track)}
       {@const peak = telemetry.trackHolds[idx]}
+      {@const colorHex = resolveTrackColorHex(track.color)}
       <div
         class="track-card"
         class:selected
@@ -80,14 +110,16 @@
         class:frozen={track.frozen}
         class:midi-accent={midi}
         class:audio-accent={!midi}
+        style:border-left-color={colorHex ?? undefined}
         role="button"
         tabindex="0"
         onclick={() => daw.selectTrack(track.id)}
         onkeydown={(e) => {
-          if (e.key === 'Enter') daw.selectTrack(track.id);
+          if (e.key === 'Enter' && e.target === e.currentTarget) daw.selectTrack(track.id);
         }}
       >
         <div class="top-row">
+          <ColorSwatchMenu color={track.color} onSelect={(c) => void setTrackColor(track.id, c)} />
           <span class="badge" class:midi class:audio={!midi}>
             {midi ? daw.t('tracks.kind.midi') : daw.t('tracks.kind.audio')}
           </span>
@@ -124,17 +156,51 @@
             </button>
           {/if}
 
-          <button
-            type="button"
-            class="ghost icon-del"
-            title={daw.t('tracks.delete')}
-            onclick={(e) => {
-              e.stopPropagation();
-              void daw.deleteTrack(track.id);
-            }}
-          >
-            ×
-          </button>
+          <div class="row-actions">
+            <button
+              type="button"
+              class="ghost icon-act"
+              title={daw.t('track.moveUp')}
+              aria-label={daw.t('track.moveUp')}
+              disabled={idx === 0 || trackOpBusy}
+              onclick={(e) => {
+                e.stopPropagation();
+                void handleReorderTrack(track.id, idx - 1);
+              }}
+            >↑</button>
+            <button
+              type="button"
+              class="ghost icon-act"
+              title={daw.t('track.moveDown')}
+              aria-label={daw.t('track.moveDown')}
+              disabled={idx === tracks.length - 1 || trackOpBusy}
+              onclick={(e) => {
+                e.stopPropagation();
+                void handleReorderTrack(track.id, idx + 1);
+              }}
+            >↓</button>
+            <button
+              type="button"
+              class="ghost icon-act"
+              title={daw.t('track.duplicate')}
+              aria-label={daw.t('track.duplicate')}
+              disabled={trackOpBusy}
+              onclick={(e) => {
+                e.stopPropagation();
+                void handleDuplicateTrack(track.id);
+              }}
+            >⧉</button>
+            <button
+              type="button"
+              class="ghost icon-del"
+              title={daw.t('tracks.delete')}
+              aria-label={daw.t('tracks.delete')}
+              onclick={(e) => {
+                e.stopPropagation();
+                void daw.deleteTrack(track.id);
+              }}
+            >×</button>
+          </div>
         </div>
 
         <div class="bottom-row">
@@ -355,11 +421,10 @@
     font-size: 11px;
   }
 
-  .icon-del {
-    padding: 0 4px;
-    font-size: 12px;
-    color: var(--muted);
-  }
+  .row-actions { display: inline-flex; align-items: center; gap: 1px; flex-shrink: 0; }
+  .icon-act { min-width: 17px; height: 17px; padding: 0 3px; font-size: 10px; line-height: 1; color: var(--muted); }
+  .icon-act:hover:not(:disabled) { color: var(--blue-dark); border-color: var(--blue); background: var(--selected-tint); }
+  .icon-del { min-width: 17px; height: 17px; padding: 0 4px; font-size: 12px; line-height: 1; color: var(--muted); }
 
   .icon-del:hover {
     color: var(--danger);

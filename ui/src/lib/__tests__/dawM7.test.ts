@@ -56,6 +56,7 @@ function makeTrack(
     id,
     name: id,
     kind: 'audio',
+    color: null,
     mixer: { gain: 1, pan: 0, muted: false, solo: false },
     output_bus_id: opts?.outputBus ?? MASTER_BUS_ID,
     sends: (opts?.sends ?? []).map((target_bus_id) => ({ target_bus_id, gain: 0.5, pre_fader: false })),
@@ -73,6 +74,7 @@ function makeBus(
   return {
     id,
     name: id,
+    color: null,
     mixer: { gain: 1, pan: 0, muted: false, solo: false },
     output_bus_id: opts?.outputBus ?? MASTER_BUS_ID,
     sends: (opts?.sends ?? []).map((target_bus_id) => ({ target_bus_id, gain: 0.5, pre_fader: false })),

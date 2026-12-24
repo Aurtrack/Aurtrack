@@ -11,6 +11,7 @@ import type {
 } from './api';
 import type { BusDto, DesktopBootstrapDto, DeviceSlotDto } from './bindings';
 import { executeDemoM7Command, resetDemoM7Seq } from './demoM7';
+import { applyDemoColorUpdate } from './demoM9';
 
 const MASTER_BUS_ID = 'bus-master';
 
@@ -197,7 +198,8 @@ function makeDemoDeviceSlot(state: DesktopBootstrapDto, groupId: string, customN
     gui_open: false,
     params: [],
     sidechain_source: null,
-    has_sidechain_input: groupId === 'preset.fx.sidechain_compressor',
+    has_sidechain_input:
+      groupId === 'preset.fx.sidechain_compressor' || groupId === 'preset.fx.gate',
   };
 }
 
@@ -222,7 +224,13 @@ function handleDemoBusUpdate(
   dryRun: boolean,
 ): Record<string, unknown> {
   const busId = String(args.bus_id ?? '');
+  if (args.clear_color === true && args.color !== undefined) {
+    throw new Error('请勿同时传入 color 与 clear_color: true');
+  }
   if (busId === MASTER_BUS_ID) {
+    if (args.color !== undefined || args.clear_color === true) {
+      throw new Error('主总线不支持设置或清除标签色');
+    }
     if (!dryRun) {
       if (typeof args.gain === 'number') state.project.master.gain = args.gain;
       if (typeof args.pan === 'number') state.project.master.pan = args.pan;
@@ -243,6 +251,7 @@ function handleDemoBusUpdate(
       throw new Error('总线路由不能形成反馈环路');
     }
   }
+  const color = applyDemoColorUpdate(bus, args, dryRun, `总线 \`${busId}\``);
   if (!dryRun) {
     if (typeof args.name === 'string' && args.name.trim()) bus.name = args.name.trim();
     if (nextOut) bus.output_bus_id = nextOut;
@@ -252,7 +261,7 @@ function handleDemoBusUpdate(
     if (typeof args.solo === 'boolean') bus.mixer.solo = args.solo;
     state.revision += 1;
   }
-  return { bus_id: busId };
+  return { bus_id: busId, color };
 }
 
 function handleDemoBusSendSet(
@@ -429,6 +438,7 @@ function handleDemoExtensionRun(
       const mkBus = (name: string, devices: DeviceSlotDto[] = []): BusDto => ({
         id: `bus-demo-${++demoSeq}`,
         name,
+        color: null,
         mixer: { gain: 1, pan: 0, muted: false, solo: false },
         output_bus_id: MASTER_BUS_ID,
         sends: [],

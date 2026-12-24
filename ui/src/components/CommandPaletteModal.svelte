@@ -11,9 +11,11 @@
   import type { I18nKey } from '../lib/i18n';
   import { daw } from '../lib/stores/daw.svelte';
   import { fuzzyMatch } from '../lib/stores/dawM6';
+  import { duplicateClip, duplicateTrack, setProjectAutoCrossfade } from '../lib/stores/dawM9';
   import { exportMidiFile, importMidiFile } from '../lib/stores/dawMidiFreeze';
   import { extensionsStore } from '../lib/stores/extensions.svelte';
   import { presetsStore } from '../lib/stores/presets.svelte';
+  import { shortcutHelp } from '../lib/stores/shortcutHelp.svelte';
   import { templatePicker } from '../lib/stores/templatePicker.svelte';
   import ExtensionParamForm from './ExtensionParamForm.svelte';
 
@@ -33,6 +35,10 @@
 
   const QUICK_ACTIONS: readonly QuickActionItem[] = [
     { id: 'new-from-template', labelKey: 'menu.newFromTemplate', keywords: 'template new project 模板 新建 工程', shortcut: 'Ctrl+N', run: () => templatePicker.openModal() },
+    { id: 'shortcuts-help', labelKey: 'menu.shortcuts', keywords: 'shortcuts keyboard help keymap 快捷键 速查 帮助', shortcut: '?', run: () => shortcutHelp.openModal() },
+    { id: 'toggle-auto-crossfade', labelKey: 'menu.autoCrossfade', keywords: 'auto crossfade xfade overlap audio fade 自动 交叉 淡变', run: () => { if (daw.project) void setProjectAutoCrossfade(!daw.project.auto_crossfade); } },
+    { id: 'duplicate-track', labelKey: 'track.duplicate', keywords: 'duplicate clone copy track 复制 轨道', run: () => { if (daw.selectedTrack) void duplicateTrack(daw.selectedTrack.id, true); } },
+    { id: 'duplicate-clip', labelKey: 'clip.m9.duplicate', keywords: 'duplicate clone copy clip region 复制 片段', shortcut: 'Ctrl+D', run: () => { const ctx = daw.selectedClipContext; if (ctx) void duplicateClip(ctx.track.id, ctx.clip.id); } },
     { id: 'new-midi', labelKey: 'palette.action.newMidiTrack', keywords: 'midi track create new 音轨 轨道', run: () => void daw.createTrack('midi') },
     { id: 'new-audio', labelKey: 'palette.action.newAudioTrack', keywords: 'audio track create new 音频 轨道', run: () => void daw.createTrack('audio') },
     { id: 'new-bus', labelKey: 'palette.action.newBus', keywords: 'bus mix aux create 总线 混音', run: () => void daw.createBus() },
@@ -81,6 +87,7 @@
   $effect(() => {
     const open = extensionsStore.paletteOpen;
     if (open && !prevOpen) {
+      shortcutHelp.closeModal();
       query = '';
       activeIndex = 0;
       selectedExt = null;

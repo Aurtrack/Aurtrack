@@ -4,7 +4,7 @@
   import type { AutomationPointOverride, AutomationPointRef } from '../lib/canvas/drawAutomation';
   import { LANE_LABEL_H, drawTimelineCanvas } from '../lib/canvas/drawTimeline';
   import {
-    hitTestFadeHandle, type FadeEdge, type TimelineFadePreview,
+    drawTimelineAutoCrossfades, hitTestFadeHandle, type FadeEdge, type TimelineFadePreview,
   } from '../lib/canvas/drawTimelineClips';
   import { hitTestMarkerFlag, type TimelineMarkerPreview } from '../lib/canvas/drawTimelineMarkers';
   import {
@@ -30,6 +30,7 @@
   import {
     MARKER_COLOR_TAGS, createMarker, deleteMarker, splitSelectedClipAtPlayhead, updateMarker,
   } from '../lib/stores/dawM5Editing';
+  import { duplicateClip, toggleClipMute } from '../lib/stores/dawM9';
   import { telemetry } from '../lib/stores/telemetry.svelte';
   import AutomationLaneControls from './AutomationLaneControls.svelte';
   import ProgressScrubber from './ProgressScrubber.svelte';
@@ -149,6 +150,11 @@
       emptyText: daw.t('timeline.empty'), autoEmptyText: daw.t('automation.empty'),
       requestTile: (assetId, level, startBin, count) => daw.requestWaveformTile(assetId, level, startBin, count),
     });
+    drawTimelineAutoCrossfades({
+      ctx, width: viewportW, height: viewportH, project: proj, pxPerTick, scrollX, scrollY,
+      rulerHeight: RULER_HEIGHT, laneLabelHeight: LANE_LABEL_H, rows: layout.rows,
+      autoCrossfade: proj.auto_crossfade, dragPreview: dragState?.kind === 'clip' ? dragState.preview : null,
+    });
     ctx.restore();
   });
 
@@ -188,11 +194,39 @@
     if (mx < 24 || mx > viewportW - 24) scrollX = Math.max(0, target.tick * pxPerTick - viewportW * 0.25);
   }
 
+  async function handleDuplicateClip(): Promise<void> {
+    const selected = daw.selectedClipContext;
+    if (!selected || selected.track.frozen) return;
+    const res = await duplicateClip(selected.track.id, selected.clip.id);
+    if (res?.clip_id) {
+      daw.selectClip(selected.track.id, res.clip_id);
+      daw.showToast(daw.t('clip.m9.toastDuplicated', { name: res.name }), 'success');
+    }
+  }
+
   function handleKeyDown(event: KeyboardEvent): void {
-    if (event.defaultPrevented || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
-    if (isEditableElement(event.target)) return;
+    if (event.defaultPrevented || event.altKey || isEditableElement(event.target)) return;
+    const mod = event.ctrlKey || event.metaKey;
+    if (mod) {
+      if (!event.shiftKey && event.key.toLowerCase() === 'd') {
+        const selected = daw.selectedClipContext;
+        if (selected && !selected.track.frozen) {
+          event.preventDefault();
+          if (!event.repeat) void handleDuplicateClip();
+        }
+      }
+      return;
+    }
+    if (event.repeat) return;
     if (event.code === 'KeyS') { event.preventDefault(); handleSplitClip(); }
     else if (event.code === 'KeyM') { event.preventDefault(); handleAddMarker(); }
+    else if (!event.shiftKey && (event.key === '0' || event.code === 'Digit0' || event.code === 'Numpad0')) {
+      const selected = daw.selectedClipContext;
+      if (selected && !selected.track.frozen) {
+        event.preventDefault();
+        void toggleClipMute(selected.track.id, selected.clip.id, selected.clip.muted);
+      }
+    }
   }
 
   function toggleSelectedTrackAuto(): void {

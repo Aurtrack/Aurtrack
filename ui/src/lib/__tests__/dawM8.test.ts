@@ -76,9 +76,9 @@ afterEach(() => {
 });
 
 describe('M8 演示内置预设目录', () => {
-  it('包含全部 17 项透明预设且 preset.drum.kit 紧随 preset.drum.kick 之后', () => {
+  it('包含全部 22 项透明预设且 preset.drum.kit 紧随 preset.drum.kick 之后', () => {
     const presets = createDemoBootstrap().built_in_presets;
-    expect(presets).toHaveLength(17);
+    expect(presets).toHaveLength(22);
     const kickIdx = presets.findIndex((p) => p.group_id === 'preset.drum.kick');
     const kitIdx = presets.findIndex((p) => p.group_id === 'preset.drum.kit');
     expect(kickIdx).toBeGreaterThanOrEqual(0);

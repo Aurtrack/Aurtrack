@@ -4,10 +4,12 @@
   import type { I18nKey, Locale } from '../lib/i18n';
   import { isEditableElement } from '../lib/math/keyboardPiano';
   import { daw } from '../lib/stores/daw.svelte';
+  import { setProjectAutoCrossfade } from '../lib/stores/dawM9';
   import { exportMidiFile, importMidiFile } from '../lib/stores/dawMidiFreeze';
   import { extensionsStore } from '../lib/stores/extensions.svelte';
   import { layout } from '../lib/stores/layout.svelte';
   import { presetsStore } from '../lib/stores/presets.svelte';
+  import { shortcutHelp } from '../lib/stores/shortcutHelp.svelte';
   import { templatePicker } from '../lib/stores/templatePicker.svelte';
 
   type MenuId = 'file' | 'edit' | 'render' | 'view' | 'help';
@@ -62,30 +64,45 @@
   function openTemplatePicker(): void {
     openMenu = null;
     if (!extensionsStore.running) extensionsStore.closePalette();
+    shortcutHelp.closeModal();
     templatePicker.openModal();
   }
 
-  function handleCtrlNew(event: KeyboardEvent): void {
+  function openShortcutHelp(): void {
+    openMenu = null;
+    if (!extensionsStore.running) extensionsStore.closePalette();
+    shortcutHelp.openModal();
+  }
+
+  function handleWindowKeydown(event: KeyboardEvent): void {
     if (event.defaultPrevented) return;
-    if (
-      !(event.ctrlKey || event.metaKey) ||
-      event.altKey ||
-      event.shiftKey ||
-      event.key.toLowerCase() !== 'n'
-    ) {
-      return;
-    }
     if (isEditableElement(event.target) || isEditableElement(document.activeElement)) {
       return;
     }
-    event.preventDefault();
-    if (!event.repeat && !templatePicker.open) {
-      openTemplatePicker();
+    if (
+      (event.ctrlKey || event.metaKey) &&
+      !event.altKey &&
+      !event.shiftKey &&
+      event.key.toLowerCase() === 'n'
+    ) {
+      event.preventDefault();
+      if (!event.repeat && !templatePicker.open) {
+        openTemplatePicker();
+      }
+      return;
+    }
+    if (!event.ctrlKey && !event.metaKey && !event.altKey && event.key === '?') {
+      event.preventDefault();
+      if (!event.repeat) {
+        openMenu = null;
+        if (!shortcutHelp.open && !extensionsStore.running) extensionsStore.closePalette();
+        shortcutHelp.toggle();
+      }
     }
   }
 </script>
 
-<svelte:window onkeydown={handleCtrlNew} />
+<svelte:window onkeydown={handleWindowKeydown} />
 
 <nav class="top-menu" aria-label={daw.t('menu.label')}>
   {#each MENUS as menu}
@@ -196,6 +213,20 @@
             <button
               type="button"
               class="menu-item"
+              role="menuitemcheckbox"
+              aria-checked={Boolean(daw.project?.auto_crossfade)}
+              disabled={!daw.project}
+              onclick={() => run(() => {
+                if (daw.project) void setProjectAutoCrossfade(!daw.project.auto_crossfade);
+              })}
+            >
+              <span>{daw.t('menu.autoCrossfade')}</span>
+              {#if daw.project?.auto_crossfade}<span class="menu-check">✓</span>{/if}
+            </button>
+            <div class="menu-separator"></div>
+            <button
+              type="button"
+              class="menu-item"
               role="menuitem"
               onclick={() => run(() => extensionsStore.openPalette())}
             >
@@ -238,6 +269,10 @@
               {#if daw.locale === 'en'}<span class="menu-check">✓</span>{/if}
             </button>
           {:else}
+            <button type="button" class="menu-item" role="menuitem" onclick={() => run(openShortcutHelp)}>
+              <span>{daw.t('menu.shortcuts')}</span>
+            </button>
+            <div class="menu-separator"></div>
             <div class="menu-label">{daw.t('menu.about')}</div>
             <div class="menu-note">{daw.t('menu.version')}</div>
             <div class="menu-note">{daw.t('menu.license')}</div>

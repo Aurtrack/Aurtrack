@@ -6,12 +6,15 @@
   import { formatDb, formatPan } from '../lib/math/timelineMath';
   import { daw } from '../lib/stores/daw.svelte';
   import { MASTER_BUS_ID } from '../lib/stores/dawHelpers';
+  import { resolveTrackColorHex, setBusColor, setTrackColor } from '../lib/stores/dawM9';
   import { telemetry, type StereoPeakHold } from '../lib/stores/telemetry.svelte';
+  import ColorSwatchMenu from './ColorSwatchMenu.svelte';
 
   interface Props {
     stripKind: 'midi' | 'audio' | 'bus' | 'master';
     name: string;
     mixer: MixerDto;
+    color?: string | null;
     selected?: boolean;
     peakHold?: StereoPeakHold;
     buses?: BusDto[];
@@ -24,6 +27,7 @@
     onCommitMixer: (patch: { gain?: number; pan?: number; muted?: boolean; solo?: boolean }, gestureId?: string) => Promise<unknown>;
     onOutputBusChange?: (busId: string) => void;
     onSetSend?: (targetBus: string, opts: { gain?: number; pre_fader?: boolean; remove?: boolean }) => void;
+    onColorChange?: (color: string | null) => void;
     onDelete?: () => void;
   }
 
@@ -31,6 +35,7 @@
     stripKind,
     name,
     mixer,
+    color,
     selected = false,
     peakHold,
     buses = [],
@@ -43,6 +48,7 @@
     onCommitMixer,
     onOutputBusChange,
     onSetSend,
+    onColorChange,
     onDelete,
   }: Props = $props();
 
@@ -52,6 +58,24 @@
   const displayed = $derived(liveVal ?? { gain: mixer.gain, pan: mixer.pan });
   const isTrack = $derived(stripKind === 'midi' || stripKind === 'audio');
   const canRoute = $derived(isTrack || stripKind === 'bus');
+  const resolvedTrack = $derived.by(() => {
+    if (!isTrack) return null;
+    const list = daw.project?.tracks ?? [];
+    return list.find((t) => t.mixer === mixer) ?? list.find((t) => t.sends === sends && t.name === name) ?? list.find((t) => t.name === name) ?? null;
+  });
+  const resolvedBus = $derived.by(() => {
+    if (stripKind !== 'bus') return null;
+    const list = allBuses ?? daw.project?.buses ?? [];
+    return list.find((b) => b.mixer === mixer) ?? list.find((b) => b.sends === sends && b.name === name) ?? list.find((b) => b.name === name) ?? null;
+  });
+  const resolvedColor = $derived(
+    stripKind === 'master' ? null : color !== undefined ? color : isTrack ? (resolvedTrack?.color ?? null) : (resolvedBus?.color ?? null),
+  );
+  const colorHex = $derived(resolveTrackColorHex(resolvedColor));
+  const canEditColor = $derived(
+    stripKind !== 'master'
+      && (Boolean(onColorChange) || (isTrack && resolvedTrack !== null) || (stripKind === 'bus' && resolvedBus !== null && resolvedBus.id !== MASTER_BUS_ID)),
+  );
   const availableBuses = $derived.by(() => {
     const used = new Set(sends.map((s) => s.target_bus_id));
     return buses.filter((b) => !used.has(b.id));
@@ -103,6 +127,18 @@
     void session.commit();
   }
 
+  function handleColorSelect(nextColor: string | null): void {
+    if (onColorChange) {
+      onColorChange(nextColor);
+      return;
+    }
+    if (isTrack && resolvedTrack) {
+      void setTrackColor(resolvedTrack.id, nextColor);
+    } else if (stripKind === 'bus' && resolvedBus && resolvedBus.id !== MASTER_BUS_ID) {
+      void setBusColor(resolvedBus.id, nextColor);
+    }
+  }
+
   function handleStripClick(event: MouseEvent): void {
     const target = event.target as HTMLElement | null;
     if (target?.closest('input, select, button')) return;
@@ -113,8 +149,10 @@
 <div
   class="strip"
   class:selected
+  class:has-color={Boolean(colorHex)}
   class:bus-strip={stripKind === 'bus'}
   class:master-strip={stripKind === 'master'}
+  style:border-top-color={colorHex ?? undefined}
   role="button"
   tabindex="0"
   onclick={handleStripClick}
@@ -123,6 +161,9 @@
   }}
 >
   <div class="strip-head">
+    {#if canEditColor}
+      <ColorSwatchMenu color={resolvedColor} onSelect={handleColorSelect} />
+    {/if}
     <span class="badge" class:midi={stripKind === 'midi' || stripKind === 'master'} class:audio={stripKind === 'audio' || stripKind === 'bus'}>
       {badgeText()}
     </span>
@@ -306,12 +347,13 @@
     gap: 6px;
   }
 
+  .strip.has-color { border-top-width: 3px; padding-top: 6px; }
   .strip.selected { border-color: var(--blue); background: var(--selected-tint); }
   .bus-strip { background: #f3faf9; border-color: rgba(15, 118, 110, 0.55); }
   .master-strip { margin-left: auto; background: #eef2fa; border-color: var(--blue); }
   .master-strip.selected { background: var(--selected-tint); box-shadow: inset 0 0 0 1px var(--blue); }
 
-  .strip-head { display: flex; align-items: center; gap: 5px; }
+  .strip-head { display: flex; align-items: center; gap: 4px; }
   .strip-name { flex: 1; font-weight: 600; font-size: 11px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
   .master-fx-row { display: flex; align-items: center; justify-content: center; }

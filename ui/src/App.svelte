@@ -8,6 +8,7 @@
   import PresetBrowserModal from './components/PresetBrowserModal.svelte';
   import RenderModal from './components/RenderModal.svelte';
   import SheetHeader from './components/SheetHeader.svelte';
+  import ShortcutHelpModal from './components/ShortcutHelpModal.svelte';
   import TemplatePickerModal from './components/TemplatePickerModal.svelte';
   import { attachGlobalShortcuts } from './lib/shortcuts';
   import { daw } from './lib/stores/daw.svelte';
@@ -134,6 +135,7 @@
   </div>
 
   <TemplatePickerModal />
+  <ShortcutHelpModal />
   <PresetBrowserModal />
   <PluginBrowserModal />
   <RenderModal />

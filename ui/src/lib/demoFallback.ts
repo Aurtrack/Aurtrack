@@ -32,19 +32,21 @@ import {
   recoverDemoAutosaveState,
   resetDemoM8Seq,
 } from './demoM8';
+import { executeDemoM9Command, resetDemoM9Seq } from './demoM9';
 
 export { createDemoExtensions };
 
 export function resetDemoBootstrapState(): void {
   resetDemoM6State();
   resetDemoM8Seq();
+  resetDemoM9Seq();
 }
 
 const mkPreset = (
   group_id: string, name: string, description: string, category: 'instrument' | 'effect', node_count: number,
 ): PresetSummaryDto => ({ group_id, name, description, category, node_count });
 
-/** 与 Rust `built_in_preset_summaries` 100% 对齐的 17 项内置透明预设（乐器在前、效果器在后）。 */
+/** 与 Rust `built_in_preset_summaries` 100% 对齐的 22 项内置透明预设（乐器在前、效果器在后）。 */
 const DEMO_PRESETS: PresetSummaryDto[] = [
   mkPreset('preset.piano.transparent', '透明多泛音钢琴', '8 阶非谐性泛音重复区钢琴，公开节点原语直出立体声', 'instrument', 14),
   mkPreset('preset.synth.basic', '基础减法合成器', '锯齿波与失谐副正弦减法合成器，内置低通滤波与 ADSR 包络', 'instrument', 8),
@@ -53,15 +55,20 @@ const DEMO_PRESETS: PresetSummaryDto[] = [
   mkPreset('preset.synth.pad', '透明宽声场铺底', '4 阶重复区失谐锯齿/三角波宽声场铺底，配立体声低通与 M/S 宽度控制', 'instrument', 16),
   mkPreset('preset.drum.kick', '透明合成底鼓', '指数音高扫描正弦主体叠加带通噪声敲击瞬态与软削波驱动的透明合成底鼓', 'instrument', 18),
   mkPreset('preset.drum.kit', '透明合成鼓组', '按 GM 音高分区的透明合成鼓组（底鼓、军鼓、闭镲与开镲），全由公开原语拼装', 'instrument', 50),
+  mkPreset('preset.synth.pluck', '透明拨弦合成器', '5 阶谐波正弦重复区叠加拨片瞬态噪声，配明亮度低通滤波的透明拨弦合成器', 'instrument', 37),
   mkPreset('preset.sampler.basic', '基础立体声采样器', '立体声音频采样回放乐器，支持根频映射与包络调制', 'instrument', 6),
   mkPreset('preset.fx.eq3', '透明三段参数均衡器', '双声道独立三段 RBJ 参数均衡器（低架、中频峰值、高架）', 'effect', 10),
   mkPreset('preset.fx.compressor', '透明立体声压缩器', '立体声联动软拐点前馈压缩器，支持干湿平行混合与补偿增益', 'effect', 9),
   mkPreset('preset.fx.sidechain_compressor', '透明侧链压缩器', '支持外部轨道或总线侧链触发的立体声压缩器，适用于底鼓闪避与动态避让', 'effect', 10),
+  mkPreset('preset.fx.limiter', '透明母带限制器', '立体声峰值母带限制器，支持输入驱动、输出上限、释放时间与干湿比', 'effect', 7),
+  mkPreset('preset.fx.gate', '透明噪声门', '支持外部侧链触发的立体声噪声门，配备保持时间、衰减深度与干湿比', 'effect', 8),
   mkPreset('preset.fx.saturator', '透明温暖饱和器', '前级增益驱动双声道双曲正切软削波，配高频音色低通滤波与干湿比', 'effect', 8),
+  mkPreset('preset.fx.bitcrusher', '透明降采样破碎器', '位深量化与降采样破碎效果器，串联双声道音色低通滤波与干湿混合', 'effect', 13),
   mkPreset('preset.fx.lowpass', '立体声低通滤波', '双声道独立二阶低通滤波器，可调截止频率与共振 Q 值', 'effect', 5),
   mkPreset('preset.fx.delay', '立体声反馈延迟', '立体声反馈延迟效果器，支持延迟时间、反馈量与干湿比', 'effect', 7),
   mkPreset('preset.fx.reverb', '透明多抽头立体声混响', '6 阶重复区错峰反馈梳状延迟混响，内置高频低通阻尼与干湿比', 'effect', 14),
   mkPreset('preset.fx.chorus', '透明立体声合唱', '反相双正弦 LFO 调制双路短延迟合唱效果器，支持速率深度与干湿比', 'effect', 11),
+  mkPreset('preset.fx.phaser', '透明四级移相器', '4 阶全通滤波重复区级联反相立体声 LFO 扫频移相器，支持中心频率与共振 Q 值', 'effect', 30),
   mkPreset('preset.fx.gain', '立体声增益', '透明立体声线性增益级，零染色调整轨道与总线电平', 'effect', 3),
 ];
 
@@ -94,12 +101,14 @@ export function createDemoBootstrap(): DesktopBootstrapDto {
       loop_enabled: true,
       loop_start_tick: 0,
       loop_end_tick: 3840 * 4,
+      auto_crossfade: true,
       master: { gain: 1, pan: 0, muted: false, solo: false },
       master_devices: [],
       buses: [
         {
           id: 'bus-reverb-aux',
           name: '空间延迟总线',
+          color: null,
           mixer: { gain: 0.72, pan: 0, muted: false, solo: false },
           output_bus_id: 'bus-master',
           sends: [],
@@ -127,6 +136,7 @@ export function createDemoBootstrap(): DesktopBootstrapDto {
           id: 'trk-demo-piano',
           name: '主奏钢琴',
           kind: 'midi',
+          color: null,
           mixer: { gain: 0.88, pan: -0.08, muted: false, solo: false },
           output_bus_id: 'bus-master',
           sends: [{ target_bus_id: 'bus-reverb-aux', gain: 0.28, pre_fader: false }],
@@ -154,6 +164,9 @@ export function createDemoBootstrap(): DesktopBootstrapDto {
               kind: 'midi',
               start_tick: 0,
               duration_tick: 3840 * 4,
+              muted: false,
+              loop_enabled: false,
+              loop_length_tick: null,
               asset_id: null,
               source_offset_frames: null,
               gain: null,
@@ -184,6 +197,7 @@ export function createDemoBootstrap(): DesktopBootstrapDto {
           id: 'trk-demo-audio',
           name: '鼓组循环',
           kind: 'audio',
+          color: null,
           mixer: { gain: 0.82, pan: 0, muted: false, solo: false },
           output_bus_id: 'bus-master',
           sends: [],
@@ -211,6 +225,9 @@ export function createDemoBootstrap(): DesktopBootstrapDto {
               kind: 'audio',
               start_tick: 0,
               duration_tick: 3840 * 4,
+              muted: false,
+              loop_enabled: false,
+              loop_length_tick: null,
               notes: [],
               cc_events: [],
               asset_id: 'asset-demo-drums',
@@ -499,7 +516,7 @@ export function getDemoBootstrapState(): DesktopBootstrapDto {
   return readDemoBootstrapState(createDemoBootstrap);
 }
 
-/** 在浏览器预览模式下尝试执行受支持的 M6/M7/M8 演示命令；未覆盖的命令返回 `null`。 */
+/** 在浏览器预览模式下尝试执行受支持的 M6/M7/M8/M9 演示命令；未覆盖的命令返回 `null`。 */
 export function executeDemoCommand<T = Record<string, unknown>>(
   cmd: string,
   args: Record<string, unknown>,
@@ -509,8 +526,10 @@ export function executeDemoCommand<T = Record<string, unknown>>(
   if (m6OrM7) return m6OrM7;
   const state = ensureDemoState(createDemoBootstrap);
   const m8 = executeDemoM8Command(state, cmd, args, dryRun);
-  if (!m8) return null;
-  return { ok: true, data: m8.data as T, revision: state.revision, dry_run: dryRun };
+  if (m8) return { ok: true, data: m8.data as T, revision: state.revision, dry_run: dryRun };
+  const m9 = executeDemoM9Command(state, cmd, args, dryRun);
+  if (!m9) return null;
+  return { ok: true, data: m9.data as T, revision: state.revision, dry_run: dryRun };
 }
 
 /** 浏览器预览模式下注入或清除模拟崩溃恢复快照（供界面预览与单元测试使用）。 */

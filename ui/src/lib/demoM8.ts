@@ -102,15 +102,16 @@ function handleMidiCcDelete(state: DesktopBootstrapDto, args: Record<string, unk
 const mkDev = (groupId: string, name: string, polyphony: number | null = null, scTrack?: string): DeviceSlotDto => ({
   id: `dev-tpl-${++demoM8Seq}`, kind: 'node_group', name, bypassed: false, group_id: groupId, polyphony,
   plugin_path: null, plugin_id: null, has_gui: false, gui_open: false, params: [],
-  sidechain_source: scTrack ? { kind: 'track', id: scTrack, pre_fader: true } : null, has_sidechain_input: groupId === 'preset.fx.sidechain_compressor',
+  sidechain_source: scTrack ? { kind: 'track', id: scTrack, pre_fader: true } : null, has_sidechain_input: groupId === 'preset.fx.sidechain_compressor' || groupId === 'preset.fx.gate',
 });
 const mkMidiClip = (id: string, name: string, start: number, duration: number, notes: NoteDto[]): ClipDto => ({
-  id, name, kind: 'midi', start_tick: start, duration_tick: duration, notes, cc_events: [], asset_id: null, source_offset_frames: null,
+  id, name, kind: 'midi', start_tick: start, duration_tick: duration, muted: false, loop_enabled: false, loop_length_tick: null,
+  notes, cc_events: [], asset_id: null, source_offset_frames: null,
   gain: null, fade_in_frames: null, fade_out_frames: null, fade_in_curve: null, fade_out_curve: null, reversed: false, playback_rate: 1, pitch_semitones: 0, preserve_pitch: false,
 });
-const mkBus = (id: string, name: string, devices: DeviceSlotDto[] = []): BusDto => ({ id, name, mixer: { gain: 1, pan: 0, muted: false, solo: false }, output_bus_id: MASTER_BUS_ID, sends: [], devices });
+const mkBus = (id: string, name: string, devices: DeviceSlotDto[] = []): BusDto => ({ id, name, color: null, mixer: { gain: 1, pan: 0, muted: false, solo: false }, output_bus_id: MASTER_BUS_ID, sends: [], devices });
 const mkTrack = (id: string, name: string, devices: DeviceSlotDto[], clips: ClipDto[], out = MASTER_BUS_ID, sends: TrackDto['sends'] = []): TrackDto => ({
-  id, name, kind: 'midi', mixer: { gain: 0.85, pan: 0, muted: false, solo: false }, output_bus_id: out, sends, devices, clips, frozen: false, freeze_frames: null,
+  id, name, kind: 'midi', color: null, mixer: { gain: 0.85, pan: 0, muted: false, solo: false }, output_bus_id: out, sends, devices, clips, frozen: false, freeze_frames: null,
 });
 
 function handleSliceTransients(state: DesktopBootstrapDto, args: Record<string, unknown>, dryRun: boolean): Record<string, unknown> {
@@ -210,7 +211,7 @@ function handleCreateFromTemplate(state: DesktopBootstrapDto, args: Record<strin
     state.project = {
       ...state.project, id: `proj-tpl-${++demoM8Seq}`, name: projectName, tempo_bpm: tpl.bpm,
       time_sig_num: tpl.time_sig_num, time_sig_den: tpl.time_sig_den, length_ticks: lengthTicks,
-      loop_enabled: templateId !== 'empty', loop_start_tick: 0, loop_end_tick: FOUR_BARS,
+      loop_enabled: templateId !== 'empty', loop_start_tick: 0, loop_end_tick: FOUR_BARS, auto_crossfade: true,
       master: { gain: 1, pan: 0, muted: false, solo: false }, master_devices: masterDevices, buses, tracks,
       assets: [], automation: [], markers: [], tempo_events: [], time_sig_events: [],
     };
