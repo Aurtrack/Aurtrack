@@ -8,6 +8,8 @@ pub mod cmd_ids {
     pub const SYSTEM_PROJECT_SCHEMA: &str = "system.project_schema";
 
     pub const PROJECT_CREATE: &str = "project.create";
+    pub const PROJECT_TEMPLATES: &str = "project.templates";
+    pub const PROJECT_CREATE_FROM_TEMPLATE: &str = "project.create_from_template";
     pub const PROJECT_SUMMARY: &str = "project.summary";
     pub const PROJECT_QUERY: &str = "project.query";
     pub const PROJECT_UPDATE: &str = "project.update";
@@ -58,11 +60,16 @@ pub mod cmd_ids {
     pub const CLIP_DELETE: &str = "clip.delete";
     pub const CLIP_UPDATE: &str = "clip.update";
     pub const CLIP_SPLIT: &str = "clip.split";
+    pub const CLIP_SLICE_TRANSIENTS: &str = "clip.slice_transients";
 
     pub const NOTE_ADD: &str = "note.add";
     pub const NOTE_UPDATE: &str = "note.update";
     pub const NOTE_DELETE: &str = "note.delete";
     pub const NOTE_QUANTIZE: &str = "note.quantize";
+
+    pub const MIDI_CC_ADD: &str = "midi_cc.add";
+    pub const MIDI_CC_UPDATE: &str = "midi_cc.update";
+    pub const MIDI_CC_DELETE: &str = "midi_cc.delete";
 
     pub const MARKER_CREATE: &str = "marker.create";
     pub const MARKER_UPDATE: &str = "marker.update";

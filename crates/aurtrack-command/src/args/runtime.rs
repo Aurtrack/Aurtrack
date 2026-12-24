@@ -1,6 +1,8 @@
 use std::collections::BTreeMap;
 
-use aurtrack_core::{BusId, GroupId, MidiPitch, NodeId, SampleRate, Tick, TrackId, Velocity};
+use aurtrack_core::{
+    BusId, ClipId, GroupId, MidiPitch, NodeId, SampleRate, Tick, TrackId, Velocity,
+};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -287,4 +289,39 @@ pub struct ExtensionRunArgs {
     /// 可选播放头音乐刻位置，供扩展上下文读取。
     #[serde(default)]
     pub playhead_tick: Option<Tick>,
+}
+
+/// `clip.slice_transients` 参数（运行时路由）：检测音频片段瞬态并按灵敏度切分或生成 MIDI 节奏片段。
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ClipSliceTransientsArgs {
+    /// 目标音频轨道 ID。
+    pub track_id: TrackId,
+    /// 目标音频片段 ID。
+    pub clip_id: ClipId,
+    /// 可选瞬态检测灵敏度（越高越容易触发切点）。
+    #[serde(default)]
+    pub sensitivity: Option<f32>,
+    /// 可选相邻瞬态最小时间间隔（毫秒）。
+    #[serde(default)]
+    pub min_gap_ms: Option<f64>,
+    /// 可选切分模式（`"split_clips"` 或 `"create_midi_groove"`，缺省 `"split_clips"`）。
+    #[serde(default)]
+    pub mode: Option<String>,
+}
+
+/// `project.templates` 参数（运行时路由）：列出全部可用内置工程模板摘要目录。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectTemplatesArgs {}
+
+/// `project.create_from_template` 参数（运行时路由）：基于指定内置工程模板创建并初始化新工程。
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectCreateFromTemplateArgs {
+    /// 目标内置工程模板稳定标识。
+    pub template_id: String,
+    /// 可选覆盖新工程显示名称；缺省沿用模板默认工程名。
+    #[serde(default)]
+    pub name: Option<String>,
 }

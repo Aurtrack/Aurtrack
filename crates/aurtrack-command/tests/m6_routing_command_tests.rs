@@ -77,9 +77,9 @@ fn add_lane(s: &mut DocumentSession, id: &str, target_json: &str) {
 }
 
 #[test]
-fn m6_registry_90_unique_ids_mcp_names_and_schemas() {
+fn m6_registry_96_unique_ids_mcp_names_and_schemas() {
     let entries = registry();
-    assert_eq!(entries.len(), 90);
+    assert_eq!(entries.len(), 96);
 
     let (mut ids, mut mcps) = (BTreeSet::new(), BTreeSet::new());
     for spec in entries {

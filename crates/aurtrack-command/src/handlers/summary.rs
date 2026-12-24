@@ -66,7 +66,7 @@ pub(crate) fn count_track_notes(track: &Track) -> usize {
         .clips
         .iter()
         .map(|clip| match &clip.content {
-            ClipContent::Midi { notes } => notes.len(),
+            ClipContent::Midi { notes, .. } => notes.len(),
             _ => 0,
         })
         .sum()
@@ -106,13 +106,14 @@ pub(crate) fn summarize_bus(bus: &Bus) -> Value {
 
 pub(crate) fn summarize_clip(clip: &Clip) -> Value {
     match &clip.content {
-        ClipContent::Midi { notes } => json!({
+        ClipContent::Midi { notes, cc_events } => json!({
             "id": clip.id,
             "name": clip.name,
             "start": clip.start,
             "duration": clip.duration,
             "type": "midi",
             "note_count": notes.len(),
+            "cc_event_count": cc_events.len(),
         }),
         ClipContent::Audio {
             asset_id,

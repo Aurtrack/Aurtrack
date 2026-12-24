@@ -66,6 +66,20 @@ fn system_describe_compact_by_default_and_expands_schema_on_demand() {
         "object"
     );
 
+    let all_nodes = exec_ok(
+        &mut session,
+        cmd_ids::SYSTEM_NODE_TYPES,
+        json!({ "include_ports": false, "limit": 100 }),
+    );
+    assert_eq!(all_nodes.data["total"], 51);
+
+    let input_nodes = exec_ok(
+        &mut session,
+        cmd_ids::SYSTEM_NODE_TYPES,
+        json!({ "category": "input", "include_ports": false }),
+    );
+    assert_eq!(input_nodes.data["total"], 8);
+
     let osc = exec_ok(
         &mut session,
         cmd_ids::SYSTEM_NODE_TYPES,
@@ -79,6 +93,14 @@ fn system_describe_compact_by_default_and_expands_schema_on_demand() {
         json!({ "category": "dynamics", "include_ports": false }),
     );
     assert_eq!(dyn_nodes.data["total"], 2);
+
+    let _ = exec_ok(
+        &mut session,
+        cmd_ids::PROJECT_CREATE,
+        json!({ "name": "内置预设计数校验" }),
+    );
+    let summary = exec_ok(&mut session, cmd_ids::PROJECT_SUMMARY, json!({}));
+    assert_eq!(summary.data["counts"]["groups"], 17);
 
     let schema = exec_ok(&mut session, cmd_ids::SYSTEM_PROJECT_SCHEMA, json!({}));
     assert_eq!(schema.data["type"], "object");

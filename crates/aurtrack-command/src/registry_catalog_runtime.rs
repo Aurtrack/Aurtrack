@@ -2,9 +2,10 @@ use schemars::schema::RootSchema;
 use schemars::{JsonSchema, schema_for};
 
 use crate::args::{
-    EmptyArgs, ExtensionListArgs, ExtensionRunArgs, MediaImportArgs, MidiExportArgs,
-    MidiImportArgs, PluginInspectArgs, PluginScanArgs, PresetExportArgs, PresetImportArgs,
-    RecordStartArgs, RenderStemsArgs, RenderWavArgs, TrackFreezeArgs, TransportAuditionArgs,
+    ClipSliceTransientsArgs, EmptyArgs, ExtensionListArgs, ExtensionRunArgs, MediaImportArgs,
+    MidiExportArgs, MidiImportArgs, PluginInspectArgs, PluginScanArgs, PresetExportArgs,
+    PresetImportArgs, ProjectCreateFromTemplateArgs, ProjectTemplatesArgs, RecordStartArgs,
+    RenderStemsArgs, RenderWavArgs, TrackFreezeArgs, TransportAuditionArgs,
     TransportMetronomeSetArgs, TransportPlayArgs, TransportSeekArgs, TransportStateArgs,
     TransportStopArgs,
 };
@@ -197,5 +198,29 @@ pub(crate) const RUNTIME_COMMANDS: &[CommandSpec] = &[
         Undo::None,
         ExtensionRunArgs,
         "按声明权限规划并原子事务执行指定扩展动作（运行时路由）"
+    ),
+    entry!(
+        cmd_ids::CLIP_SLICE_TRANSIENTS,
+        "aurtrack_clip_slice_transients",
+        Route::Runtime,
+        Undo::None,
+        ClipSliceTransientsArgs,
+        "检测音频片段瞬态并按灵敏度自动切分或提取 MIDI 节奏片段（运行时路由）"
+    ),
+    entry!(
+        cmd_ids::PROJECT_TEMPLATES,
+        "aurtrack_project_templates",
+        Route::Runtime,
+        Undo::None,
+        ProjectTemplatesArgs,
+        "列出全部可用的内置工程模板摘要目录（运行时路由）"
+    ),
+    entry!(
+        cmd_ids::PROJECT_CREATE_FROM_TEMPLATE,
+        "aurtrack_project_create_from_template",
+        Route::Runtime,
+        Undo::None,
+        ProjectCreateFromTemplateArgs,
+        "基于指定内置工程模板创建并初始化新工程（运行时路由）"
     ),
 ];

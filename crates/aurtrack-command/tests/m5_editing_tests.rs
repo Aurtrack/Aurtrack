@@ -63,7 +63,7 @@ fn notes_of(s: &DocumentSession, tid: &str, cid: &str) -> Vec<Note> {
         .and_then(|p| p.find_track(&t))
         .and_then(|tr| tr.clips.iter().find(|x| x.id == cl));
     match clip.map(|x| &x.content) {
-        Some(ClipContent::Midi { notes }) => notes.clone(),
+        Some(ClipContent::Midi { notes, .. }) => notes.clone(),
         other => panic!("预期 MIDI 片段，实际：{other:?}"),
     }
 }
@@ -84,8 +84,8 @@ fn audio_props(clip: &Clip) -> (u64, Gain, u64, u64, FadeCurve, FadeCurve) {
 }
 
 #[test]
-fn m5_registry_bijection_total_90_and_strict_object_schemas() {
-    assert_eq!(registry().len(), 90);
+fn m5_registry_bijection_total_96_and_strict_object_schemas() {
+    assert_eq!(registry().len(), 96);
     let specs = [
         (
             c::CLIP_SPLIT,

@@ -182,7 +182,7 @@ fn query_clip(
     };
 
     match &clip.content {
-        ClipContent::Midi { notes } => {
+        ClipContent::Midi { notes, cc_events } => {
             let total = notes.len();
             let (start, end, limit) = page_bounds(total, args)?;
             Ok(json!({
@@ -198,6 +198,7 @@ fn query_clip(
                     "offset": args.offset,
                     "limit": limit,
                     "notes": &notes[start..end],
+                    "cc_events": cc_events,
                 }
             }))
         },

@@ -1,12 +1,13 @@
 use std::collections::BTreeSet;
 
-use aurtrack_core::{ClipId, NoteId, Tick, Velocity};
-use aurtrack_doc::{Clip, ClipContent, Note, Project};
+use aurtrack_core::{ClipId, MidiExpressionId, NoteId, Tick, Velocity};
+use aurtrack_doc::{Clip, ClipContent, MidiExpressionPoint, Note, Project};
 use serde_json::{Value, json};
 
 use crate::args::{ClipSplitArgs, NoteQuantizeArgs};
 use crate::error::CommandError;
 
+use super::midi_cc::sort_cc_events;
 use super::{ensure_track_not_frozen, parse_args};
 
 /// 处理 `clip.split`：在指定音乐刻处将 MIDI 或音频片段拆分为左右两段并相邻插入。
@@ -155,44 +156,75 @@ fn split_clip_content(
             )
             .with_fades(0, orig_fade_out.min(right_frames), in_curve, out_curve))
         },
-        ClipContent::Midi { notes } => {
-            let split_rel = split_offset.as_i64();
-            let orig_notes = std::mem::take(notes);
-            let mut left_notes = Vec::with_capacity(orig_notes.len());
-            let mut right_notes = Vec::new();
-
-            for mut note in orig_notes {
-                let note_start = note.start.as_i64();
-                let note_end = note_start.saturating_add(note.duration.as_i64());
-                if note_end > split_rel {
-                    let right_start = Tick((note_start - split_rel).max(0));
-                    let right_dur = Tick((note_end - note_start.max(split_rel)).max(1));
-                    right_notes.push(
-                        Note::new(NoteId::generate(), note.pitch, right_start, right_dur)
-                            .with_velocity(note.velocity),
-                    );
-                }
-                if note_start < split_rel {
-                    note.duration = Tick((note_end.min(split_rel) - note_start).max(1));
-                    left_notes.push(note);
-                }
-            }
-
-            sort_notes(&mut left_notes);
-            sort_notes(&mut right_notes);
+        ClipContent::Midi { notes, cc_events } => {
+            let (left_notes, right_notes) = split_midi_notes(std::mem::take(notes), split_offset);
+            let (left_cc, right_cc) = split_cc_events(std::mem::take(cc_events), split_offset);
             *notes = left_notes;
-            Ok(Clip::new_midi(
+            *cc_events = left_cc;
+
+            let right_content = ClipContent::midi(right_notes).with_cc_events(right_cc);
+            Ok(Clip::new(
                 right_clip_id,
                 right_name,
                 split_tick,
                 right_duration,
-                right_notes,
+                right_content,
             ))
         },
         _ => Err(CommandError::InternalError(
             "遇到未支持的片段内容变体".to_owned(),
         )),
     }
+}
+
+fn split_midi_notes(orig_notes: Vec<Note>, split_offset: Tick) -> (Vec<Note>, Vec<Note>) {
+    let split_rel = split_offset.as_i64();
+    let mut left_notes = Vec::with_capacity(orig_notes.len());
+    let mut right_notes = Vec::new();
+
+    for mut note in orig_notes {
+        let note_start = note.start.as_i64();
+        let note_end = note_start.saturating_add(note.duration.as_i64());
+        if note_end > split_rel {
+            let right_start = Tick((note_start - split_rel).max(0));
+            let right_dur = Tick((note_end - note_start.max(split_rel)).max(1));
+            right_notes.push(
+                Note::new(NoteId::generate(), note.pitch, right_start, right_dur)
+                    .with_velocity(note.velocity),
+            );
+        }
+        if note_start < split_rel {
+            note.duration = Tick((note_end.min(split_rel) - note_start).max(1));
+            left_notes.push(note);
+        }
+    }
+
+    sort_notes(&mut left_notes);
+    sort_notes(&mut right_notes);
+    (left_notes, right_notes)
+}
+
+fn split_cc_events(
+    orig_events: Vec<MidiExpressionPoint>,
+    split_offset: Tick,
+) -> (Vec<MidiExpressionPoint>, Vec<MidiExpressionPoint>) {
+    let mut left = Vec::new();
+    let mut right = Vec::new();
+    let split_rel = split_offset.as_i64();
+
+    for mut ev in orig_events {
+        if ev.tick < split_offset {
+            left.push(ev);
+        } else {
+            ev.id = MidiExpressionId::generate();
+            ev.tick = Tick(ev.tick.as_i64() - split_rel);
+            right.push(ev);
+        }
+    }
+
+    sort_cc_events(&mut left);
+    sort_cc_events(&mut right);
+    (left, right)
 }
 
 fn project_has_clip_id(project: &Project, clip_id: &ClipId) -> bool {
@@ -234,7 +266,7 @@ pub(crate) fn handle_note_quantize(
         )));
     };
     let clip_dur = clip.duration.as_i64();
-    let ClipContent::Midi { notes } = &mut clip.content else {
+    let ClipContent::Midi { notes, .. } = &mut clip.content else {
         return match &clip.content {
             ClipContent::Audio { .. } => Err(CommandError::ValidationFailed(format!(
                 "片段 `{}` 为音频片段，不支持音符量化操作",

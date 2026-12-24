@@ -195,6 +195,7 @@ fn permission_matrix_enforces_least_privilege() {
         cmd_ids::SYSTEM_DESCRIBE,
         cmd_ids::PROJECT_SUMMARY,
         cmd_ids::PROJECT_QUERY,
+        cmd_ids::PROJECT_TEMPLATES,
         cmd_ids::HISTORY_STATUS,
         cmd_ids::TRANSPORT_STATE,
         cmd_ids::RECORD_STATE,
@@ -216,7 +217,11 @@ fn permission_matrix_enforces_least_privilege() {
         cmd_ids::DEVICE_SET_SIDECHAIN,
         cmd_ids::GROUP_ADD_NODE,
         cmd_ids::CLIP_CREATE,
+        cmd_ids::CLIP_SLICE_TRANSIENTS,
         cmd_ids::NOTE_ADD,
+        cmd_ids::MIDI_CC_ADD,
+        cmd_ids::MIDI_CC_UPDATE,
+        cmd_ids::MIDI_CC_DELETE,
         cmd_ids::MARKER_CREATE,
         cmd_ids::AUTOMATION_LANE_CREATE,
         cmd_ids::TEMPO_CREATE,
@@ -237,6 +242,7 @@ fn permission_matrix_enforces_least_privilege() {
     }
 
     let denied_cmds = [
+        cmd_ids::PROJECT_CREATE_FROM_TEMPLATE,
         cmd_ids::PROJECT_SAVE,
         cmd_ids::PROJECT_OPEN,
         cmd_ids::PROJECT_EXPORT_ARCHIVE,

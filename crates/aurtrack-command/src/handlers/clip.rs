@@ -329,7 +329,7 @@ fn find_midi_notes_mut<'a>(
 ) -> Result<&'a mut Vec<Note>, CommandError> {
     let clip = find_clip_mut(project, track_id, clip_id)?;
     match &mut clip.content {
-        ClipContent::Midi { notes } => Ok(notes),
+        ClipContent::Midi { notes, .. } => Ok(notes),
         ClipContent::Audio { .. } => Err(CommandError::ValidationFailed(format!(
             "片段 `{clip_id}` 为音频片段，不支持音符操作"
         ))),

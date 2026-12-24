@@ -3,6 +3,7 @@ pub mod clip;
 pub mod device;
 pub mod group;
 pub mod marker;
+pub mod midi_cc;
 pub mod project;
 pub mod runtime;
 pub mod tempo;
@@ -35,16 +36,17 @@ pub use self::group::{
     GroupSetNodeParamArgs, GroupUnwrapNodeArgs, GroupWrapSelectionArgs,
 };
 pub use self::marker::{MarkerCreateArgs, MarkerDeleteArgs, MarkerUpdateArgs};
+pub use self::midi_cc::{MidiCcAddArgs, MidiCcDeleteArgs, MidiCcUpdateArgs};
 pub use self::project::{
     ProjectCreateArgs, ProjectExportArchiveArgs, ProjectImportArchiveArgs, ProjectOpenArgs,
     ProjectQueryArgs, ProjectSaveArgs, ProjectUpdateArgs,
 };
 pub use self::runtime::{
-    ExtensionListArgs, ExtensionRunArgs, MediaImportArgs, MidiExportArgs, MidiImportArgs,
-    PluginInspectArgs, PluginScanArgs, PresetExportArgs, PresetImportArgs, RecordStartArgs,
-    RenderStemsArgs, RenderWavArgs, TrackFreezeArgs, TransportAuditionArgs,
-    TransportMetronomeSetArgs, TransportPlayArgs, TransportSeekArgs, TransportStateArgs,
-    TransportStopArgs,
+    ClipSliceTransientsArgs, ExtensionListArgs, ExtensionRunArgs, MediaImportArgs, MidiExportArgs,
+    MidiImportArgs, PluginInspectArgs, PluginScanArgs, PresetExportArgs, PresetImportArgs,
+    ProjectCreateFromTemplateArgs, ProjectTemplatesArgs, RecordStartArgs, RenderStemsArgs,
+    RenderWavArgs, TrackFreezeArgs, TransportAuditionArgs, TransportMetronomeSetArgs,
+    TransportPlayArgs, TransportSeekArgs, TransportStateArgs, TransportStopArgs,
 };
 pub use self::tempo::{TempoCreateArgs, TempoDeleteArgs, TempoUpdateArgs, TimeSigSetArgs};
 pub use self::track::{

@@ -25,8 +25,10 @@ mod registry_catalog_runtime;
 mod session_history;
 
 pub use args::{
-    BusSendSetArgs, DeviceSetSidechainArgs, ExtensionListArgs, ExtensionRunArgs, RenderStemsArgs,
-    TempoCreateArgs, TempoDeleteArgs, TempoUpdateArgs, TimeSigSetArgs,
+    BusSendSetArgs, ClipSliceTransientsArgs, DeviceSetSidechainArgs, ExtensionListArgs,
+    ExtensionRunArgs, MidiCcAddArgs, MidiCcDeleteArgs, MidiCcUpdateArgs,
+    ProjectCreateFromTemplateArgs, ProjectTemplatesArgs, RenderStemsArgs, TempoCreateArgs,
+    TempoDeleteArgs, TempoUpdateArgs, TimeSigSetArgs,
 };
 pub use error::{CommandError, ErrorBody};
 pub use protocol::{

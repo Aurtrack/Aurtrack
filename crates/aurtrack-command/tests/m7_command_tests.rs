@@ -87,9 +87,9 @@ fn audio_warp_tuple(clip: &Clip) -> (u64, u64, u64, bool, f64, f64, bool) {
 }
 
 #[test]
-fn m7_registry_90_unique_ids_mcp_bijection_and_strict_schemas() {
+fn m7_registry_96_unique_ids_mcp_bijection_and_strict_schemas() {
     let entries = registry();
-    assert_eq!(entries.len(), 90);
+    assert_eq!(entries.len(), 96);
 
     let (mut ids, mut mcps) = (BTreeSet::new(), BTreeSet::new());
     for spec in entries {

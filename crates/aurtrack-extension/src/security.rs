@@ -320,6 +320,7 @@ fn is_read_only_command(command_id: &str) -> bool {
             command_id,
             "project.summary"
                 | "project.query"
+                | "project.templates"
                 | "history.status"
                 | "transport.state"
                 | "record.state"
@@ -335,6 +336,7 @@ fn is_edit_document_command(command_id: &str) -> bool {
         || command_id.starts_with("group.")
         || command_id.starts_with("clip.")
         || command_id.starts_with("note.")
+        || command_id.starts_with("midi_cc.")
         || command_id.starts_with("marker.")
         || command_id.starts_with("automation.")
         || command_id.starts_with("tempo.")

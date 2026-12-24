@@ -6,11 +6,12 @@ use schemars::{JsonSchema, schema_for};
 use crate::args::{
     BusCreateArgs, BusDeleteArgs, BusSendSetArgs, BusUpdateArgs, ClipCreateArgs, ClipDeleteArgs,
     ClipSplitArgs, ClipUpdateArgs, EmptyArgs, MarkerCreateArgs, MarkerDeleteArgs, MarkerUpdateArgs,
-    NoteAddArgs, NoteDeleteArgs, NoteQuantizeArgs, NoteUpdateArgs, ProjectCreateArgs,
-    ProjectExportArchiveArgs, ProjectImportArchiveArgs, ProjectOpenArgs, ProjectQueryArgs,
-    ProjectSaveArgs, ProjectUpdateArgs, SystemDescribeArgs, SystemNodeTypesArgs, TempoCreateArgs,
-    TempoDeleteArgs, TempoUpdateArgs, TimeSigSetArgs, TrackCreateArgs, TrackDeleteArgs,
-    TrackSendSetArgs, TrackUnfreezeArgs, TrackUpdateArgs, TransactionBatchArgs,
+    MidiCcAddArgs, MidiCcDeleteArgs, MidiCcUpdateArgs, NoteAddArgs, NoteDeleteArgs,
+    NoteQuantizeArgs, NoteUpdateArgs, ProjectCreateArgs, ProjectExportArchiveArgs,
+    ProjectImportArchiveArgs, ProjectOpenArgs, ProjectQueryArgs, ProjectSaveArgs,
+    ProjectUpdateArgs, SystemDescribeArgs, SystemNodeTypesArgs, TempoCreateArgs, TempoDeleteArgs,
+    TempoUpdateArgs, TimeSigSetArgs, TrackCreateArgs, TrackDeleteArgs, TrackSendSetArgs,
+    TrackUnfreezeArgs, TrackUpdateArgs, TransactionBatchArgs,
 };
 use crate::protocol::{CommandRoute as Route, CommandSpec, UndoPolicy as Undo};
 use crate::registry::cmd_ids;
@@ -262,6 +263,30 @@ const CORE_TAIL_COMMANDS: &[CommandSpec] = &[
         Undo::Snapshot,
         NoteQuantizeArgs,
         "按网格、强度、摇摆与人性化参数量化 MIDI 片段中的音符"
+    ),
+    entry!(
+        cmd_ids::MIDI_CC_ADD,
+        "aurtrack_midi_cc_add",
+        Route::Document,
+        Undo::Snapshot,
+        MidiCcAddArgs,
+        "向 MIDI 片段添加 CC 控制器或弯音表情事件"
+    ),
+    entry!(
+        cmd_ids::MIDI_CC_UPDATE,
+        "aurtrack_midi_cc_update",
+        Route::Document,
+        Undo::CoalesceByGesture,
+        MidiCcUpdateArgs,
+        "更新 MIDI 片段中指定表情事件的时间刻或数值（支持手势合并撤销）"
+    ),
+    entry!(
+        cmd_ids::MIDI_CC_DELETE,
+        "aurtrack_midi_cc_delete",
+        Route::Document,
+        Undo::Snapshot,
+        MidiCcDeleteArgs,
+        "按单个 ID 或批量 ID 数组删除 MIDI 片段中的表情事件"
     ),
     entry!(
         cmd_ids::MARKER_CREATE,
