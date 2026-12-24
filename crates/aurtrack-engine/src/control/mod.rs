@@ -251,6 +251,34 @@ impl EngineControl {
         })
     }
 
+    /// 向指定轨道发送实时 MIDI CC 控制变更（暂停态同样生效，控制器号掩码至 `0..=127`，数值钳位至 `0.0..=1.0`）。
+    pub fn audition_midi_cc(
+        &mut self,
+        track_id: &TrackId,
+        controller: u8,
+        value: f32,
+    ) -> Result<(), EngineError> {
+        let track_id = InlineId::try_from_str(track_id.as_str())?;
+        self.push_command(RealtimeCommand::AuditionMidiCc {
+            track_id,
+            controller: controller & 0x7F,
+            value: safe_clamp_f32(value, 0.0, 1.0),
+        })
+    }
+
+    /// 向指定轨道发送实时 MIDI 弯音事件（暂停态同样生效，数值钳位至 `-1.0..=1.0`，非有限值归中）。
+    pub fn audition_pitch_bend(
+        &mut self,
+        track_id: &TrackId,
+        value: f32,
+    ) -> Result<(), EngineError> {
+        let track_id = InlineId::try_from_str(track_id.as_str())?;
+        self.push_command(RealtimeCommand::AuditionPitchBend {
+            track_id,
+            value: safe_clamp_f32(value, -1.0, 1.0),
+        })
+    }
+
     /// 配置内置节拍器开关与输出增益（增益自动钳位到 `0.0..=1.0`，非有限值归零）。
     pub fn set_metronome(&mut self, enabled: bool, gain: f32) -> Result<(), EngineError> {
         self.push_command(RealtimeCommand::SetMetronome {

@@ -1,6 +1,6 @@
 use std::mem;
 
-use aurtrack_core::Frame;
+use aurtrack_core::{Frame, NoteEvent, safe_clamp_f32};
 use aurtrack_doc::MASTER_BUS_ID;
 
 use crate::control::{InlineId, RealtimeCommand, RetiredResource};
@@ -86,6 +86,25 @@ impl EngineRenderer {
                 velocity,
                 on,
             } => self.apply_audition_note(track_id, pitch, velocity, on),
+            RealtimeCommand::AuditionMidiCc {
+                track_id,
+                controller,
+                value,
+            } => self.apply_audition_event(
+                track_id,
+                NoteEvent::ControlChange {
+                    sample_offset: 0,
+                    controller: controller & 0x7F,
+                    value: safe_clamp_f32(value, 0.0, 1.0),
+                },
+            ),
+            RealtimeCommand::AuditionPitchBend { track_id, value } => self.apply_audition_event(
+                track_id,
+                NoteEvent::PitchBend {
+                    sample_offset: 0,
+                    value: safe_clamp_f32(value, -1.0, 1.0),
+                },
+            ),
             RealtimeCommand::SetMetronome { enabled, gain } => {
                 self.metronome.set_config(enabled, gain);
             },
@@ -195,6 +214,19 @@ impl EngineRenderer {
             && !track.is_frozen
         {
             track.enqueue_audition_rt(pitch, velocity, on);
+        }
+    }
+
+    fn apply_audition_event(&mut self, track_id: InlineId, event: NoteEvent) {
+        let target_id = track_id.as_str();
+        if let Some(track) = self
+            .session
+            .tracks
+            .iter_mut()
+            .find(|track| track.id.as_str() == target_id)
+            && !track.is_frozen
+        {
+            track.enqueue_audition_event_rt(event);
         }
     }
 

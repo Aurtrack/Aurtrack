@@ -79,6 +79,15 @@ pub enum ControlMessage {
         velocity: Velocity,
         on: bool,
     },
+    AuditionMidiCc {
+        track_id: TrackId,
+        controller: u8,
+        value: f32,
+    },
+    AuditionPitchBend {
+        track_id: TrackId,
+        value: f32,
+    },
     SetMetronome {
         enabled: bool,
         gain: f32,
@@ -131,6 +140,15 @@ pub(crate) enum RealtimeCommand {
         pitch: MidiPitch,
         velocity: Velocity,
         on: bool,
+    },
+    AuditionMidiCc {
+        track_id: InlineId,
+        controller: u8,
+        value: f32,
+    },
+    AuditionPitchBend {
+        track_id: InlineId,
+        value: f32,
     },
     SetMetronome {
         enabled: bool,
@@ -206,6 +224,19 @@ impl RealtimeCommand {
                 pitch,
                 velocity,
                 on,
+            }),
+            ControlMessage::AuditionMidiCc {
+                track_id,
+                controller,
+                value,
+            } => Ok(Self::AuditionMidiCc {
+                track_id: InlineId::try_from_str(track_id.as_str())?,
+                controller: controller & 0x7F,
+                value: safe_clamp_f32(value, 0.0, 1.0),
+            }),
+            ControlMessage::AuditionPitchBend { track_id, value } => Ok(Self::AuditionPitchBend {
+                track_id: InlineId::try_from_str(track_id.as_str())?,
+                value: safe_clamp_f32(value, -1.0, 1.0),
             }),
             ControlMessage::SetMetronome { enabled, gain } => Ok(Self::SetMetronome {
                 enabled,

@@ -56,6 +56,21 @@ pub(crate) struct ScheduledNoteEvent {
     pub(crate) velocity: Velocity,
 }
 
+/// 已换算至时间线采样帧的 MIDI 表情事件类型。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ScheduledExprKind {
+    Cc(u8),
+    PitchBend,
+}
+
+/// 轨道时间线上已换算为精确采样帧并排序的 MIDI 表情事件（CC / 弯音）。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct ScheduledMidiExpr {
+    pub(crate) frame: Frame,
+    pub(crate) kind: ScheduledExprKind,
+    pub(crate) value: f32,
+}
+
 /// 轨道时间线上已换算为精确采样帧的音频素材片段。
 #[derive(Debug, Clone)]
 pub(crate) struct ScheduledAudioClip {
@@ -165,6 +180,7 @@ pub(crate) struct CompiledTrack {
     pub(crate) send_gain_auto: Vec<Option<CompiledAutomationLane>>,
     pub(crate) devices: Vec<CompiledDevice>,
     pub(crate) note_events: Vec<ScheduledNoteEvent>,
+    pub(crate) midi_expr_events: Vec<ScheduledMidiExpr>,
     pub(crate) audio_clips: Vec<ScheduledAudioClip>,
     pub(crate) pre_fader_tap_idx: Option<usize>,
     pub(crate) post_fader_tap_idx: Option<usize>,
@@ -174,11 +190,17 @@ pub(crate) struct CompiledTrack {
 }
 
 impl CompiledTrack {
-    /// 音频线程零分配入队试听音符事件；队列满时静默丢弃以避免堆分配。
-    pub(crate) fn enqueue_audition_rt(&mut self, pitch: MidiPitch, velocity: Velocity, on: bool) {
+    /// 音频线程零分配入队试听事件（音符、CC 或弯音）；队列满时静默丢弃以避免堆分配。
+    pub(crate) fn enqueue_audition_event_rt(&mut self, event: NoteEvent) {
         if self.audition_len >= MAX_AUDITION_EVENTS {
             return;
         }
+        self.audition_queue[self.audition_len] = event;
+        self.audition_len += 1;
+    }
+
+    /// 音频线程零分配入队试听音符事件；队列满时静默丢弃以避免堆分配。
+    pub(crate) fn enqueue_audition_rt(&mut self, pitch: MidiPitch, velocity: Velocity, on: bool) {
         let note_id = AUDITION_NOTE_ID_MASK | u32::from(pitch.as_u8());
         let event = if on {
             NoteEvent::NoteOn {
@@ -194,8 +216,7 @@ impl CompiledTrack {
                 pitch,
             }
         };
-        self.audition_queue[self.audition_len] = event;
-        self.audition_len += 1;
+        self.enqueue_audition_event_rt(event);
     }
 }
 
@@ -384,6 +405,9 @@ impl PreparedSession {
                 rescale_opt_lane(lane, old_rate, sample_rate);
             }
             for ev in &mut track.note_events {
+                ev.frame = rescale_frame(ev.frame, old_rate, sample_rate);
+            }
+            for ev in &mut track.midi_expr_events {
                 ev.frame = rescale_frame(ev.frame, old_rate, sample_rate);
             }
             for clip in &mut track.audio_clips {

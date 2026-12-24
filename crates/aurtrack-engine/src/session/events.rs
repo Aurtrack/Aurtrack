@@ -2,31 +2,41 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use aurtrack_core::{AssetId, Frame, SampleRate, TempoMap, Tick, Velocity, safe_clamp_f32};
-use aurtrack_doc::{ClipContent, Note, Project, Track, TrackKind};
+use aurtrack_doc::{
+    ClipContent, MidiExpressionKind, MidiExpressionPoint, Note, Project, Track, TrackKind,
+};
 use aurtrack_media::{DecodedAudio, transform_audio_preserve_pitch};
 
-use super::{ScheduledAudioClip, ScheduledNoteEvent};
+use super::{ScheduledAudioClip, ScheduledExprKind, ScheduledMidiExpr, ScheduledNoteEvent};
 use crate::{EngineError, LoadedMediaBank};
 
 /// 编译期保调时间拉伸/移调结果缓存（按素材 ID 与标准化倍速/半音位模式去重复用）。
 pub(super) type StretchCache = BTreeMap<(AssetId, u64, u64), Arc<DecodedAudio>>;
 
-/// 将单条轨道上的 MIDI 音符与音频切片按 `TempoMap` 换算为精确采样帧 `Frame(i64)` 并排序。
+/// 单条轨道编译产出的音符、MIDI 表情与音频切片事件集合。
+pub(super) struct CompiledTrackEvents {
+    pub(super) note_events: Vec<ScheduledNoteEvent>,
+    pub(super) midi_expr_events: Vec<ScheduledMidiExpr>,
+    pub(super) audio_clips: Vec<ScheduledAudioClip>,
+}
+
+/// 将单条轨道上的 MIDI 音符、表情事件与音频切片按 `TempoMap` 换算为精确采样帧 `Frame(i64)` 并排序。
 pub(super) fn compile_track_events(
     track: &Track,
     project: &Project,
     media: &LoadedMediaBank,
     tempo_map: &TempoMap,
     stretch_cache: &mut StretchCache,
-) -> Result<(Vec<ScheduledNoteEvent>, Vec<ScheduledAudioClip>), EngineError> {
+) -> Result<CompiledTrackEvents, EngineError> {
     let target_sample_rate = tempo_map.sample_rate();
     let mut note_events = Vec::new();
+    let mut midi_expr_events = Vec::new();
     let mut audio_clips = Vec::new();
     let mut next_note_id = 1_u32;
 
     for clip in &track.clips {
         match (track.kind, &clip.content) {
-            (TrackKind::Midi, ClipContent::Midi { notes }) => {
+            (TrackKind::Midi, ClipContent::Midi { notes, cc_events }) => {
                 collect_clip_notes(
                     clip.start,
                     clip.end(),
@@ -34,6 +44,13 @@ pub(super) fn compile_track_events(
                     tempo_map,
                     &mut next_note_id,
                     &mut note_events,
+                );
+                collect_clip_midi_expr(
+                    clip.start,
+                    clip.end(),
+                    cc_events,
+                    tempo_map,
+                    &mut midi_expr_events,
                 );
             },
             (
@@ -106,8 +123,13 @@ pub(super) fn compile_track_events(
     // 同一采样帧上 `NoteOff`（is_note_on = false）严格先于 `NoteOn`（is_note_on = true），
     // 防止紧邻同音高音符的释音误杀新触发的音符。
     note_events.sort_by_key(|ev| (ev.frame, ev.is_note_on, ev.note_id));
+    midi_expr_events.sort_by_key(|ev| ev.frame);
     audio_clips.sort_by_key(|clip| clip.start_frame);
-    Ok((note_events, audio_clips))
+    Ok(CompiledTrackEvents {
+        note_events,
+        midi_expr_events,
+        audio_clips,
+    })
 }
 
 fn resolve_clip_audio(
@@ -194,6 +216,40 @@ fn collect_clip_notes(
             note_id,
             pitch: note.pitch,
             velocity: Velocity::new(0.0),
+        });
+    }
+}
+
+fn collect_clip_midi_expr(
+    clip_start: Tick,
+    clip_end: Tick,
+    cc_events: &[MidiExpressionPoint],
+    tempo_map: &TempoMap,
+    out: &mut Vec<ScheduledMidiExpr>,
+) {
+    for point in cc_events {
+        if point.tick < Tick::ZERO {
+            continue;
+        }
+        let abs_tick = clip_start.saturating_add(point.tick);
+        if abs_tick >= clip_end {
+            continue;
+        }
+        let (kind, value) = match point.kind {
+            MidiExpressionKind::Cc { controller } => (
+                ScheduledExprKind::Cc(controller & 0x7F),
+                safe_clamp_f32(point.value, 0.0, 1.0),
+            ),
+            MidiExpressionKind::PitchBend => (
+                ScheduledExprKind::PitchBend,
+                safe_clamp_f32(point.value, -1.0, 1.0),
+            ),
+            _ => continue,
+        };
+        out.push(ScheduledMidiExpr {
+            frame: tempo_map.tick_to_frame(abs_tick),
+            kind,
+            value,
         });
     }
 }

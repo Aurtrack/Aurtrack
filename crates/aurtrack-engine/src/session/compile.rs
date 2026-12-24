@@ -10,7 +10,7 @@ use aurtrack_dsp::{MAX_POLYPHONY, MIN_POLYPHONY, compile_group};
 
 use super::automation::{attach_project_automation, attach_track_device_automation};
 use super::dag::plan_routing_dag;
-use super::events::{StretchCache, compile_track_events};
+use super::events::{CompiledTrackEvents, StretchCache, compile_track_events};
 use super::pdc_plan::{RawBus, RawSend, RawTrack, resolve_global_pdc};
 use super::signature::{hash_clap_slot, hash_node_group_slot};
 use super::{
@@ -176,8 +176,11 @@ pub(crate) fn compile_isolated_track(
     let devices = compile_device_chain(&track.devices, project, deps)?;
     let chain_latency = sum_active_latency(&devices);
     let mut stretch_cache: StretchCache = BTreeMap::new();
-    let (note_events, audio_clips) =
-        compile_track_events(track, project, media, &tempo_map, &mut stretch_cache)?;
+    let CompiledTrackEvents {
+        note_events,
+        midi_expr_events,
+        audio_clips,
+    } = compile_track_events(track, project, media, &tempo_map, &mut stretch_cache)?;
     let empty_note = NoteEvent::AllNotesOff { sample_offset: 0 };
 
     let mut compiled = CompiledTrack {
@@ -194,6 +197,7 @@ pub(crate) fn compile_isolated_track(
         send_gain_auto: Vec::new(),
         devices,
         note_events,
+        midi_expr_events,
         audio_clips,
         pre_fader_tap_idx: None,
         post_fader_tap_idx: None,
@@ -276,33 +280,40 @@ fn compile_track(
     post_fader_tap_idx: Option<usize>,
     any_track_solo: bool,
 ) -> Result<RawTrack, EngineError> {
-    let (devices, chain_latency, note_events, audio_clips, is_frozen) =
-        if let Some(freeze) = &track.freeze {
-            let Some(decoded) = deps.media.get(&freeze.asset_id) else {
-                return Err(EngineError::MissingAsset(freeze.asset_id.clone()));
-            };
-            // 冻结轨跳过全部设备链与 MIDI 编译，直接回放已相位对齐的预渲染立体声分轨。
-            let stem = ScheduledAudioClip {
-                start_frame: Frame::ZERO,
-                end_frame: Frame(decoded.frames() as i64),
-                source_offset: 0,
-                gain: 1.0,
-                fade_in_frames: 0,
-                fade_out_frames: 0,
-                fade_in_curve: FadeCurve::Linear,
-                fade_out_curve: FadeCurve::Linear,
-                reversed: false,
-                effective_rate: 1.0,
-                audio: Arc::clone(decoded),
-            };
-            (Vec::new(), 0, Vec::new(), vec![stem], true)
-        } else {
-            let devices = compile_device_chain(&track.devices, project, deps)?;
-            let chain_latency = sum_active_latency(&devices);
-            let (note_events, audio_clips) =
-                compile_track_events(track, project, deps.media, tempo_map, stretch_cache)?;
-            (devices, chain_latency, note_events, audio_clips, false)
+    let (devices, chain_latency, events, is_frozen) = if let Some(freeze) = &track.freeze {
+        let Some(decoded) = deps.media.get(&freeze.asset_id) else {
+            return Err(EngineError::MissingAsset(freeze.asset_id.clone()));
         };
+        // 冻结轨跳过全部设备链与 MIDI 编译，直接回放已相位对齐的预渲染立体声分轨。
+        let stem = ScheduledAudioClip {
+            start_frame: Frame::ZERO,
+            end_frame: Frame(decoded.frames() as i64),
+            source_offset: 0,
+            gain: 1.0,
+            fade_in_frames: 0,
+            fade_out_frames: 0,
+            fade_in_curve: FadeCurve::Linear,
+            fade_out_curve: FadeCurve::Linear,
+            reversed: false,
+            effective_rate: 1.0,
+            audio: Arc::clone(decoded),
+        };
+        (
+            Vec::new(),
+            0,
+            CompiledTrackEvents {
+                note_events: Vec::new(),
+                midi_expr_events: Vec::new(),
+                audio_clips: vec![stem],
+            },
+            true,
+        )
+    } else {
+        let devices = compile_device_chain(&track.devices, project, deps)?;
+        let chain_latency = sum_active_latency(&devices);
+        let events = compile_track_events(track, project, deps.media, tempo_map, stretch_cache)?;
+        (devices, chain_latency, events, false)
+    };
     let output_bus = resolve_bus_target(&track.output_bus, bus_index_map)?;
 
     let mut raw_sends = Vec::with_capacity(track.sends.len());
@@ -332,8 +343,9 @@ fn compile_track(
         sends: Vec::with_capacity(raw_sends.len()),
         send_gain_auto: vec![None; raw_sends.len()],
         devices,
-        note_events,
-        audio_clips,
+        note_events: events.note_events,
+        midi_expr_events: events.midi_expr_events,
+        audio_clips: events.audio_clips,
         pre_fader_tap_idx,
         post_fader_tap_idx,
         audition_queue: [empty_note; MAX_AUDITION_EVENTS],

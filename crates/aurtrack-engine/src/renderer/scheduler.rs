@@ -2,7 +2,10 @@ use aurtrack_core::{EventBuffer, Frame, NoteEvent, ParamEvent, ProcessContext, S
 use aurtrack_doc::TrackKind;
 use aurtrack_media::hermite4_sample;
 
-use crate::session::{CompiledDevice, CompiledTrack, ScheduledAudioClip, ScheduledNoteEvent};
+use crate::session::{
+    CompiledDevice, CompiledTrack, ScheduledAudioClip, ScheduledExprKind, ScheduledMidiExpr,
+    ScheduledNoteEvent,
+};
 
 /// 将与当前子段重叠的立体声音频素材片段累加到轨道工作缓冲中（零堆分配）。
 pub(crate) fn mix_audio_clips(
@@ -202,9 +205,9 @@ fn evaluate_clip_fade(
     fade_gain
 }
 
-/// 按确定性时序装配本子段的音符事件：
-/// `offset == 0` 上严格保证 `AllNotesOff -> NoteOff -> NoteOn -> Audition`，
-/// 其后紧接 `offset > 0` 的已排序时间线事件，全程零排序、零堆分配。
+/// 按确定性时序装配本子段的音符与 MIDI 表情事件：
+/// `offset == 0` 严格保证 `AllNotesOff -> NoteOff -> CC/PitchBend -> NoteOn -> Audition`，
+/// `offset > 0` 按采样帧双指针稳定归并，同帧保证 `NoteOff -> CC/PitchBend -> NoteOn`，全程零堆分配。
 pub(crate) fn collect_track_notes(
     track: &mut CompiledTrack,
     seg_start: Frame,
@@ -220,36 +223,86 @@ pub(crate) fn collect_track_notes(
     }
 
     let seg_end = seg_start.saturating_add(Frame(seg_len as i64));
-    let mut timeline_cursor = 0_usize;
-    let timeline_slice = if track.kind == TrackKind::Midi && is_playing {
-        let start_idx = track.note_events.partition_point(|ev| ev.frame < seg_start);
-        &track.note_events[start_idx..]
+    let (note_slice, expr_slice) = if track.kind == TrackKind::Midi && is_playing {
+        let note_start = track.note_events.partition_point(|ev| ev.frame < seg_start);
+        let expr_start = track
+            .midi_expr_events
+            .partition_point(|ev| ev.frame < seg_start);
+        (
+            &track.note_events[note_start..],
+            &track.midi_expr_events[expr_start..],
+        )
     } else {
-        &[]
+        (&[][..], &[][..])
     };
 
-    // 先写入与子段起点重合（sample_offset == 0）的时间线事件。
-    while let Some(ev) = timeline_slice.get(timeline_cursor) {
-        if ev.frame != seg_start {
-            break;
-        }
-        push_note_bounded(out, scheduled_to_note_event(*ev, 0));
-        timeline_cursor += 1;
-    }
+    let mut cursors = (0_usize, 0_usize);
 
-    // 写入实时试听音符（均落在 sample_offset == 0，暂停状态同样生效）。
+    // 先写入与子段起点重合（sample_offset == 0）的时间线事件：NoteOff -> CC/PitchBend -> NoteOn。
+    emit_timeline_frame_events(note_slice, expr_slice, &mut cursors, seg_start, 0, out);
+
+    // 写入实时试听事件（含音符、CC 与弯音，均落在 sample_offset == 0，暂停态同样生效）。
     for &event in &track.audition_queue[..track.audition_len] {
         push_note_bounded(out, event);
     }
     track.audition_len = 0;
 
-    // 写入子段内部偏移 > 0 的剩余时间线事件。
-    for ev in &timeline_slice[timeline_cursor..] {
-        if ev.frame >= seg_end {
+    // 写入子段内部偏移 > 0 的剩余时间线音符与表情事件（双指针稳定归并，严格零堆分配）。
+    loop {
+        let next_note = note_slice
+            .get(cursors.0)
+            .map(|ev| ev.frame)
+            .filter(|&frame| frame < seg_end);
+        let next_expr = expr_slice
+            .get(cursors.1)
+            .map(|ev| ev.frame)
+            .filter(|&frame| frame < seg_end);
+        let next_frame = match (next_note, next_expr) {
+            (Some(nf), Some(ef)) => nf.min(ef),
+            (Some(nf), None) => nf,
+            (None, Some(ef)) => ef,
+            (None, None) => break,
+        };
+        let offset = (next_frame.as_i64() - seg_start.as_i64()) as u32;
+        emit_timeline_frame_events(
+            note_slice,
+            expr_slice,
+            &mut cursors,
+            next_frame,
+            offset,
+            out,
+        );
+    }
+}
+
+fn emit_timeline_frame_events(
+    note_slice: &[ScheduledNoteEvent],
+    expr_slice: &[ScheduledMidiExpr],
+    cursors: &mut (usize, usize),
+    target_frame: Frame,
+    sample_offset: u32,
+    out: &mut Vec<NoteEvent>,
+) {
+    while let Some(ev) = note_slice.get(cursors.0) {
+        if ev.frame != target_frame || ev.is_note_on {
             break;
         }
-        let offset = (ev.frame.as_i64() - seg_start.as_i64()) as u32;
-        push_note_bounded(out, scheduled_to_note_event(*ev, offset));
+        push_note_bounded(out, scheduled_to_note_event(*ev, sample_offset));
+        cursors.0 += 1;
+    }
+    while let Some(ev) = expr_slice.get(cursors.1) {
+        if ev.frame != target_frame {
+            break;
+        }
+        push_note_bounded(out, scheduled_expr_to_note_event(*ev, sample_offset));
+        cursors.1 += 1;
+    }
+    while let Some(ev) = note_slice.get(cursors.0) {
+        if ev.frame != target_frame {
+            break;
+        }
+        push_note_bounded(out, scheduled_to_note_event(*ev, sample_offset));
+        cursors.0 += 1;
     }
 }
 
@@ -369,6 +422,20 @@ fn scheduled_to_note_event(ev: ScheduledNoteEvent, sample_offset: u32) -> NoteEv
             note_id: ev.note_id,
             pitch: ev.pitch,
         }
+    }
+}
+
+fn scheduled_expr_to_note_event(ev: ScheduledMidiExpr, sample_offset: u32) -> NoteEvent {
+    match ev.kind {
+        ScheduledExprKind::Cc(controller) => NoteEvent::ControlChange {
+            sample_offset,
+            controller,
+            value: ev.value,
+        },
+        ScheduledExprKind::PitchBend => NoteEvent::PitchBend {
+            sample_offset,
+            value: ev.value,
+        },
     }
 }
 
