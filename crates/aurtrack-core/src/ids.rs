@@ -97,6 +97,7 @@ define_id!(AutomationPointId, "自动化控制点稳定标识。", "amp");
 define_id!(MarkerId, "工程段落标记稳定标识。", "mrk");
 define_id!(TempoEventId, "速度事件稳定标识。", "tmp");
 define_id!(TimeSigEventId, "拍号事件稳定标识。", "tsg");
+define_id!(MidiExpressionId, "MIDI 表情事件稳定标识。", "mex");
 
 #[cfg(test)]
 mod tests {
@@ -115,16 +116,20 @@ mod tests {
         let marker = MarkerId::generate();
         let tempo = TempoEventId::generate();
         let time_sig = TimeSigEventId::generate();
+        let midi_expr = MidiExpressionId::generate();
         assert!(lane.as_str().starts_with("aml-"));
         assert!(point.as_str().starts_with("amp-"));
         assert!(marker.as_str().starts_with("mrk-"));
         assert!(tempo.as_str().starts_with("tmp-"));
         assert!(time_sig.as_str().starts_with("tsg-"));
+        assert!(midi_expr.as_str().starts_with("mex-"));
         assert_eq!(lane.as_str().len(), 4 + 26);
         assert_eq!(point.as_str().len(), 4 + 26);
         assert_eq!(marker.as_str().len(), 4 + 26);
         assert_eq!(tempo.as_str().len(), 4 + 26);
         assert_eq!(time_sig.as_str().len(), 4 + 26);
+        assert_eq!(midi_expr.as_str().len(), 4 + 26);
+        assert!(MidiExpressionId::new(midi_expr.as_str()).is_ok());
     }
 
     #[test]

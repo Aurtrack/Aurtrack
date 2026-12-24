@@ -1,6 +1,7 @@
 use aurtrack_core::{EventBuffer, NoteEvent, ProcessContext};
 use clack_host::events::event_types::{
-    NoteChokeEvent, NoteOffEvent, NoteOnEvent, ParamValueEvent, TransportEvent, TransportFlags,
+    MidiEvent, NoteChokeEvent, NoteOffEvent, NoteOnEvent, ParamValueEvent, TransportEvent,
+    TransportFlags,
 };
 use clack_host::events::io::{EventBuffer as ClapEventBuffer, OutputEventBuffer, TryPushError};
 use clack_host::events::spaces::CoreEventSpace;
@@ -9,6 +10,37 @@ use clack_host::prelude::*;
 use clack_host::utils::{BeatTime, SecondsTime};
 
 use crate::gui::{ParamFeedbackEvent, ParamFeedbackKind};
+
+/// 将归一化 MIDI 控制变更（`0.0..=1.0`）编码为 3 字节 MIDI 1.0 消息。
+#[inline]
+fn encode_midi_cc(controller: u8, value: f32) -> [u8; 3] {
+    let cc = controller & 0x7F;
+    let val7 = if value.is_finite() {
+        (value.clamp(0.0, 1.0) * 127.0).round() as u8
+    } else {
+        0
+    };
+    [0xB0, cc, val7.min(127)]
+}
+
+/// 将归一化弯音轮（`-1.0..=1.0`，`0.0` 对应中心 `8192`）编码为 3 字节 MIDI 1.0 消息。
+#[inline]
+fn encode_midi_pitch_bend(value: f32) -> [u8; 3] {
+    let normalized = if value.is_finite() {
+        value.clamp(-1.0, 1.0)
+    } else {
+        0.0
+    };
+    let scaled = if normalized < 0.0 {
+        8192.0 + normalized * 8192.0
+    } else {
+        8192.0 + normalized * 8191.0
+    };
+    let raw = scaled.round().clamp(0.0, 16_383.0) as u16;
+    let lsb = (raw & 0x7F) as u8;
+    let msb = ((raw >> 7) & 0x7F) as u8;
+    [0xE0, lsb, msb]
+}
 
 /// 将 Aurtrack 块事件零分配转换并按采样偏移升序填充到预分配的 CLAP 事件缓冲。
 pub(crate) fn populate_clap_events(
@@ -46,6 +78,16 @@ pub(crate) fn populate_clap_events(
             },
             NoteEvent::AllNotesOff { .. } => {
                 let event = NoteChokeEvent::new(offset, Pckn::match_all());
+                clap_events.push(&event);
+            },
+            NoteEvent::ControlChange {
+                controller, value, ..
+            } => {
+                let event = MidiEvent::new(offset, 0_u16, encode_midi_cc(controller, value));
+                clap_events.push(&event);
+            },
+            NoteEvent::PitchBend { value, .. } => {
+                let event = MidiEvent::new(offset, 0_u16, encode_midi_pitch_bend(value));
                 clap_events.push(&event);
             },
             _ => {},
@@ -238,5 +280,62 @@ mod tests {
         );
         // 队列容量为 2，第 3 条有效事件静默丢弃而不阻塞。
         assert_eq!(third, None);
+    }
+
+    #[test]
+    fn populates_midi_cc_and_pitch_bend_clap_events() {
+        let mut events = EventBuffer::with_capacity(8, 0);
+        // 刻意乱序写入以验证排序与采样偏移钳制。
+        assert!(events.push_note(NoteEvent::PitchBend {
+            sample_offset: 20,
+            value: 1.0,
+        }));
+        assert!(events.push_note(NoteEvent::ControlChange {
+            sample_offset: 4,
+            controller: 64,
+            value: 1.0,
+        }));
+        assert!(events.push_note(NoteEvent::PitchBend {
+            sample_offset: 12,
+            value: -1.0,
+        }));
+        assert!(events.push_note(NoteEvent::PitchBend {
+            sample_offset: 8,
+            value: 0.0,
+        }));
+        assert!(events.push_note(NoteEvent::ControlChange {
+            sample_offset: 28,
+            controller: 0x80 | 1,
+            value: f32::NAN,
+        }));
+        assert!(events.push_note(NoteEvent::PitchBend {
+            sample_offset: 99,
+            value: f32::NAN,
+        }));
+
+        let mut clap_events = ClapEventBuffer::with_capacity(16);
+        populate_clap_events(&mut clap_events, 16, &events, 64);
+
+        let decoded: Vec<(u32, u16, [u8; 3])> = clap_events
+            .iter()
+            .map(|event| match event.as_core_event() {
+                Some(CoreEventSpace::Midi(midi)) => {
+                    (midi.header().time(), midi.port_index(), midi.data())
+                },
+                other => panic!("预期 CLAP MidiEvent，实际得到：{other:?}"),
+            })
+            .collect();
+
+        assert_eq!(
+            decoded,
+            vec![
+                (4, 0, [0xB0, 64, 127]),
+                (8, 0, [0xE0, 0x00, 0x40]),
+                (12, 0, [0xE0, 0x00, 0x00]),
+                (20, 0, [0xE0, 0x7F, 0x7F]),
+                (28, 0, [0xB0, 1, 0]),
+                (63, 0, [0xE0, 0x00, 0x40]),
+            ]
+        );
     }
 }

@@ -25,8 +25,8 @@ pub use audio::{
 pub use error::CoreError;
 pub use event::{EventBuffer, NoteEvent, ParamEvent};
 pub use ids::{
-    AssetId, AutomationLaneId, AutomationPointId, BusId, ClipId, GroupId, MarkerId, NodeId, NoteId,
-    ParamId, TempoEventId, TimeSigEventId, TrackId,
+    AssetId, AutomationLaneId, AutomationPointId, BusId, ClipId, GroupId, MarkerId,
+    MidiExpressionId, NodeId, NoteId, ParamId, TempoEventId, TimeSigEventId, TrackId,
 };
 pub use processor::{BlockProcessor, ParameterDescriptor, ParameterUnit, ProcessContext};
 pub use tempo_map::{BarBeatPosition, TempoCurve, TempoMap, TempoPoint, TimeSigPoint};

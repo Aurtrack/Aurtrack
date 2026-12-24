@@ -42,10 +42,16 @@ pub enum MidiMessage {
     AllNotesOff {
         channel: u8,
     },
+    /// 标准 MIDI 控制变更（`controller` 为 0..=127，`value` 归一化为 `0.0..=1.0`）。
     ControlChange {
         channel: u8,
         controller: u8,
-        value: u8,
+        value: f32,
+    },
+    /// 标准 MIDI 弯音轮（`value` 归一化为 `-1.0..=1.0`，`0.0` 为中心无偏）。
+    PitchBend {
+        channel: u8,
+        value: f32,
     },
 }
 
@@ -79,8 +85,17 @@ pub fn parse_midi_bytes(data: &[u8]) -> Option<MidiMessage> {
             controller => Some(MidiMessage::ControlChange {
                 channel,
                 controller,
-                value: d2,
+                value: f32::from(d2) / 127.0,
             }),
+        },
+        0xE0 => {
+            let raw = (u16::from(d2) << 7) | u16::from(d1);
+            let value = if raw < 8192 {
+                (f32::from(raw) - 8192.0) / 8192.0
+            } else {
+                (f32::from(raw) - 8192.0) / 8191.0
+            };
+            Some(MidiMessage::PitchBend { channel, value })
         },
         _ => None,
     }

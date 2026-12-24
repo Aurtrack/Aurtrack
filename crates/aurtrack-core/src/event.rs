@@ -18,6 +18,17 @@ pub enum NoteEvent {
     AllNotesOff {
         sample_offset: u32,
     },
+    /// 标准 MIDI 控制变更（CC 0..=127，`value` 归一化为 `0.0..=1.0`）。
+    ControlChange {
+        sample_offset: u32,
+        controller: u8,
+        value: f32,
+    },
+    /// 标准 MIDI 弯音轮（`value` 归一化为 `-1.0..=1.0`，`0.0` 为中心无偏）。
+    PitchBend {
+        sample_offset: u32,
+        value: f32,
+    },
 }
 
 impl NoteEvent {
@@ -25,7 +36,9 @@ impl NoteEvent {
         match *self {
             Self::NoteOn { sample_offset, .. }
             | Self::NoteOff { sample_offset, .. }
-            | Self::AllNotesOff { sample_offset } => sample_offset,
+            | Self::AllNotesOff { sample_offset }
+            | Self::ControlChange { sample_offset, .. }
+            | Self::PitchBend { sample_offset, .. } => sample_offset,
         }
     }
 }
@@ -115,5 +128,39 @@ mod tests {
         buffer.sort_by_offset();
         assert_eq!(buffer.notes()[0].sample_offset(), 4);
         assert_eq!(buffer.notes()[1].sample_offset(), 12);
+    }
+
+    #[test]
+    fn event_buffer_sorts_note_cc_and_pitch_bend_by_offset() {
+        let mut buffer = EventBuffer::with_capacity(4, 0);
+        let pitch_bend = NoteEvent::PitchBend {
+            sample_offset: 48,
+            value: -0.5,
+        };
+        let note_on = NoteEvent::NoteOn {
+            sample_offset: 8,
+            note_id: 7,
+            pitch: MidiPitch::C4,
+            velocity: Velocity::new(0.8),
+        };
+        let cc = NoteEvent::ControlChange {
+            sample_offset: 24,
+            controller: 64,
+            value: 1.0,
+        };
+
+        assert!(buffer.push_note(pitch_bend));
+        assert!(buffer.push_note(note_on));
+        assert!(buffer.push_note(cc));
+
+        buffer.sort_by_offset();
+
+        assert_eq!(buffer.notes().len(), 3);
+        assert_eq!(buffer.notes()[0], note_on);
+        assert_eq!(buffer.notes()[1], cc);
+        assert_eq!(buffer.notes()[2], pitch_bend);
+        assert_eq!(buffer.notes()[0].sample_offset(), 8);
+        assert_eq!(buffer.notes()[1].sample_offset(), 24);
+        assert_eq!(buffer.notes()[2].sample_offset(), 48);
     }
 }

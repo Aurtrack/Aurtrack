@@ -87,14 +87,30 @@ fn parses_note_on_note_off_and_zero_velocity_note_off() {
 
 #[test]
 fn parses_control_change_all_notes_off_and_all_channels() {
-    assert_eq!(
-        parse_midi_bytes(&[0xB0, 64, 127]),
-        Some(MidiMessage::ControlChange {
-            channel: 0,
-            controller: 64,
-            value: 127,
-        })
-    );
+    let Some(MidiMessage::ControlChange {
+        channel,
+        controller,
+        value,
+    }) = parse_midi_bytes(&[0xB0, 64, 127])
+    else {
+        panic!("预期解析为 ControlChange");
+    };
+    assert_eq!(channel, 0);
+    assert_eq!(controller, 64);
+    assert!((value - 1.0).abs() < 1e-6);
+
+    let Some(MidiMessage::ControlChange {
+        channel,
+        controller,
+        value,
+    }) = parse_midi_bytes(&[0xBF, 1, 0])
+    else {
+        panic!("预期解析为 ControlChange");
+    };
+    assert_eq!(channel, 15);
+    assert_eq!(controller, 1);
+    assert!(value.abs() < 1e-6);
+
     assert_eq!(
         parse_midi_bytes(&[0xB3, 120, 0]),
         Some(MidiMessage::AllNotesOff { channel: 3 })
@@ -116,6 +132,37 @@ fn parses_control_change_all_notes_off_and_all_channels() {
 }
 
 #[test]
+fn parses_pitch_bend_extremes_center_and_channels() {
+    let Some(MidiMessage::PitchBend { channel, value }) = parse_midi_bytes(&[0xE0, 0x00, 0x40])
+    else {
+        panic!("预期解析为中心 PitchBend");
+    };
+    assert_eq!(channel, 0);
+    assert!(value.abs() < 1e-6);
+
+    let Some(MidiMessage::PitchBend { channel, value }) = parse_midi_bytes(&[0xE4, 0x00, 0x00])
+    else {
+        panic!("预期解析为最小 PitchBend");
+    };
+    assert_eq!(channel, 4);
+    assert!((value + 1.0).abs() < 1e-6);
+
+    let Some(MidiMessage::PitchBend { channel, value }) = parse_midi_bytes(&[0xEF, 0x7F, 0x7F])
+    else {
+        panic!("预期解析为最大 PitchBend");
+    };
+    assert_eq!(channel, 15);
+    assert!((value - 1.0).abs() < 1e-6);
+
+    let Some(MidiMessage::PitchBend { channel, value }) = parse_midi_bytes(&[0xE2, 0x00, 0x20])
+    else {
+        panic!("预期解析为 -0.5 PitchBend");
+    };
+    assert_eq!(channel, 2);
+    assert!((value + 0.5).abs() < 1e-6);
+}
+
+#[test]
 fn masks_high_bit_on_midi_data_bytes() {
     assert_eq!(
         parse_midi_bytes(&[0x81, 0x80 | 0x3C, 0xFF]),
@@ -131,14 +178,24 @@ fn masks_high_bit_on_midi_data_bytes() {
             pitch: pitch(127),
         })
     );
-    assert_eq!(
-        parse_midi_bytes(&[0xB1, 0x80 | 0x40, 0x80 | 0x63]),
-        Some(MidiMessage::ControlChange {
-            channel: 1,
-            controller: 64,
-            value: 99,
-        })
-    );
+    let Some(MidiMessage::ControlChange {
+        channel,
+        controller,
+        value,
+    }) = parse_midi_bytes(&[0xB1, 0x80 | 0x40, 0x80 | 0x63])
+    else {
+        panic!("预期掩码后解析为 ControlChange");
+    };
+    assert_eq!(channel, 1);
+    assert_eq!(controller, 64);
+    assert!((value - (99.0 / 127.0)).abs() < 1e-6);
+
+    let Some(MidiMessage::PitchBend { channel, value }) = parse_midi_bytes(&[0xE3, 0xFF, 0xFF])
+    else {
+        panic!("预期掩码后解析为 PitchBend");
+    };
+    assert_eq!(channel, 3);
+    assert!((value - 1.0).abs() < 1e-6);
 }
 
 #[test]
@@ -146,6 +203,7 @@ fn ignores_sysex_realtime_unsupported_and_truncated_packets() {
     assert_eq!(parse_midi_bytes(&[]), None);
     assert_eq!(parse_midi_bytes(&[0x90]), None);
     assert_eq!(parse_midi_bytes(&[0x90, 60]), None);
+    assert_eq!(parse_midi_bytes(&[0xE0, 0x00]), None);
     assert_eq!(parse_midi_bytes(&[0xF8]), None);
     assert_eq!(parse_midi_bytes(&[0xFE]), None);
     assert_eq!(
@@ -153,7 +211,7 @@ fn ignores_sysex_realtime_unsupported_and_truncated_packets() {
         None
     );
     assert_eq!(parse_midi_bytes(&[0xC0, 12, 0]), None);
-    assert_eq!(parse_midi_bytes(&[0xE0, 0, 64]), None);
+    assert_eq!(parse_midi_bytes(&[0xD0, 64, 0]), None);
     assert_eq!(parse_midi_bytes(&[0x3C, 0x40, 0x00]), None);
 }
 
