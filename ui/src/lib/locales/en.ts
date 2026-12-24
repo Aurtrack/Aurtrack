@@ -2,6 +2,7 @@
 
 import { EN_M6 } from './en-m6';
 import { EN_M7 } from './en-m7';
+import { EN_M8 } from './en-m8';
 import type { I18nDictionary } from './zh-CN';
 
 export const en: I18nDictionary = {
@@ -522,4 +523,5 @@ export const en: I18nDictionary = {
   'toast.noTrackSelected': 'Select a track or bus first',
   ...EN_M6,
   ...EN_M7,
+  ...EN_M8,
 };

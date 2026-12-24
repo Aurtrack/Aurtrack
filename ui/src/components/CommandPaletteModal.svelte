@@ -14,6 +14,7 @@
   import { exportMidiFile, importMidiFile } from '../lib/stores/dawMidiFreeze';
   import { extensionsStore } from '../lib/stores/extensions.svelte';
   import { presetsStore } from '../lib/stores/presets.svelte';
+  import { templatePicker } from '../lib/stores/templatePicker.svelte';
   import ExtensionParamForm from './ExtensionParamForm.svelte';
 
   interface QuickActionItem {
@@ -31,6 +32,7 @@
   }
 
   const QUICK_ACTIONS: readonly QuickActionItem[] = [
+    { id: 'new-from-template', labelKey: 'menu.newFromTemplate', keywords: 'template new project 模板 新建 工程', shortcut: 'Ctrl+N', run: () => templatePicker.openModal() },
     { id: 'new-midi', labelKey: 'palette.action.newMidiTrack', keywords: 'midi track create new 音轨 轨道', run: () => void daw.createTrack('midi') },
     { id: 'new-audio', labelKey: 'palette.action.newAudioTrack', keywords: 'audio track create new 音频 轨道', run: () => void daw.createTrack('audio') },
     { id: 'new-bus', labelKey: 'palette.action.newBus', keywords: 'bus mix aux create 总线 混音', run: () => void daw.createBus() },

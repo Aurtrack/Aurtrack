@@ -134,11 +134,11 @@ export function createDemoExtensions(): ExtensionSummary[] {
 let demoState: DesktopBootstrapDto | null = null;
 let demoSeq = 0;
 
-function cloneSnapshot<T>(value: T): T {
+export function cloneSnapshot<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
 }
 
-function ensureDemoState(factory: () => DesktopBootstrapDto): DesktopBootstrapDto {
+export function ensureDemoState(factory: () => DesktopBootstrapDto): DesktopBootstrapDto {
   if (!demoState) demoState = factory();
   return demoState;
 }

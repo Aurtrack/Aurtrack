@@ -2,6 +2,7 @@
 
 import { ZH_CN_M6 } from './zh-CN-m6';
 import { ZH_CN_M7 } from './zh-CN-m7';
+import { ZH_CN_M8 } from './zh-CN-m8';
 
 export const zhCN = {
   // 应用与导航
@@ -521,6 +522,7 @@ export const zhCN = {
   'toast.noTrackSelected': '请先选择目标轨道或总线',
   ...ZH_CN_M6,
   ...ZH_CN_M7,
+  ...ZH_CN_M8,
 } as const;
 
 export type I18nDictionary = Record<keyof typeof zhCN, string>;

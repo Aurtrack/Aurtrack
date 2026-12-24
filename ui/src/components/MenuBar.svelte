@@ -2,11 +2,13 @@
   // 瑞士制图蓝图顶部菜单栏：文件 / 编辑 / 渲染 / 视图 / 帮助，完整接入 v1 全部工程、插件、渲染与布局指令。
 
   import type { I18nKey, Locale } from '../lib/i18n';
+  import { isEditableElement } from '../lib/math/keyboardPiano';
   import { daw } from '../lib/stores/daw.svelte';
   import { exportMidiFile, importMidiFile } from '../lib/stores/dawMidiFreeze';
   import { extensionsStore } from '../lib/stores/extensions.svelte';
   import { layout } from '../lib/stores/layout.svelte';
   import { presetsStore } from '../lib/stores/presets.svelte';
+  import { templatePicker } from '../lib/stores/templatePicker.svelte';
 
   type MenuId = 'file' | 'edit' | 'render' | 'view' | 'help';
 
@@ -57,30 +59,29 @@
     openMenu = null;
   }
 
-  function promptNewProject(): void {
-    const name = window.prompt(
-      daw.t('transport.promptNewName'),
-      daw.t('transport.defaultNewName'),
-    );
-    if (name !== null) {
-      void daw.newProject(name);
-    }
+  function openTemplatePicker(): void {
+    openMenu = null;
+    if (!extensionsStore.running) extensionsStore.closePalette();
+    templatePicker.openModal();
   }
 
   function handleCtrlNew(event: KeyboardEvent): void {
-    if (!(event.ctrlKey || event.metaKey) || event.altKey || event.key.toLowerCase() !== 'n') {
-      return;
-    }
-    const target = document.activeElement;
+    if (event.defaultPrevented) return;
     if (
-      target instanceof HTMLInputElement ||
-      target instanceof HTMLTextAreaElement ||
-      target instanceof HTMLSelectElement
+      !(event.ctrlKey || event.metaKey) ||
+      event.altKey ||
+      event.shiftKey ||
+      event.key.toLowerCase() !== 'n'
     ) {
       return;
     }
+    if (isEditableElement(event.target) || isEditableElement(document.activeElement)) {
+      return;
+    }
     event.preventDefault();
-    promptNewProject();
+    if (!event.repeat && !templatePicker.open) {
+      openTemplatePicker();
+    }
   }
 </script>
 
@@ -104,8 +105,8 @@
       {#if openMenu === menu.id}
         <div class="menu-popover" role="menu">
           {#if menu.id === 'file'}
-            <button type="button" class="menu-item" role="menuitem" onclick={() => run(promptNewProject)}>
-              <span>{daw.t('menu.newProject')}</span>
+            <button type="button" class="menu-item" role="menuitem" onclick={() => run(openTemplatePicker)}>
+              <span>{daw.t('menu.newFromTemplate')}</span>
               <span class="menu-shortcut">Ctrl+N</span>
             </button>
             <button type="button" class="menu-item" role="menuitem" onclick={() => run(() => void daw.openProjectFolder())}>

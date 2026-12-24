@@ -13,69 +13,56 @@ import type {
   PortSpecDto,
   PresetSummaryDto,
   RecordingStatusDto,
+  RecoverySummaryDto,
   UserPresetDto,
   WaveformTileDto,
 } from './bindings';
 import type { CommandResponseEnvelope } from './api';
 import {
+  cloneSnapshot,
   createDemoExtensions,
+  ensureDemoState,
   executeDemoCommand as runDemoM6Command,
   getDemoBootstrapState as readDemoBootstrapState,
-  resetDemoBootstrapState,
+  resetDemoBootstrapState as resetDemoM6State,
 } from './demoM6';
+import {
+  discardDemoAutosaveState,
+  executeDemoM8Command,
+  recoverDemoAutosaveState,
+  resetDemoM8Seq,
+} from './demoM8';
 
-export { createDemoExtensions, resetDemoBootstrapState };
+export { createDemoExtensions };
 
+export function resetDemoBootstrapState(): void {
+  resetDemoM6State();
+  resetDemoM8Seq();
+}
+
+const mkPreset = (
+  group_id: string, name: string, description: string, category: 'instrument' | 'effect', node_count: number,
+): PresetSummaryDto => ({ group_id, name, description, category, node_count });
+
+/** 与 Rust `built_in_preset_summaries` 100% 对齐的 17 项内置透明预设（乐器在前、效果器在后）。 */
 const DEMO_PRESETS: PresetSummaryDto[] = [
-  {
-    group_id: 'preset.piano.transparent',
-    name: '透明立式钢琴',
-    description: '由多层谐波振荡器与双指数包络拼装的透明钢琴节点组',
-    category: 'instrument',
-    node_count: 14,
-  },
-  {
-    group_id: 'preset.synth.basic',
-    name: '基础减法合成器',
-    description: '锯齿波振荡器 + 梯形低通滤波器 + ADSR 包络',
-    category: 'instrument',
-    node_count: 8,
-  },
-  {
-    group_id: 'preset.sampler.basic',
-    name: '基础立体声采样器',
-    description: '支持变调重采样与循环包络的透明采样节点组',
-    category: 'instrument',
-    node_count: 6,
-  },
-  {
-    group_id: 'preset.fx.lowpass',
-    name: '立体声低通滤波',
-    description: '带共振与干湿比控制的双声道低通效果器',
-    category: 'effect',
-    node_count: 5,
-  },
-  {
-    group_id: 'preset.fx.delay',
-    name: '立体声回声延迟',
-    description: '左右独立反馈与高频阻尼的立体声延迟线',
-    category: 'effect',
-    node_count: 7,
-  },
-  {
-    group_id: 'preset.fx.gain',
-    name: '立体声增益与声像',
-    description: '无染线性增益、相位翻转与宽度工具',
-    category: 'effect',
-    node_count: 3,
-  },
-  {
-    group_id: 'preset.fx.sidechain_compressor',
-    name: '透明侧链压缩器',
-    description: '支持外部轨道/总线侧链键控闪避的透明立体声动态压缩器',
-    category: 'effect',
-    node_count: 8,
-  },
+  mkPreset('preset.piano.transparent', '透明多泛音钢琴', '8 阶非谐性泛音重复区钢琴，公开节点原语直出立体声', 'instrument', 14),
+  mkPreset('preset.synth.basic', '基础减法合成器', '锯齿波与失谐副正弦减法合成器，内置低通滤波与 ADSR 包络', 'instrument', 8),
+  mkPreset('preset.synth.fm', '透明双算子 FM 合成器', '透明双算子 FM 合成器，包络与力度联动调制指数并驱动载波正弦', 'instrument', 12),
+  mkPreset('preset.synth.lead', '透明减法方波主音', 'LFO 脉宽调制方波叠加低八度三角波减法主音，配谐振低通与双曲正切染色', 'instrument', 15),
+  mkPreset('preset.synth.pad', '透明宽声场铺底', '4 阶重复区失谐锯齿/三角波宽声场铺底，配立体声低通与 M/S 宽度控制', 'instrument', 16),
+  mkPreset('preset.drum.kick', '透明合成底鼓', '指数音高扫描正弦主体叠加带通噪声敲击瞬态与软削波驱动的透明合成底鼓', 'instrument', 18),
+  mkPreset('preset.drum.kit', '透明合成鼓组', '按 GM 音高分区的透明合成鼓组（底鼓、军鼓、闭镲与开镲），全由公开原语拼装', 'instrument', 50),
+  mkPreset('preset.sampler.basic', '基础立体声采样器', '立体声音频采样回放乐器，支持根频映射与包络调制', 'instrument', 6),
+  mkPreset('preset.fx.eq3', '透明三段参数均衡器', '双声道独立三段 RBJ 参数均衡器（低架、中频峰值、高架）', 'effect', 10),
+  mkPreset('preset.fx.compressor', '透明立体声压缩器', '立体声联动软拐点前馈压缩器，支持干湿平行混合与补偿增益', 'effect', 9),
+  mkPreset('preset.fx.sidechain_compressor', '透明侧链压缩器', '支持外部轨道或总线侧链触发的立体声压缩器，适用于底鼓闪避与动态避让', 'effect', 10),
+  mkPreset('preset.fx.saturator', '透明温暖饱和器', '前级增益驱动双声道双曲正切软削波，配高频音色低通滤波与干湿比', 'effect', 8),
+  mkPreset('preset.fx.lowpass', '立体声低通滤波', '双声道独立二阶低通滤波器，可调截止频率与共振 Q 值', 'effect', 5),
+  mkPreset('preset.fx.delay', '立体声反馈延迟', '立体声反馈延迟效果器，支持延迟时间、反馈量与干湿比', 'effect', 7),
+  mkPreset('preset.fx.reverb', '透明多抽头立体声混响', '6 阶重复区错峰反馈梳状延迟混响，内置高频低通阻尼与干湿比', 'effect', 14),
+  mkPreset('preset.fx.chorus', '透明立体声合唱', '反相双正弦 LFO 调制双路短延迟合唱效果器，支持速率深度与干湿比', 'effect', 11),
+  mkPreset('preset.fx.gain', '立体声增益', '透明立体声线性增益级，零染色调整轨道与总线电平', 'effect', 3),
 ];
 
 export function createDemoBootstrap(): DesktopBootstrapDto {
@@ -87,6 +74,7 @@ export function createDemoBootstrap(): DesktopBootstrapDto {
     last_audio_error: null,
     ipc_session_file: null,
     built_in_presets: DEMO_PRESETS,
+    recovery_snapshot: null,
     history: {
       undo_depth: 0,
       redo_depth: 0,
@@ -146,7 +134,7 @@ export function createDemoBootstrap(): DesktopBootstrapDto {
             {
               id: 'dev-demo-piano',
               kind: 'node_group',
-              name: '透明立式钢琴',
+              name: '透明多泛音钢琴',
               bypassed: false,
               group_id: 'preset.piano.transparent',
               polyphony: 16,
@@ -177,6 +165,7 @@ export function createDemoBootstrap(): DesktopBootstrapDto {
               playback_rate: 1,
               pitch_semitones: 0,
               preserve_pitch: false,
+              cc_events: [],
               notes: [
                 { id: 'n1', pitch: 60, start_tick: 0, duration_tick: 960, velocity: 0.82 },
                 { id: 'n2', pitch: 64, start_tick: 960, duration_tick: 960, velocity: 0.78 },
@@ -223,6 +212,7 @@ export function createDemoBootstrap(): DesktopBootstrapDto {
               start_tick: 0,
               duration_tick: 3840 * 4,
               notes: [],
+              cc_events: [],
               asset_id: 'asset-demo-drums',
               source_offset_frames: 0,
               gain: 1,
@@ -509,11 +499,31 @@ export function getDemoBootstrapState(): DesktopBootstrapDto {
   return readDemoBootstrapState(createDemoBootstrap);
 }
 
-/** 在浏览器预览模式下尝试执行受支持的 M6 演示命令；未覆盖的命令返回 `null`。 */
+/** 在浏览器预览模式下尝试执行受支持的 M6/M7/M8 演示命令；未覆盖的命令返回 `null`。 */
 export function executeDemoCommand<T = Record<string, unknown>>(
   cmd: string,
   args: Record<string, unknown>,
   dryRun = false,
 ): CommandResponseEnvelope<T> | null {
-  return runDemoM6Command<T>(createDemoBootstrap, cmd, args, dryRun);
+  const m6OrM7 = runDemoM6Command<T>(createDemoBootstrap, cmd, args, dryRun);
+  if (m6OrM7) return m6OrM7;
+  const state = ensureDemoState(createDemoBootstrap);
+  const m8 = executeDemoM8Command(state, cmd, args, dryRun);
+  if (!m8) return null;
+  return { ok: true, data: m8.data as T, revision: state.revision, dry_run: dryRun };
+}
+
+/** 浏览器预览模式下注入或清除模拟崩溃恢复快照（供界面预览与单元测试使用）。 */
+export function setDemoRecoverySnapshot(summary: RecoverySummaryDto | null): void {
+  ensureDemoState(createDemoBootstrap).recovery_snapshot = summary;
+}
+
+/** 浏览器预览模式下恢复崩溃自动保存快照并返回最新引导快照副本。 */
+export function recoverDemoAutosave(): DesktopBootstrapDto {
+  return cloneSnapshot(recoverDemoAutosaveState(ensureDemoState(createDemoBootstrap)));
+}
+
+/** 浏览器预览模式下放弃并清除崩溃自动保存快照。 */
+export function discardDemoAutosave(): void {
+  discardDemoAutosaveState(ensureDemoState(createDemoBootstrap));
 }

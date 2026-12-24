@@ -1,6 +1,7 @@
 <script lang="ts">
   // [03] 片段检查器面板：查看与新建当前轨道的 MIDI/音频片段，用 Blender 风格 NumberField 编辑起止、素材偏移与增益。
 
+  import type { SliceTransientsMode } from '../lib/api';
   import type { I18nKey } from '../lib/i18n';
   import { midiToNoteName } from '../lib/math/pianoRollMath';
   import { formatBarBeatTick, ticksPerBar, ticksPerBeat } from '../lib/math/timelineMath';
@@ -12,6 +13,7 @@
   } from '../lib/stores/dawMidiFreeze';
   import { splitSelectedClipAtPlayhead } from '../lib/stores/dawM5Editing';
   import { updateAudioClipEdit } from '../lib/stores/dawM7';
+  import { sliceAudioTransients } from '../lib/stores/dawM8';
   import { telemetry } from '../lib/stores/telemetry.svelte';
   import NumberField from './NumberField.svelte';
 
@@ -38,11 +40,66 @@
 
   let clipNameDraft = $state('');
   let pitchDraft = $state<number | null>(null);
+  let sensitivity = $state(0.55);
+  let minGapMs = $state(80);
+  let slicingMode = $state<SliceTransientsMode | null>(null);
+  let sliceStatus = $state<{ kind: 'info' | 'error'; text: string } | null>(null);
+  const slicing = $derived(slicingMode !== null);
 
   $effect(() => {
     clipNameDraft = selectedClip?.name ?? '';
     pitchDraft = null;
   });
+
+  $effect(() => {
+    void selectedClip?.id;
+    sliceStatus = null;
+  });
+
+  async function runTransientSlice(
+    trackId: string,
+    clipId: string,
+    mode: SliceTransientsMode,
+  ): Promise<void> {
+    if (slicing) return;
+    slicingMode = mode;
+    sliceStatus = null;
+    try {
+      const res = await sliceAudioTransients({
+        track_id: trackId,
+        clip_id: clipId,
+        sensitivity,
+        min_gap_ms: minGapMs,
+        mode,
+      });
+      if (!res) return;
+      if (res.mode === 'split_clips') {
+        const msg =
+          res.created_clips === 0
+            ? daw.t('clip.slice.noneFound')
+            : daw.t('clip.slice.toastSplit', { count: res.created_clips });
+        sliceStatus = { kind: 'info', text: msg };
+        daw.showToast(msg, res.created_clips === 0 ? 'info' : 'success');
+      } else if (res.note_count === 0) {
+        const msg = daw.t('clip.slice.noneFound');
+        sliceStatus = { kind: 'info', text: msg };
+        daw.showToast(msg, 'info');
+      } else {
+        if (res.created_track_id && res.created_clip_id) {
+          daw.selectClip(res.created_track_id, res.created_clip_id);
+        }
+        const msg = daw.t('clip.slice.toastGroove', { count: res.note_count });
+        sliceStatus = { kind: 'info', text: msg };
+        daw.showToast(msg, 'success');
+      }
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      sliceStatus = { kind: 'error', text: msg };
+      daw.showToast(msg, 'error');
+    } finally {
+      slicingMode = null;
+    }
+  }
 
   function formatPitch(st: number): string {
     if (!Number.isFinite(st) || Math.abs(st) < 0.05) return '0 st';
@@ -313,6 +370,50 @@
                   />
                 </div>
               </div>
+
+              {#if clip.kind === 'audio'}
+                <div class="slice-card">
+                  <div class="slice-title mono">{daw.t('clip.slice.title')}</div>
+                  <div class="field">
+                    <div class="pitch-head">
+                      <span class="field-label">{daw.t('clip.slice.sensitivity')}</span>
+                      <span class="pitch-readout mono">{Math.round(sensitivity * 100)}%</span>
+                    </div>
+                    <input
+                      type="range" class="pitch-slider" min={0.05} max={0.95} step={0.05}
+                      bind:value={sensitivity} disabled={track.frozen || slicing}
+                    />
+                  </div>
+                  <div class="field">
+                    <div class="pitch-head">
+                      <span class="field-label">{daw.t('clip.slice.minGap')}</span>
+                      <span class="pitch-readout mono">{minGapMs} ms</span>
+                    </div>
+                    <input
+                      type="range" class="pitch-slider" min={20} max={300} step={10}
+                      bind:value={minGapMs} disabled={track.frozen || slicing}
+                    />
+                  </div>
+                  {#if track.frozen}<div class="frozen-hint">{daw.t('clip.slice.frozenHint')}</div>{/if}
+                  <div class="slice-actions">
+                    <button
+                      type="button" class="mini accent-audio slice-btn" disabled={track.frozen || slicing}
+                      onclick={() => void runTransientSlice(track.id, clip.id, 'split_clips')}
+                    >
+                      {slicingMode === 'split_clips' ? daw.t('clip.slice.running') : daw.t('clip.slice.splitBtn')}
+                    </button>
+                    <button
+                      type="button" class="mini slice-btn" disabled={track.frozen || slicing}
+                      onclick={() => void runTransientSlice(track.id, clip.id, 'create_midi_groove')}
+                    >
+                      {slicingMode === 'create_midi_groove' ? daw.t('clip.slice.running') : daw.t('clip.slice.grooveBtn')}
+                    </button>
+                  </div>
+                  {#if sliceStatus}
+                    <div class="slice-status mono" class:err={sliceStatus.kind === 'error'}>{sliceStatus.text}</div>
+                  {/if}
+                </div>
+              {/if}
             {/key}
           {/if}
 
@@ -426,6 +527,21 @@
   .pitch-readout { font-size: 10px; font-weight: 600; color: var(--blue-dark); }
   .pitch-reset { padding: 0 5px; font-size: 9px; line-height: 16px; }
   .pitch-slider { width: 100%; margin: 0; }
+  .slice-card {
+    padding: 7px 8px; border: 1px solid var(--line); border-radius: var(--radius-sm);
+    background: var(--surface); display: flex; flex-direction: column; gap: 6px;
+  }
+  .slice-title {
+    font-size: 9.5px; font-weight: 700; letter-spacing: 0.04em; color: var(--audio-accent);
+    padding-bottom: 4px; border-bottom: 1px dashed var(--line);
+  }
+  .slice-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
+  .slice-btn { width: 100%; font-size: 9.5px; padding: 3px 5px; overflow: hidden; text-overflow: ellipsis; }
+  .slice-status {
+    padding: 3px 6px; font-size: 9px; color: var(--blue-dark);
+    background: var(--blue-tint); border: 1px solid rgba(47, 95, 208, 0.35);
+  }
+  .slice-status.err { color: var(--danger); background: var(--danger-tint); border-color: rgba(220, 38, 38, 0.4); }
   .notes-summary { border: 1px solid var(--line); background: var(--surface); }
   .notes-head {
     padding: 4px 8px; background: var(--pane-head); border-bottom: 1px solid var(--line);

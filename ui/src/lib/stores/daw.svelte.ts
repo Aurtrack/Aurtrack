@@ -240,6 +240,18 @@ class DawStore {
     this.selectedBusId = next.busId;
   }
 
+  /** 应用外部命令（如崩溃恢复）返回的完整引导快照，校正选中态并清理过时缓存与错误提示。 */
+  applyExternalBootstrap(boot: DesktopBootstrapDto): void {
+    const prevClipId = this.selectedClipId;
+    this.applyBootstrap(boot);
+    if (this.selectedClipId !== prevClipId) this.selectedNoteIds = [];
+    if (this.deviceTarget === 'bus' && !this.selectedBusId) this.deviceTarget = 'track';
+    this.waveformTiles = {};
+    this.renderReport = null;
+    this.stemsReport = null;
+    if (this.toast?.kind === 'error') this.toast = null;
+  }
+
   async refreshBootstrap(force = false): Promise<void> {
     if (this.refreshPending) {
       if (force) this.refreshQueued = true;

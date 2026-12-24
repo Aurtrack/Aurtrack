@@ -29,11 +29,13 @@ import {
   createDemoPluginScan,
   createDemoUserPresets,
   createDemoWaveformTile,
+  discardDemoAutosave,
   executeDemoCommand,
   getDemoBootstrapState,
   getDemoPresetDirectory,
   getDemoRecordingStatus,
   patchDemoRecordingStatus,
+  recoverDemoAutosave,
 } from './demoFallback';
 
 /** 统一命令返回信封（与 aurtrack-command 的 CommandResponse / ErrorResponse 对齐）。 */
@@ -183,6 +185,56 @@ export interface ExtensionRunResultDto {
   results: unknown[];
 }
 
+/** MIDI 表情控制器事件种类输入（与 Rust `MidiExpressionKind` 对齐）。 */
+export type MidiExpressionKindInput =
+  | { type: 'cc'; controller: number }
+  | { type: 'pitch_bend' };
+
+/** 内置工程模板摘要（与 Rust `TemplateSummary` 对齐）。 */
+export interface ProjectTemplateDto {
+  id: string;
+  name: string;
+  name_en: string;
+  description: string;
+  description_en: string;
+  bpm: number;
+  time_sig_num: number;
+  time_sig_den: number;
+  track_count: number;
+  bus_count: number;
+  category: string;
+}
+
+/** 音频瞬态检测切分模式。 */
+export type SliceTransientsMode = 'split_clips' | 'create_midi_groove';
+
+/** `clip.slice_transients` 命令请求参数。 */
+export interface SliceTransientsArgs {
+  track_id: string;
+  clip_id: string;
+  sensitivity?: number;
+  min_gap_ms?: number;
+  mode?: SliceTransientsMode;
+}
+
+/** `clip.slice_transients` 命令成功返回载荷。 */
+export type SliceTransientsResultDto =
+  | {
+      mode: 'split_clips';
+      transient_count: number;
+      created_clips: number;
+      created_clip_ids: string[];
+      slice_ticks: number[];
+    }
+  | {
+      mode: 'create_midi_groove';
+      transient_count: number;
+      created_track_id: string;
+      created_clip_id: string;
+      note_count: number;
+      slice_ticks: number[];
+    };
+
 /** 判断当前是否运行在真实 Tauri WebView 宿主内。 */
 export function isTauriRuntime(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -213,6 +265,21 @@ export const dawApi = {
       return getDemoBootstrapState();
     }
     return unwrapResult(await commands.getBootstrap());
+  },
+
+  async recoverAutosave(): Promise<DesktopBootstrapDto> {
+    if (!isTauriRuntime()) {
+      return recoverDemoAutosave();
+    }
+    return unwrapResult(await commands.recoverAutosave());
+  },
+
+  async discardAutosave(): Promise<void> {
+    if (!isTauriRuntime()) {
+      discardDemoAutosave();
+      return;
+    }
+    unwrapResult(await commands.discardAutosave());
   },
 
   async executeCommand<T = Record<string, unknown>>(

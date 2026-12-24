@@ -1,6 +1,7 @@
 <script lang="ts">
   // [07] 钢琴卷帘独立模块化面板：顶部可擦洗标尺 + 蓝图专业编曲工具栏 + 琴键 + 调式/框选音符网格 + 力度轨。
 
+  import type { MidiExpressionLaneId } from '../lib/canvas/drawMidiExpression';
   import {
     clampPitch, drawPianoGridCanvas, drawPianoKeysCanvas, drawPianoRulerCanvas,
     type MarqueeRect, type NoteDragPreview,
@@ -20,9 +21,9 @@
   import PianoRollToolbar from './PianoRollToolbar.svelte';
   import PianoVelocityLane from './PianoVelocityLane.svelte';
 
-  const KEYBOARD_W = 54;
+  const KEYBOARD_W = 96;
   const RULER_H = 22;
-  const VELOCITY_H = 54;
+  const VELOCITY_H = 76;
 
   interface DragAnchor {
     trackId: string; clipId: string; origPitch: number; origStart: number;
@@ -58,12 +59,14 @@
   let marqueeRect = $state<MarqueeRect | null>(null);
   let dragPreview = $state<NoteDragPreview | null>(null);
   let dragAnchor = $state<DragAnchor | null>(null);
+  let expressionLane = $state<MidiExpressionLaneId>('velocity');
 
   const clipCtx = $derived(daw.selectedClipContext);
   const midiClip = $derived(clipCtx && isMidiClip(clipCtx.clip) ? clipCtx : null);
   const isFrozen = $derived(Boolean(midiClip?.track.frozen));
   const snapTicks = $derived(SNAP_OPTIONS.find((opt) => opt.id === snapId)?.ticks ?? PPQ / 4);
   const barTicks = $derived(daw.project ? ticksPerBar(daw.project.time_sig_num, daw.project.time_sig_den) : 3840);
+  const playheadRelTick = $derived(midiClip ? telemetry.transportTick - midiClip.clip.start_tick : null);
   const scrubbing = $derived(rulerScrubbing || telemetry.isScrubbing);
   const selectedNotes = $derived.by(() => {
     if (!midiClip || daw.selectedNoteIds.length === 0) return [];
@@ -460,11 +463,16 @@
 
       <PianoVelocityLane
         trackId={midiClip.track.id} clipId={midiClip.clip.id} notes={midiClip.clip.notes}
-        keyboardWidth={KEYBOARD_W} width={gridW} height={VELOCITY_H} {pxPerTick} {scrollX}
+        ccEvents={midiClip.clip.cc_events} clipDuration={midiClip.clip.duration_tick}
+        clipStartTick={midiClip.clip.start_tick} {snapTicks} {playheadRelTick} {barTicks}
+        disabled={isFrozen} keyboardWidth={KEYBOARD_W} width={gridW} height={VELOCITY_H}
+        {pxPerTick} {scrollX} onLaneChange={(lane) => (expressionLane = lane)}
       />
     </div>
 
-    <footer class="section-foot">{daw.t('piano.hint')}</footer>
+    <footer class="section-foot">
+      {expressionLane === 'velocity' ? daw.t('piano.hint') : daw.t('piano.expr.hint')}
+    </footer>
   {/if}
 </section>
 

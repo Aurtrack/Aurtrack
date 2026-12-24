@@ -33,6 +33,7 @@ function makeClip(id: string, start: number, duration: number): ClipDto {
     start_tick: start,
     duration_tick: duration,
     notes: [],
+    cc_events: [],
     asset_id: null,
     source_offset_frames: null,
     gain: null,
