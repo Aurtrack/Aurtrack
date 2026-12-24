@@ -209,6 +209,8 @@ fn permission_matrix_enforces_least_privilege() {
     let edit_cmds = [
         cmd_ids::PROJECT_UPDATE,
         cmd_ids::TRACK_CREATE,
+        cmd_ids::TRACK_DUPLICATE,
+        cmd_ids::TRACK_REORDER,
         cmd_ids::TRACK_FREEZE,
         cmd_ids::TRACK_UNFREEZE,
         cmd_ids::BUS_CREATE,
@@ -217,6 +219,8 @@ fn permission_matrix_enforces_least_privilege() {
         cmd_ids::DEVICE_SET_SIDECHAIN,
         cmd_ids::GROUP_ADD_NODE,
         cmd_ids::CLIP_CREATE,
+        cmd_ids::CLIP_DUPLICATE,
+        cmd_ids::CLIP_CONSOLIDATE,
         cmd_ids::CLIP_SLICE_TRANSIENTS,
         cmd_ids::NOTE_ADD,
         cmd_ids::MIDI_CC_ADD,

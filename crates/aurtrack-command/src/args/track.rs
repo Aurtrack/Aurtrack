@@ -17,6 +17,9 @@ pub struct TrackCreateArgs {
     /// 输出目标总线；缺省为主总线 `"bus-master"`。
     #[serde(default)]
     pub output_bus: Option<BusId>,
+    /// 可选语义色标签（如 `"accent"`、`"teal"`、`"amber"`）。
+    #[serde(default)]
+    pub color: Option<String>,
     /// 可选初始混音通道参数。
     #[serde(default)]
     pub mixer: Option<MixerPatch>,
@@ -29,7 +32,7 @@ pub struct TrackDeleteArgs {
     pub track_id: TrackId,
 }
 
-/// `track.update` 参数：更新轨道名称、输出路由与混音通道参数（支持 `gesture_id` 合并撤销）。
+/// `track.update` 参数：更新轨道名称、语义色标签、输出路由与混音通道参数（支持 `gesture_id` 合并撤销）。
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TrackUpdateArgs {
@@ -46,6 +49,37 @@ pub struct TrackUpdateArgs {
     pub muted: Option<bool>,
     #[serde(default)]
     pub solo: Option<bool>,
+    /// 设置或替换轨道语义色标签。
+    #[serde(default)]
+    pub color: Option<String>,
+    /// 为 `true` 时清除已有轨道语义色标签。
+    #[serde(default)]
+    pub clear_color: Option<bool>,
+}
+
+/// `track.duplicate` 参数：克隆指定轨道（含路由、标签色、设备链与可选片段），紧接原轨道之后插入。
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TrackDuplicateArgs {
+    pub track_id: TrackId,
+    /// 是否一并深拷贝源轨道上的全部片段；缺省为 `true`。
+    #[serde(default)]
+    pub include_clips: Option<bool>,
+    /// 可选显式副本轨道 ID；缺省时自动生成 ULID。
+    #[serde(default)]
+    pub new_track_id: Option<TrackId>,
+    /// 可选副本轨道显示名称；缺省为 `"{原名} 副本"`。
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
+/// `track.reorder` 参数：调整指定轨道在工程轨道列表中的排列顺序。
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TrackReorderArgs {
+    pub track_id: TrackId,
+    /// 目标轨道下标（从 `0` 起算，必须严格小于当前轨道总数）。
+    pub to_index: usize,
 }
 
 /// `track.send_set` 参数：新增、更新或移除轨道指向指定总线的发送路由。
@@ -80,6 +114,9 @@ pub struct BusCreateArgs {
     #[serde(default)]
     pub id: Option<BusId>,
     pub name: String,
+    /// 可选语义色标签（如 `"accent"`、`"teal"`、`"amber"`）。
+    #[serde(default)]
+    pub color: Option<String>,
     #[serde(default)]
     pub mixer: Option<MixerPatch>,
 }
@@ -94,7 +131,7 @@ pub struct BusDeleteArgs {
     pub reassign_to_master: bool,
 }
 
-/// `bus.update` 参数：更新总线名称、输出路由或混音通道参数（支持 `"bus-master"` 与 `gesture_id` 合并撤销）。
+/// `bus.update` 参数：更新总线名称、语义色标签、输出路由或混音通道参数（支持 `"bus-master"` 与 `gesture_id` 合并撤销）。
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct BusUpdateArgs {
@@ -112,6 +149,12 @@ pub struct BusUpdateArgs {
     pub muted: Option<bool>,
     #[serde(default)]
     pub solo: Option<bool>,
+    /// 设置或替换自定义总线语义色标签（主总线不支持）。
+    #[serde(default)]
+    pub color: Option<String>,
+    /// 为 `true` 时清除自定义总线已有语义色标签（主总线不支持）。
+    #[serde(default)]
+    pub clear_color: Option<bool>,
 }
 
 /// `bus.send_set` 参数：新增、更新或移除自定义混音总线指向另一总线的发送路由。

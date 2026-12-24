@@ -33,7 +33,7 @@ pub struct ClipDeleteArgs {
     pub clip_id: ClipId,
 }
 
-/// `clip.update` 参数：更新片段名称、时间范围或音频片段的偏移、增益与淡入淡出参数。
+/// `clip.update` 参数：更新片段名称、时间范围、静音、循环或音频片段的偏移、增益与淡入淡出参数。
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ClipUpdateArgs {
@@ -45,6 +45,18 @@ pub struct ClipUpdateArgs {
     pub start: Option<Tick>,
     #[serde(default)]
     pub duration: Option<Tick>,
+    /// 设置片段是否静音（对 MIDI 与音频片段均有效）。
+    #[serde(default)]
+    pub muted: Option<bool>,
+    /// 设置是否启用片段内部循环播放（对 MIDI 与音频片段均有效）。
+    #[serde(default)]
+    pub loop_enabled: Option<bool>,
+    /// 设置片段自定义循环周期长度（单位 960 PPQ `Tick`，必须大于 0；对 MIDI 与音频片段均有效）。
+    #[serde(default)]
+    pub loop_length: Option<Tick>,
+    /// 为 `true` 时清除自定义循环周期长度（重置为 `None`，循环时沿用片段自身 `duration`）。
+    #[serde(default)]
+    pub clear_loop_length: Option<bool>,
     /// 仅音频片段有效：更新源素材起始偏移帧数。
     #[serde(default)]
     pub source_offset_frames: Option<u64>,
@@ -148,6 +160,23 @@ pub struct ClipSplitArgs {
     /// 可选右半段片段 ID；缺省时自动生成 ULID。
     #[serde(default)]
     pub right_clip_id: Option<ClipId>,
+}
+
+/// `clip.duplicate` 参数：在指定轨道上深拷贝单个 MIDI 或音频片段（自动重生成音符与表情事件 ID）。
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ClipDuplicateArgs {
+    pub track_id: TrackId,
+    pub clip_id: ClipId,
+    /// 可选副本起始时间刻（960 PPQ）；缺省紧接原片段结束刻 `clip.end()`。
+    #[serde(default)]
+    pub target_start: Option<Tick>,
+    /// 可选显式副本片段 ID；缺省时自动生成 ULID。
+    #[serde(default)]
+    pub new_clip_id: Option<ClipId>,
+    /// 可选副本片段显示名称；缺省为 `"{原名} 副本"`。
+    #[serde(default)]
+    pub name: Option<String>,
 }
 
 /// `note.quantize` 参数：按网格、强度、摇摆与人性化参数量化 MIDI 片段中的音符。

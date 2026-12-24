@@ -103,6 +103,10 @@ fn split_clip_content(
 ) -> Result<Clip, CommandError> {
     left_clip.duration = split_offset;
     let right_name = left_clip.name.clone();
+    // 左半段保留原片段的 `muted`、`loop_enabled` 与 `loop_length`；
+    // 右半段继承 `muted`，但重置 `loop_enabled = false` 与 `loop_length = None`，
+    // 避免拆分循环片段后右半段因相位偏移意外重复发声。
+    let is_muted = left_clip.muted;
 
     match &mut left_clip.content {
         ClipContent::Audio {
@@ -154,6 +158,7 @@ fn split_clip_content(
                 right_duration,
                 right_content,
             )
+            .with_muted(is_muted)
             .with_fades(0, orig_fade_out.min(right_frames), in_curve, out_curve))
         },
         ClipContent::Midi { notes, cc_events } => {
@@ -169,7 +174,8 @@ fn split_clip_content(
                 split_tick,
                 right_duration,
                 right_content,
-            ))
+            )
+            .with_muted(is_muted))
         },
         _ => Err(CommandError::InternalError(
             "遇到未支持的片段内容变体".to_owned(),

@@ -60,6 +60,9 @@ pub struct ProjectUpdateArgs {
     pub loop_start: Option<Tick>,
     #[serde(default)]
     pub loop_end: Option<Tick>,
+    /// 同轨音频片段重叠时是否自动建立交叉淡变。
+    #[serde(default)]
+    pub auto_crossfade: Option<bool>,
     #[serde(default)]
     pub master: Option<MixerPatch>,
 }

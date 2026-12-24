@@ -33,6 +33,9 @@ pub(crate) fn handle_track_create(
     if let Some(bus_id) = args.output_bus {
         track.output_bus = BusId::new(bus_id.as_str())?;
     }
+    if let Some(color) = args.color {
+        track.color = Some(color.trim().to_owned());
+    }
     if let Some(patch) = &args.mixer {
         apply_mixer_patch(&mut track.mixer, patch);
     }
@@ -41,6 +44,7 @@ pub(crate) fn handle_track_create(
         "track_id": id,
         "name": track.name,
         "kind": track.kind,
+        "color": track.color,
         "output_bus": track.output_bus,
         "mixer": track.mixer,
     });
@@ -73,12 +77,17 @@ pub(crate) fn handle_track_delete(
     }))
 }
 
-/// 处理 `track.update`：更新轨道名称、输出总线与混音通道参数。
+/// 处理 `track.update`：更新轨道名称、语义色标签、输出总线与混音通道参数。
 pub(crate) fn handle_track_update(
     project: &mut Project,
     raw: Value,
 ) -> Result<Value, CommandError> {
     let args: TrackUpdateArgs = parse_args(raw)?;
+    if args.clear_color == Some(true) && args.color.is_some() {
+        return Err(CommandError::InvalidArgs(
+            "请勿同时传入 color 与 clear_color: true".to_owned(),
+        ));
+    }
     let Some(track) = project.find_track_mut(&args.track_id) else {
         return Err(CommandError::NotFound(format!(
             "轨道 `{}` 不存在",
@@ -105,10 +114,16 @@ pub(crate) fn handle_track_update(
     if let Some(solo) = args.solo {
         track.mixer.solo = solo;
     }
+    if args.clear_color == Some(true) {
+        track.color = None;
+    } else if let Some(color) = args.color {
+        track.color = Some(color.trim().to_owned());
+    }
 
     Ok(json!({
         "track_id": track.id,
         "name": track.name,
+        "color": track.color,
         "output_bus": track.output_bus,
         "mixer": track.mixer,
     }))
@@ -217,6 +232,9 @@ pub(crate) fn handle_bus_create(project: &mut Project, raw: Value) -> Result<Val
     }
 
     let mut bus = Bus::new(id.clone(), args.name);
+    if let Some(color) = args.color {
+        bus.color = Some(color.trim().to_owned());
+    }
     if let Some(patch) = &args.mixer {
         apply_mixer_patch(&mut bus.mixer, patch);
     }
@@ -224,6 +242,7 @@ pub(crate) fn handle_bus_create(project: &mut Project, raw: Value) -> Result<Val
     let response = json!({
         "bus_id": id,
         "name": bus.name,
+        "color": bus.color,
         "output_bus": bus.output_bus,
         "mixer": bus.mixer,
     });
@@ -272,9 +291,14 @@ pub(crate) fn handle_bus_delete(project: &mut Project, raw: Value) -> Result<Val
     }))
 }
 
-/// 处理 `bus.update`：更新自定义总线或主总线（`"bus-master"`）参数及输出路由。
+/// 处理 `bus.update`：更新自定义总线或主总线（`"bus-master"`）参数、语义色标签及输出路由。
 pub(crate) fn handle_bus_update(project: &mut Project, raw: Value) -> Result<Value, CommandError> {
     let args: BusUpdateArgs = parse_args(raw)?;
+    if args.clear_color == Some(true) && args.color.is_some() {
+        return Err(CommandError::InvalidArgs(
+            "请勿同时传入 color 与 clear_color: true".to_owned(),
+        ));
+    }
     if args.bus_id == master_bus_id() {
         if args.name.is_some() {
             return Err(CommandError::ValidationFailed(format!(
@@ -284,6 +308,11 @@ pub(crate) fn handle_bus_update(project: &mut Project, raw: Value) -> Result<Val
         if args.output_bus.is_some() {
             return Err(CommandError::InvalidArgs(
                 "主总线不能设置外部输出总线".to_owned(),
+            ));
+        }
+        if args.color.is_some() || args.clear_color == Some(true) {
+            return Err(CommandError::InvalidArgs(
+                "主总线不支持设置或清除标签色".to_owned(),
             ));
         }
         apply_direct_mixer_fields(
@@ -313,11 +342,17 @@ pub(crate) fn handle_bus_update(project: &mut Project, raw: Value) -> Result<Val
     if let Some(output_bus) = args.output_bus {
         bus.output_bus = BusId::new(output_bus.as_str())?;
     }
+    if args.clear_color == Some(true) {
+        bus.color = None;
+    } else if let Some(color) = args.color {
+        bus.color = Some(color.trim().to_owned());
+    }
     apply_direct_mixer_fields(&mut bus.mixer, args.gain, args.pan, args.muted, args.solo);
 
     Ok(json!({
         "bus_id": bus.id,
         "name": bus.name,
+        "color": bus.color,
         "output_bus": bus.output_bus,
         "mixer": bus.mixer,
     }))

@@ -74,6 +74,9 @@ pub(crate) fn handle_project_update(
     if let Some(loop_end) = args.loop_end {
         project.loop_end = loop_end;
     }
+    if let Some(auto_crossfade) = args.auto_crossfade {
+        project.auto_crossfade = auto_crossfade;
+    }
     if let Some(master_patch) = &args.master {
         apply_mixer_patch(&mut project.master, master_patch);
     }
@@ -88,6 +91,7 @@ pub(crate) fn handle_project_update(
         "loop_enabled": project.loop_enabled,
         "loop_start": project.loop_start,
         "loop_end": project.loop_end,
+        "auto_crossfade": project.auto_crossfade,
         "master": project.master,
     }))
 }

@@ -5,13 +5,14 @@ use schemars::{JsonSchema, schema_for};
 
 use crate::args::{
     BusCreateArgs, BusDeleteArgs, BusSendSetArgs, BusUpdateArgs, ClipCreateArgs, ClipDeleteArgs,
-    ClipSplitArgs, ClipUpdateArgs, EmptyArgs, MarkerCreateArgs, MarkerDeleteArgs, MarkerUpdateArgs,
-    MidiCcAddArgs, MidiCcDeleteArgs, MidiCcUpdateArgs, NoteAddArgs, NoteDeleteArgs,
-    NoteQuantizeArgs, NoteUpdateArgs, ProjectCreateArgs, ProjectExportArchiveArgs,
-    ProjectImportArchiveArgs, ProjectOpenArgs, ProjectQueryArgs, ProjectSaveArgs,
-    ProjectUpdateArgs, SystemDescribeArgs, SystemNodeTypesArgs, TempoCreateArgs, TempoDeleteArgs,
-    TempoUpdateArgs, TimeSigSetArgs, TrackCreateArgs, TrackDeleteArgs, TrackSendSetArgs,
-    TrackUnfreezeArgs, TrackUpdateArgs, TransactionBatchArgs,
+    ClipDuplicateArgs, ClipSplitArgs, ClipUpdateArgs, EmptyArgs, MarkerCreateArgs,
+    MarkerDeleteArgs, MarkerUpdateArgs, MidiCcAddArgs, MidiCcDeleteArgs, MidiCcUpdateArgs,
+    NoteAddArgs, NoteDeleteArgs, NoteQuantizeArgs, NoteUpdateArgs, ProjectCreateArgs,
+    ProjectExportArchiveArgs, ProjectImportArchiveArgs, ProjectOpenArgs, ProjectQueryArgs,
+    ProjectSaveArgs, ProjectUpdateArgs, SystemDescribeArgs, SystemNodeTypesArgs, TempoCreateArgs,
+    TempoDeleteArgs, TempoUpdateArgs, TimeSigSetArgs, TrackCreateArgs, TrackDeleteArgs,
+    TrackDuplicateArgs, TrackReorderArgs, TrackSendSetArgs, TrackUnfreezeArgs, TrackUpdateArgs,
+    TransactionBatchArgs,
 };
 use crate::protocol::{CommandRoute as Route, CommandSpec, UndoPolicy as Undo};
 use crate::registry::cmd_ids;
@@ -91,7 +92,7 @@ const CORE_HEAD_COMMANDS: &[CommandSpec] = &[
         Route::Document,
         Undo::CoalesceByGesture,
         ProjectUpdateArgs,
-        "更新工程名称、采样率、速度、拍号、长度、循环区间或主总线参数"
+        "更新工程名称、采样率、速度、拍号、长度、循环区间、自动交叉淡变或主总线参数"
     ),
     entry!(
         cmd_ids::PROJECT_SAVE,
@@ -147,7 +148,23 @@ const CORE_HEAD_COMMANDS: &[CommandSpec] = &[
         Route::Document,
         Undo::CoalesceByGesture,
         TrackUpdateArgs,
-        "更新轨道名称、输出总线或混音通道参数（支持手势合并撤销）"
+        "更新轨道名称、语义色标签、输出总线或混音通道参数（支持手势合并撤销）"
+    ),
+    entry!(
+        cmd_ids::TRACK_DUPLICATE,
+        "aurtrack_track_duplicate",
+        Route::Document,
+        Undo::Snapshot,
+        TrackDuplicateArgs,
+        "深拷贝指定轨道（含路由、标签色、设备链与可选片段）并紧接原轨道插入"
+    ),
+    entry!(
+        cmd_ids::TRACK_REORDER,
+        "aurtrack_track_reorder",
+        Route::Document,
+        Undo::Snapshot,
+        TrackReorderArgs,
+        "调整指定轨道在工程轨道列表中的排列顺序"
     ),
     entry!(
         cmd_ids::TRACK_SEND_SET,
@@ -222,7 +239,7 @@ const CORE_TAIL_COMMANDS: &[CommandSpec] = &[
         Route::Document,
         Undo::CoalesceByGesture,
         ClipUpdateArgs,
-        "更新片段名称、时间范围或音频偏移、增益、淡入淡出、反向、倍速与移调参数"
+        "更新片段名称、时间范围、静音、循环或音频偏移、增益、淡入淡出、反向、倍速与移调参数"
     ),
     entry!(
         cmd_ids::CLIP_SPLIT,
@@ -231,6 +248,14 @@ const CORE_TAIL_COMMANDS: &[CommandSpec] = &[
         Undo::Snapshot,
         ClipSplitArgs,
         "在指定音乐刻处将 MIDI 或音频片段无损拆分为左右两段"
+    ),
+    entry!(
+        cmd_ids::CLIP_DUPLICATE,
+        "aurtrack_clip_duplicate",
+        Route::Document,
+        Undo::Snapshot,
+        ClipDuplicateArgs,
+        "深拷贝指定轨道上的 MIDI 或音频片段并自动重生成音符与表情事件标识"
     ),
     entry!(
         cmd_ids::NOTE_ADD,

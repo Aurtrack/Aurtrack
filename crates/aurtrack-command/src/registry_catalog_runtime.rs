@@ -2,10 +2,10 @@ use schemars::schema::RootSchema;
 use schemars::{JsonSchema, schema_for};
 
 use crate::args::{
-    ClipSliceTransientsArgs, EmptyArgs, ExtensionListArgs, ExtensionRunArgs, MediaImportArgs,
-    MidiExportArgs, MidiImportArgs, PluginInspectArgs, PluginScanArgs, PresetExportArgs,
-    PresetImportArgs, ProjectCreateFromTemplateArgs, ProjectTemplatesArgs, RecordStartArgs,
-    RenderStemsArgs, RenderWavArgs, TrackFreezeArgs, TransportAuditionArgs,
+    ClipConsolidateArgs, ClipSliceTransientsArgs, EmptyArgs, ExtensionListArgs, ExtensionRunArgs,
+    MediaImportArgs, MidiExportArgs, MidiImportArgs, PluginInspectArgs, PluginScanArgs,
+    PresetExportArgs, PresetImportArgs, ProjectCreateFromTemplateArgs, ProjectTemplatesArgs,
+    RecordStartArgs, RenderStemsArgs, RenderWavArgs, TrackFreezeArgs, TransportAuditionArgs,
     TransportMetronomeSetArgs, TransportPlayArgs, TransportSeekArgs, TransportStateArgs,
     TransportStopArgs,
 };
@@ -206,6 +206,14 @@ pub(crate) const RUNTIME_COMMANDS: &[CommandSpec] = &[
         Undo::None,
         ClipSliceTransientsArgs,
         "检测音频片段瞬态并按灵敏度自动切分或提取 MIDI 节奏片段（运行时路由）"
+    ),
+    entry!(
+        cmd_ids::CLIP_CONSOLIDATE,
+        "aurtrack_clip_consolidate",
+        Route::Runtime,
+        Undo::Snapshot,
+        ClipConsolidateArgs,
+        "将指定轨道上的一个或多个片段并轨合并为单个新片段（运行时路由）"
     ),
     entry!(
         cmd_ids::PROJECT_TEMPLATES,

@@ -17,6 +17,7 @@ pub(crate) mod query;
 pub(crate) mod summary;
 pub(crate) mod tempo;
 pub(crate) mod track;
+pub(crate) mod track_manage;
 
 use aurtrack_doc::{MixerChannel, Project, Track, project_json_schema};
 use aurtrack_graph::{NodeTypeSpec, all_node_types, find_node_type};
@@ -112,6 +113,8 @@ pub(crate) fn is_project_mutation(cmd: &str) -> bool {
             | cmd_ids::TRACK_CREATE
             | cmd_ids::TRACK_DELETE
             | cmd_ids::TRACK_UPDATE
+            | cmd_ids::TRACK_DUPLICATE
+            | cmd_ids::TRACK_REORDER
             | cmd_ids::TRACK_SEND_SET
             | cmd_ids::TRACK_UNFREEZE
             | cmd_ids::BUS_CREATE
@@ -146,6 +149,7 @@ pub(crate) fn is_project_mutation(cmd: &str) -> bool {
             | cmd_ids::CLIP_DELETE
             | cmd_ids::CLIP_UPDATE
             | cmd_ids::CLIP_SPLIT
+            | cmd_ids::CLIP_DUPLICATE
             | cmd_ids::NOTE_ADD
             | cmd_ids::NOTE_UPDATE
             | cmd_ids::NOTE_DELETE
@@ -180,6 +184,8 @@ pub(crate) fn execute_project_mutation(
         cmd_ids::TRACK_CREATE => track::handle_track_create(project, args),
         cmd_ids::TRACK_DELETE => track::handle_track_delete(project, args),
         cmd_ids::TRACK_UPDATE => track::handle_track_update(project, args),
+        cmd_ids::TRACK_DUPLICATE => track_manage::handle_track_duplicate(project, args),
+        cmd_ids::TRACK_REORDER => track_manage::handle_track_reorder(project, args),
         cmd_ids::TRACK_SEND_SET => track::handle_track_send_set(project, args),
         cmd_ids::TRACK_UNFREEZE => track::handle_track_unfreeze(project, args),
         cmd_ids::BUS_CREATE => track::handle_bus_create(project, args),
@@ -216,6 +222,7 @@ pub(crate) fn execute_project_mutation(
         cmd_ids::CLIP_DELETE => clip::handle_clip_delete(project, args),
         cmd_ids::CLIP_UPDATE => clip::handle_clip_update(project, args),
         cmd_ids::CLIP_SPLIT => clip_edit::handle_clip_split(project, args),
+        cmd_ids::CLIP_DUPLICATE => clip::handle_clip_duplicate(project, args),
         cmd_ids::NOTE_ADD => clip::handle_note_add(project, args),
         cmd_ids::NOTE_UPDATE => clip::handle_note_update(project, args),
         cmd_ids::NOTE_DELETE => clip::handle_note_delete(project, args),

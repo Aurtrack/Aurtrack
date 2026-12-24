@@ -21,6 +21,8 @@ pub mod cmd_ids {
     pub const TRACK_CREATE: &str = "track.create";
     pub const TRACK_DELETE: &str = "track.delete";
     pub const TRACK_UPDATE: &str = "track.update";
+    pub const TRACK_DUPLICATE: &str = "track.duplicate";
+    pub const TRACK_REORDER: &str = "track.reorder";
     pub const TRACK_SEND_SET: &str = "track.send_set";
     pub const TRACK_FREEZE: &str = "track.freeze";
     pub const TRACK_UNFREEZE: &str = "track.unfreeze";
@@ -60,6 +62,8 @@ pub mod cmd_ids {
     pub const CLIP_DELETE: &str = "clip.delete";
     pub const CLIP_UPDATE: &str = "clip.update";
     pub const CLIP_SPLIT: &str = "clip.split";
+    pub const CLIP_DUPLICATE: &str = "clip.duplicate";
+    pub const CLIP_CONSOLIDATE: &str = "clip.consolidate";
     pub const CLIP_SLICE_TRANSIENTS: &str = "clip.slice_transients";
 
     pub const NOTE_ADD: &str = "note.add";

@@ -1,12 +1,12 @@
 use std::collections::BTreeSet;
 
-use aurtrack_core::{ClipId, MidiPitch, NoteId, TrackId};
+use aurtrack_core::{ClipId, MidiExpressionId, MidiPitch, NoteId, Tick, TrackId};
 use aurtrack_doc::{Clip, ClipContent, Note, Project, TrackKind};
 use serde_json::{Value, json};
 
 use crate::args::{
-    ClipCreateArgs, ClipDeleteArgs, ClipUpdateArgs, NoteAddArgs, NoteDeleteArgs, NoteInput,
-    NoteUpdateArgs,
+    ClipCreateArgs, ClipDeleteArgs, ClipDuplicateArgs, ClipUpdateArgs, NoteAddArgs, NoteDeleteArgs,
+    NoteInput, NoteUpdateArgs,
 };
 use crate::error::CommandError;
 
@@ -109,12 +109,17 @@ pub(crate) fn handle_clip_delete(project: &mut Project, raw: Value) -> Result<Va
     }))
 }
 
-/// 处理 `clip.update`：更新片段名称、时间范围及音频片段特有属性。
+/// 处理 `clip.update`：更新片段名称、时间范围、静音、循环及音频片段特有属性。
 pub(crate) fn handle_clip_update(project: &mut Project, raw: Value) -> Result<Value, CommandError> {
     let args: ClipUpdateArgs = parse_args(raw)?;
+    if args.clear_loop_length == Some(true) && args.loop_length.is_some() {
+        return Err(CommandError::InvalidArgs(
+            "请勿同时传入 loop_length 与 clear_loop_length: true".to_owned(),
+        ));
+    }
     let clip = find_clip_mut(project, &args.track_id, &args.clip_id)?;
 
-    if let Some(name) = args.name {
+    if let Some(name) = args.name.clone() {
         ensure_non_empty_name(&name, "片段名称")?;
         clip.name = name;
     }
@@ -124,7 +129,33 @@ pub(crate) fn handle_clip_update(project: &mut Project, raw: Value) -> Result<Va
     if let Some(duration) = args.duration {
         clip.duration = duration;
     }
+    if let Some(muted) = args.muted {
+        clip.muted = muted;
+    }
+    if let Some(loop_enabled) = args.loop_enabled {
+        clip.loop_enabled = loop_enabled;
+    }
+    if args.clear_loop_length == Some(true) {
+        clip.loop_length = None;
+    } else if let Some(loop_length) = args.loop_length {
+        clip.loop_length = Some(loop_length);
+    }
 
+    apply_audio_clip_update(clip, &args)?;
+
+    Ok(json!({
+        "track_id": args.track_id,
+        "clip_id": clip.id,
+        "name": clip.name,
+        "start": clip.start,
+        "duration": clip.duration,
+        "muted": clip.muted,
+        "loop_enabled": clip.loop_enabled,
+        "loop_length": clip.loop_length,
+    }))
+}
+
+fn apply_audio_clip_update(clip: &mut Clip, args: &ClipUpdateArgs) -> Result<(), CommandError> {
     let has_fade_args = args.fade_in_frames.is_some()
         || args.fade_out_frames.is_some()
         || args.fade_in_curve.is_some()
@@ -133,85 +164,155 @@ pub(crate) fn handle_clip_update(project: &mut Project, raw: Value) -> Result<Va
         || args.playback_rate.is_some()
         || args.pitch_semitones.is_some()
         || args.preserve_pitch.is_some();
-    if args.source_offset_frames.is_some() || args.gain.is_some() || has_fade_args || has_warp_args
+    if args.source_offset_frames.is_none()
+        && args.gain.is_none()
+        && !has_fade_args
+        && !has_warp_args
     {
-        match &mut clip.content {
-            ClipContent::Audio {
-                source_offset_frames,
-                gain,
-                fade_in_frames,
-                fade_out_frames,
-                fade_in_curve,
-                fade_out_curve,
-                reversed,
-                playback_rate,
-                pitch_semitones,
-                preserve_pitch,
-                ..
-            } => {
-                if let Some(offset) = args.source_offset_frames {
-                    *source_offset_frames = offset;
-                }
-                if let Some(clip_gain) = args.gain {
-                    *gain = clip_gain;
-                }
-                if let Some(frames) = args.fade_in_frames {
-                    *fade_in_frames = frames;
-                }
-                if let Some(frames) = args.fade_out_frames {
-                    *fade_out_frames = frames;
-                }
-                if let Some(curve) = args.fade_in_curve {
-                    *fade_in_curve = curve;
-                }
-                if let Some(curve) = args.fade_out_curve {
-                    *fade_out_curve = curve;
-                }
-                if let Some(rev) = args.reversed {
-                    *reversed = rev;
-                }
-                if let Some(rate) = args.playback_rate {
-                    *playback_rate = rate;
-                }
-                if let Some(semitones) = args.pitch_semitones {
-                    *pitch_semitones = semitones;
-                }
-                if let Some(preserve) = args.preserve_pitch {
-                    *preserve_pitch = preserve;
-                }
-            },
-            ClipContent::Midi { .. } if has_warp_args => {
-                return Err(CommandError::InvalidArgs(format!(
-                    "MIDI 片段 `{}` 不支持 reversed、playback_rate、pitch_semitones 或 preserve_pitch 等音频专用参数",
-                    clip.id
-                )));
-            },
-            ClipContent::Midi { .. } if has_fade_args => {
-                return Err(CommandError::ValidationFailed(
-                    "MIDI 片段不支持音频淡入淡出参数".to_owned(),
-                ));
-            },
-            ClipContent::Midi { .. } => {
-                return Err(CommandError::ValidationFailed(format!(
-                    "MIDI 片段 `{}` 不支持修改 source_offset_frames 或 gain",
-                    clip.id
-                )));
-            },
-            _ => {
-                return Err(CommandError::InternalError(
-                    "遇到未支持的片段内容变体".to_owned(),
-                ));
-            },
-        }
+        return Ok(());
     }
 
-    Ok(json!({
+    match &mut clip.content {
+        ClipContent::Audio {
+            source_offset_frames,
+            gain,
+            fade_in_frames,
+            fade_out_frames,
+            fade_in_curve,
+            fade_out_curve,
+            reversed,
+            playback_rate,
+            pitch_semitones,
+            preserve_pitch,
+            ..
+        } => {
+            if let Some(offset) = args.source_offset_frames {
+                *source_offset_frames = offset;
+            }
+            if let Some(clip_gain) = args.gain {
+                *gain = clip_gain;
+            }
+            if let Some(frames) = args.fade_in_frames {
+                *fade_in_frames = frames;
+            }
+            if let Some(frames) = args.fade_out_frames {
+                *fade_out_frames = frames;
+            }
+            if let Some(curve) = args.fade_in_curve {
+                *fade_in_curve = curve;
+            }
+            if let Some(curve) = args.fade_out_curve {
+                *fade_out_curve = curve;
+            }
+            if let Some(rev) = args.reversed {
+                *reversed = rev;
+            }
+            if let Some(rate) = args.playback_rate {
+                *playback_rate = rate;
+            }
+            if let Some(semitones) = args.pitch_semitones {
+                *pitch_semitones = semitones;
+            }
+            if let Some(preserve) = args.preserve_pitch {
+                *preserve_pitch = preserve;
+            }
+            Ok(())
+        },
+        ClipContent::Midi { .. } if has_warp_args => Err(CommandError::InvalidArgs(format!(
+            "MIDI 片段 `{}` 不支持 reversed、playback_rate、pitch_semitones 或 preserve_pitch 等音频专用参数",
+            clip.id
+        ))),
+        ClipContent::Midi { .. } if has_fade_args => Err(CommandError::ValidationFailed(
+            "MIDI 片段不支持音频淡入淡出参数".to_owned(),
+        )),
+        ClipContent::Midi { .. } => Err(CommandError::ValidationFailed(format!(
+            "MIDI 片段 `{}` 不支持修改 source_offset_frames 或 gain",
+            clip.id
+        ))),
+        _ => Err(CommandError::InternalError(
+            "遇到未支持的片段内容变体".to_owned(),
+        )),
+    }
+}
+
+/// 处理 `clip.duplicate`：深拷贝指定轨道上的单个片段（保留内容、静音、循环、淡变与变速参数并重生成内部 ID）。
+pub(crate) fn handle_clip_duplicate(
+    project: &mut Project,
+    raw: Value,
+) -> Result<Value, CommandError> {
+    let args: ClipDuplicateArgs = parse_args(raw)?;
+    let new_clip_id = match args.new_clip_id {
+        Some(explicit) => ClipId::new(explicit.as_str())?,
+        None => ClipId::generate(),
+    };
+
+    let Some(track) = project.find_track_mut(&args.track_id) else {
+        return Err(CommandError::NotFound(format!(
+            "轨道 `{}` 不存在",
+            args.track_id
+        )));
+    };
+    ensure_track_not_frozen(track)?;
+
+    let Some(source) = track.clips.iter().find(|clip| clip.id == args.clip_id) else {
+        return Err(CommandError::NotFound(format!(
+            "轨道 `{}` 中不存在片段 `{}`",
+            args.track_id, args.clip_id
+        )));
+    };
+
+    let new_name = match args.name {
+        Some(custom) => {
+            ensure_non_empty_name(&custom, "片段名称")?;
+            custom
+        },
+        None => format!("{} 副本", source.name),
+    };
+    let target_start = args.target_start.unwrap_or_else(|| source.end());
+    let duplicated = clone_clip_with_fresh_ids(source, new_clip_id, new_name, target_start)?;
+
+    let response = json!({
         "track_id": args.track_id,
-        "clip_id": clip.id,
-        "name": clip.name,
-        "start": clip.start,
-        "duration": clip.duration,
-    }))
+        "source_clip_id": args.clip_id,
+        "clip_id": duplicated.id,
+        "start": duplicated.start,
+        "duration": duplicated.duration,
+        "name": duplicated.name,
+    });
+    track.clips.push(duplicated);
+    Ok(response)
+}
+
+/// 深拷贝片段并为 MIDI 音符与表情事件生成全新全局唯一标识，保留静音、循环、淡变与变速移调等全部属性。
+pub(crate) fn clone_clip_with_fresh_ids(
+    source: &Clip,
+    new_id: ClipId,
+    new_name: String,
+    new_start: Tick,
+) -> Result<Clip, CommandError> {
+    let mut cloned_content = source.content.clone();
+    match &mut cloned_content {
+        ClipContent::Midi { notes, cc_events } => {
+            for note in notes.iter_mut() {
+                note.id = NoteId::generate();
+            }
+            for event in cc_events.iter_mut() {
+                event.id = MidiExpressionId::generate();
+            }
+        },
+        ClipContent::Audio { .. } => {},
+        _ => {
+            return Err(CommandError::InternalError(
+                "遇到未支持的片段内容变体".to_owned(),
+            ));
+        },
+    }
+
+    Ok(
+        Clip::new(new_id, new_name, new_start, source.duration, cloned_content)
+            .with_muted(source.muted)
+            .with_loop(source.loop_enabled, source.loop_length),
+    )
 }
 
 /// 处理 `note.add`：支持单条或批量数组写入 MIDI 音符。

@@ -310,6 +310,20 @@ pub struct ClipSliceTransientsArgs {
     pub mode: Option<String>,
 }
 
+/// `clip.consolidate` 参数（运行时路由）：将指定轨道上的一个或多个片段并轨合并为单个新片段。
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ClipConsolidateArgs {
+    /// 目标轨道 ID。
+    pub track_id: TrackId,
+    /// 待并轨合并的源片段 ID 列表（不能为空）。
+    #[schemars(length(min = 1))]
+    pub clip_ids: Vec<ClipId>,
+    /// 可选并轨后新片段名称；缺省由运行时自动命名。
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
 /// `project.templates` 参数（运行时路由）：列出全部可用内置工程模板摘要目录。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]

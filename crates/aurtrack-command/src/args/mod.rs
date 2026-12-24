@@ -21,8 +21,8 @@ pub use self::automation::{
     AutomationPointUpdateArgs,
 };
 pub use self::clip::{
-    ClipCreateArgs, ClipDeleteArgs, ClipSplitArgs, ClipUpdateArgs, NoteAddArgs, NoteDeleteArgs,
-    NoteInput, NoteQuantizeArgs, NoteUpdateArgs,
+    ClipCreateArgs, ClipDeleteArgs, ClipDuplicateArgs, ClipSplitArgs, ClipUpdateArgs, NoteAddArgs,
+    NoteDeleteArgs, NoteInput, NoteQuantizeArgs, NoteUpdateArgs,
 };
 pub use self::device::{
     DeviceAddClapArgs, DeviceAddGroupArgs, DeviceRebindGroupArgs, DeviceRemoveArgs,
@@ -42,16 +42,17 @@ pub use self::project::{
     ProjectQueryArgs, ProjectSaveArgs, ProjectUpdateArgs,
 };
 pub use self::runtime::{
-    ClipSliceTransientsArgs, ExtensionListArgs, ExtensionRunArgs, MediaImportArgs, MidiExportArgs,
-    MidiImportArgs, PluginInspectArgs, PluginScanArgs, PresetExportArgs, PresetImportArgs,
-    ProjectCreateFromTemplateArgs, ProjectTemplatesArgs, RecordStartArgs, RenderStemsArgs,
-    RenderWavArgs, TrackFreezeArgs, TransportAuditionArgs, TransportMetronomeSetArgs,
-    TransportPlayArgs, TransportSeekArgs, TransportStateArgs, TransportStopArgs,
+    ClipConsolidateArgs, ClipSliceTransientsArgs, ExtensionListArgs, ExtensionRunArgs,
+    MediaImportArgs, MidiExportArgs, MidiImportArgs, PluginInspectArgs, PluginScanArgs,
+    PresetExportArgs, PresetImportArgs, ProjectCreateFromTemplateArgs, ProjectTemplatesArgs,
+    RecordStartArgs, RenderStemsArgs, RenderWavArgs, TrackFreezeArgs, TransportAuditionArgs,
+    TransportMetronomeSetArgs, TransportPlayArgs, TransportSeekArgs, TransportStateArgs,
+    TransportStopArgs,
 };
 pub use self::tempo::{TempoCreateArgs, TempoDeleteArgs, TempoUpdateArgs, TimeSigSetArgs};
 pub use self::track::{
     BusCreateArgs, BusDeleteArgs, BusSendSetArgs, BusUpdateArgs, TrackCreateArgs, TrackDeleteArgs,
-    TrackSendSetArgs, TrackUnfreezeArgs, TrackUpdateArgs,
+    TrackDuplicateArgs, TrackReorderArgs, TrackSendSetArgs, TrackUnfreezeArgs, TrackUpdateArgs,
 };
 
 pub(super) const fn default_true() -> bool {

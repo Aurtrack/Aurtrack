@@ -120,9 +120,9 @@ fn check_spec(
 }
 
 #[test]
-fn m8_registry_96_bijection_and_strict_schemas() {
+fn m8_registry_100_bijection_and_strict_schemas() {
     let entries = registry();
-    assert_eq!(entries.len(), 96);
+    assert_eq!(entries.len(), 100);
 
     let (mut ids, mut mcps) = (BTreeSet::new(), BTreeSet::new());
     for spec in entries {
